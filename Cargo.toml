@@ -1,0 +1,55 @@
+[package]
+name = "gary-helper"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "gary"
+path = "src/lib.rs"
+
+[[bin]]
+name = "gary"
+path = "src/main.rs"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[dependencies]
+anyhow = "1.0.105"
+base64 = "0.23.1"
+blake3 = "1.8.9"
+clap = { version = "4.6.10", features = ["derive"] }
+crossterm = "0.29.0"
+directories = "6.0.0"
+ignore = "0.4.35"
+jsonc-parser = { version = "0.34.2", features = ["cst", "serde"] }
+ratatui = "0.30.2"
+rmcp = { version = "3.13.0", features = ["server", "macros", "transport-io"] }
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+streaming-iterator = "0.1.9"
+syntect = { version = "5.3.0", default-features = false, features = ["default-fancy"] }
+sysinfo = "0.40.5"
+tempfile = "3.27.0"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "io-std", "process", "sync", "time", "signal"] }
+toml_edit = "0.25.21"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+tree-sitter = "0.27.2"
+tree-sitter-bash = "0.25.1"
+tree-sitter-c = "0.24.2"
+tree-sitter-cpp = "0.23.4"
+tree-sitter-go = "0.25.0"
+tree-sitter-java = "0.23.5"
+tree-sitter-javascript = "0.25.0"
+tree-sitter-python = "0.25.0"
+tree-sitter-rust = "0.24.2"
+tree-sitter-typescript = "0.23.2"
+uuid = { version = "1.29.3", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
