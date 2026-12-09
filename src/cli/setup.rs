@@ -3,6 +3,9 @@ use std::process::ExitCode;
 
 use clap::Args;
 
+use crate::provision::{self, CliTarget, SetupOptions};
+use crate::store::StoreMode;
+
 #[derive(Debug, Args)]
 pub struct SetupArgs {
     /// Provision project-local configs and skills inside the repo
@@ -26,7 +29,49 @@ pub struct SetupArgs {
     pub dry_run: bool,
 }
 
-pub fn run(_repo: &Path, _args: SetupArgs) -> ExitCode {
-    eprintln!("not yet implemented");
-    ExitCode::from(2)
+pub fn run(repo: &Path, args: SetupArgs) -> ExitCode {
+    match run_inner(repo, args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e:#}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn run_inner(repo: &Path, args: SetupArgs) -> anyhow::Result<()> {
+    let mode = if args.local {
+        StoreMode::Local
+    } else {
+        StoreMode::Global
+    };
+    let mut only = Vec::new();
+    for s in args.only {
+        only.push(s.parse::<CliTarget>()?);
+    }
+    let report = provision::run_setup(
+        repo,
+        SetupOptions {
+            mode,
+            remove: args.remove,
+            only,
+            dry_run: args.dry_run,
+        },
+    )?;
+
+    if report.dry_run {
+        println!("Dry run (no files modified):");
+    }
+    for act in &report.actions {
+        println!(
+            "  [{:11}] {} -> {}",
+            act.target,
+            act.status,
+            act.path.display()
+        );
+    }
+    if let Some(hook) = report.hook_installed {
+        println!("  [git-hook   ] installed -> {}", hook.display());
+    }
+    Ok(())
 }

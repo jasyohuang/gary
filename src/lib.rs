@@ -3,6 +3,7 @@ pub mod core;
 pub mod graph;
 pub mod logging;
 pub mod mcp;
+pub mod provision;
 pub mod store;
 pub mod util;
 pub mod worktree;
