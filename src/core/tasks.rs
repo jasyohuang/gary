@@ -1,0 +1,968 @@
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+
+use anyhow::bail;
+use rusqlite::{Connection, params};
+use serde::{Deserialize, Serialize};
+
+use crate::core::brief::{self, AttemptRecord, TaskRecord};
+use crate::core::locks;
+use crate::core::sessions::{self, Role, SessionRecord};
+use crate::graph::query::{ActiveLockInfo, GraphSlice, query_graph};
+use crate::store::Store;
+use crate::util::now_ms;
+use crate::worktree;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TaskInput {
+    pub task_id: Option<String>,
+    pub title: String,
+    #[serde(default)]
+    pub spec: String,
+    #[serde(default)]
+    pub acceptance_criteria: String,
+    #[serde(default)]
+    pub depends_on: Vec<String>,
+    #[serde(default)]
+    pub modules: Vec<String>,
+    pub priority: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LockInput {
+    pub module_path: String,
+    pub reason: String,
+    pub task_id: Option<String>,
+    pub expires_in_minutes: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlanResult {
+    pub task_ids: Vec<String>,
+    pub lock_ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClaimResult {
+    pub task: TaskRecord,
+    pub worktree_path: String,
+    pub branch: String,
+    pub attempts: Vec<AttemptRecord>,
+    pub graph_slices: Vec<GraphSlice>,
+    pub locks: Vec<ActiveLockInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RethinkResult {
+    pub task_id: String,
+    pub attempt_id: i64,
+    pub diff_summary: Option<String>,
+    pub stashed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncTaskBrief {
+    pub task_id: String,
+    pub title: String,
+    pub status: String,
+    pub assigned_session_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncFailureBrief {
+    pub attempt_id: i64,
+    pub task_id: String,
+    pub outcome: String,
+    pub model: Option<String>,
+    pub summary: String,
+    pub error_log: Option<String>,
+    pub rejected_approach: Option<String>,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncStateResult {
+    pub since: i64,
+    pub now: i64,
+    pub tasks_changed: Vec<SyncTaskBrief>,
+    pub failures: Vec<SyncFailureBrief>,
+    pub orphaned: Vec<SyncTaskBrief>,
+    pub review_queue: Vec<SyncTaskBrief>,
+    pub dirty_modules: BTreeMap<String, Vec<String>>,
+    pub active_locks: Vec<ActiveLockInfo>,
+    pub sessions: Vec<SessionRecord>,
+    pub counts: BTreeMap<String, usize>,
+}
+
+/// Create/update DAG tasks and optional module locks (`Mastermind` only).
+pub fn plan_tasks(
+    store: &mut Store,
+    session_id: &str,
+    tasks: Vec<TaskInput>,
+    locks_in: Vec<LockInput>,
+) -> anyhow::Result<PlanResult> {
+    sessions::require_role(&store.conn, session_id, Role::Mastermind, "plan_tasks")?;
+    let now = now_ms();
+
+    store.tx(|tx| {
+        // Determine next T-number for auto-generated task IDs.
+        let mut next_num = next_task_number(tx)?;
+        let mut assigned_ids = Vec::with_capacity(tasks.len());
+
+        for t in &tasks {
+            let tid = if let Some(explicit) = &t.task_id {
+                worktree::validate_task_id(explicit)?;
+                explicit.clone()
+            } else {
+                loop {
+                    let cand = format!("T{next_num:03}");
+                    next_num += 1;
+                    let exists: bool = tx.query_row(
+                        "SELECT COUNT(*) > 0 FROM tasks WHERE task_id = ?1",
+                        [&cand],
+                        |r| r.get(0),
+                    )?;
+                    if !exists {
+                        break cand;
+                    }
+                }
+            };
+            assigned_ids.push(tid);
+        }
+
+        for (t, tid) in tasks.iter().zip(assigned_ids.iter()) {
+            let deps_json = serde_json::to_string(&t.depends_on)?;
+            let mods_json = serde_json::to_string(&t.modules)?;
+            let prio = t.priority.unwrap_or(100);
+
+            let existing_status: Option<String> = tx
+                .query_row(
+                    "SELECT status FROM tasks WHERE task_id = ?1",
+                    [tid],
+                    |r| r.get(0),
+                )
+                .ok();
+
+            match existing_status.as_deref() {
+                None => {
+                    tx.execute(
+                        "INSERT INTO tasks
+                         (task_id, title, spec, acceptance_criteria, status,
+                          depends_on_json, modules_json, priority, created_at, updated_at)
+                         VALUES (?1, ?2, ?3, ?4, 'ready', ?5, ?6, ?7, ?8, ?8)",
+                        params![
+                            tid,
+                            t.title,
+                            t.spec,
+                            t.acceptance_criteria,
+                            deps_json,
+                            mods_json,
+                            prio,
+                            now
+                        ],
+                    )?;
+                }
+                Some("ready") | Some("blocked") => {
+                    tx.execute(
+                        "UPDATE tasks
+                         SET title = ?1, spec = ?2, acceptance_criteria = ?3,
+                             depends_on_json = ?4, modules_json = ?5, priority = ?6,
+                             updated_at = ?7
+                         WHERE task_id = ?8",
+                        params![
+                            t.title,
+                            t.spec,
+                            t.acceptance_criteria,
+                            deps_json,
+                            mods_json,
+                            prio,
+                            now,
+                            tid
+                        ],
+                    )?;
+                }
+                Some(_) => {
+                    // Do not alter status of active/review/done tasks; only update text fields.
+                    tx.execute(
+                        "UPDATE tasks
+                         SET title = ?1, spec = ?2, acceptance_criteria = ?3,
+                             depends_on_json = ?4, modules_json = ?5, priority = ?6,
+                             updated_at = ?7
+                         WHERE task_id = ?8",
+                        params![
+                            t.title,
+                            t.spec,
+                            t.acceptance_criteria,
+                            deps_json,
+                            mods_json,
+                            prio,
+                            now,
+                            tid
+                        ],
+                    )?;
+                }
+            }
+        }
+
+        // Validate all dependency references exist and the full graph is acyclic.
+        validate_dag_tx(tx)?;
+
+        let mut lock_ids = Vec::with_capacity(locks_in.len());
+        for l in &locks_in {
+            if let Some(tid) = &l.task_id {
+                worktree::validate_task_id(tid)?;
+            }
+            let expires_at = l
+                .expires_in_minutes
+                .map(|m| now + m.saturating_mul(60_000));
+            let lid = locks::insert_lock_tx(
+                tx,
+                &l.module_path,
+                Some(session_id),
+                l.task_id.as_deref(),
+                "mastermind",
+                &l.reason,
+                expires_at,
+            )?;
+            lock_ids.push(lid);
+        }
+
+        Ok(PlanResult {
+            task_ids: assigned_ids,
+            lock_ids,
+        })
+    })
+}
+
+fn next_task_number(tx: &rusqlite::Transaction<'_>) -> anyhow::Result<u64> {
+    let mut stmt = tx.prepare("SELECT task_id FROM tasks")?;
+    let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+    let mut max_n = 0u64;
+    for r in rows {
+        let id = r?;
+        if let Some(rest) = id.strip_prefix('T')
+            && let Ok(n) = rest.parse::<u64>()
+        {
+            max_n = max_n.max(n);
+        }
+    }
+    Ok(max_n + 1)
+}
+
+fn validate_dag_tx(tx: &rusqlite::Transaction<'_>) -> anyhow::Result<()> {
+    let mut graph: HashMap<String, Vec<String>> = HashMap::new();
+    {
+        let mut stmt = tx.prepare("SELECT task_id, depends_on_json FROM tasks")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        for r in rows {
+            let (id, deps_raw) = r?;
+            let deps: Vec<String> = serde_json::from_str(&deps_raw).unwrap_or_default();
+            graph.insert(id, deps);
+        }
+    }
+
+    for (id, deps) in &graph {
+        for dep in deps {
+            if !graph.contains_key(dep) {
+                bail!("task '{id}' depends on unknown task '{dep}'");
+            }
+        }
+    }
+
+    // 0 = unvisited, 1 = visiting, 2 = visited
+    let mut state: HashMap<&str, u8> = HashMap::new();
+    for id in graph.keys() {
+        if state.get(id.as_str()).copied().unwrap_or(0) == 0 {
+            dfs_cycle(id.as_str(), &graph, &mut state)?;
+        }
+    }
+    Ok(())
+}
+
+fn dfs_cycle<'a>(
+    node: &'a str,
+    graph: &'a HashMap<String, Vec<String>>,
+    state: &mut HashMap<&'a str, u8>,
+) -> anyhow::Result<()> {
+    state.insert(node, 1);
+    if let Some(deps) = graph.get(node) {
+        for dep in deps {
+            match state.get(dep.as_str()).copied().unwrap_or(0) {
+                1 => bail!("dependency cycle detected involving '{node}' -> '{dep}'"),
+                0 => dfs_cycle(dep.as_str(), graph, state)?,
+                _ => {}
+            }
+        }
+    }
+    state.insert(node, 2);
+    Ok(())
+}
+
+/// Claim a requested or next unblocked `ready`/`orphaned` task (`Worker` only).
+/// Idempotent if the worker already holds an `in_progress` task.
+pub fn claim_task(
+    store: &mut Store,
+    session_id: &str,
+    requested_task_id: Option<&str>,
+) -> anyhow::Result<ClaimResult> {
+    sessions::require_role(&store.conn, session_id, Role::Worker, "claim_task")?;
+    let now = now_ms();
+    let paths = store.paths.clone();
+
+    let task = store.tx(|tx| {
+        // Idempotent check: does this worker already hold an in_progress task?
+        let already: Option<String> = tx
+            .query_row(
+                "SELECT task_id FROM tasks
+                 WHERE assigned_session_id = ?1 AND status = 'in_progress'
+                 LIMIT 1",
+                [session_id],
+                |r| r.get(0),
+            )
+            .ok();
+
+        if let Some(existing_id) = already {
+            if let Some(req) = requested_task_id
+                && req != existing_id
+            {
+                bail!(
+                    "worker session already has in_progress task '{existing_id}'; submit or abandon it before claiming '{req}'"
+                );
+            }
+            return get_task_tx(tx, &existing_id)?
+                .ok_or_else(|| anyhow::anyhow!("task '{existing_id}' vanished"));
+        }
+
+        // Load statuses of all tasks to evaluate dependency satisfaction.
+        let mut status_map: HashMap<String, String> = HashMap::new();
+        {
+            let mut stmt = tx.prepare("SELECT task_id, status FROM tasks")?;
+            let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            for r in rows {
+                let (id, st) = r?;
+                status_map.insert(id, st);
+            }
+        }
+
+        let chosen_id = if let Some(req) = requested_task_id {
+            let Some(t) = get_task_tx(tx, req)? else {
+                bail!("task '{req}' not found");
+            };
+            if t.status != "ready" && t.status != "orphaned" {
+                bail!("task '{req}' is '{}' (must be 'ready' or 'orphaned')", t.status);
+            }
+            if let Some(blocking) = t
+                .depends_on
+                .iter()
+                .find(|d| status_map.get(*d).map(String::as_str) != Some("done"))
+            {
+                bail!("task '{req}' is blocked by unfinished dependency '{blocking}'");
+            }
+            req.to_string()
+        } else {
+            let mut stmt = tx.prepare(
+                "SELECT task_id, depends_on_json
+                 FROM tasks
+                 WHERE status IN ('ready', 'orphaned')
+                 ORDER BY priority DESC, created_at ASC, task_id ASC",
+            )?;
+            let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            let mut picked = None;
+            for r in rows {
+                let (tid, deps_raw) = r?;
+                let deps: Vec<String> = serde_json::from_str(&deps_raw).unwrap_or_default();
+                let unblocked = deps
+                    .iter()
+                    .all(|d| status_map.get(d).map(String::as_str) == Some("done"));
+                if unblocked {
+                    picked = Some(tid);
+                    break;
+                }
+            }
+            picked.ok_or_else(|| anyhow::anyhow!("no unblocked ready or orphaned tasks available"))?
+        };
+
+        let branch = format!("gary/{chosen_id}");
+        let wt_path = paths.worktrees_dir.join(&chosen_id);
+        let wt_str = wt_path.to_string_lossy().into_owned();
+
+        tx.execute(
+            "UPDATE tasks
+             SET status = 'in_progress', assigned_session_id = ?1,
+                 worktree_path = ?2, branch_name = ?3, updated_at = ?4
+             WHERE task_id = ?5",
+            params![session_id, wt_str, branch, now, chosen_id],
+        )?;
+        tx.execute(
+            "UPDATE sessions
+             SET current_task_id = ?1, status = 'coding', last_seen = ?2
+             WHERE session_id = ?3",
+            params![chosen_id, now, session_id],
+        )?;
+
+        get_task_tx(tx, &chosen_id)?
+            .ok_or_else(|| anyhow::anyhow!("task '{chosen_id}' vanished"))
+    })?;
+
+    // Provision worktree and install pre-commit hook outside the SQLite transaction.
+    let (wt_path, branch) = worktree::ensure_worktree(&store.paths, &task.task_id)?;
+    let _ = worktree::install_hook(&store.paths);
+
+    let attempts = brief::list_attempts(&store.conn, &task.task_id)?;
+    let locks = brief::list_active_locks(&store.conn, None)?;
+    let mut graph_slices = Vec::new();
+    for module in task.modules.iter().take(5) {
+        graph_slices.push(query_graph(&store.conn, module, 1)?);
+    }
+
+    Ok(ClaimResult {
+        task,
+        worktree_path: wt_path.to_string_lossy().into_owned(),
+        branch,
+        attempts,
+        graph_slices,
+        locks,
+    })
+}
+
+/// Log an incremental checkpoint, failure, or abandonment (`Worker` only).
+pub fn log_checkpoint(
+    store: &mut Store,
+    session_id: &str,
+    task_id: &str,
+    outcome: &str,
+    summary: &str,
+    error_log: Option<&str>,
+    rejected_approach: Option<&str>,
+) -> anyhow::Result<i64> {
+    sessions::require_role(&store.conn, session_id, Role::Worker, "log_checkpoint")?;
+    if !matches!(outcome, "checkpoint" | "failed" | "abandoned") {
+        bail!("invalid checkpoint outcome '{outcome}': expected checkpoint, failed, or abandoned");
+    }
+
+    let task = brief::get_task(&store.conn, task_id)?
+        .ok_or_else(|| anyhow::anyhow!("task '{task_id}' not found"))?;
+    if task.assigned_session_id.as_deref() != Some(session_id) {
+        bail!("task '{task_id}' is not assigned to session '{session_id}'");
+    }
+
+    let diff_summary = best_effort_diff_stat(&store.paths.root, &task);
+    let sess = sessions::get_session(&store.conn, session_id)?;
+    let model = sess.and_then(|s| s.model);
+    let now = now_ms();
+
+    store.tx(|tx| {
+        tx.execute(
+            "INSERT INTO attempts
+             (task_id, session_id, model, outcome, summary, error_log, rejected_approach, diff_summary, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                task_id,
+                session_id,
+                model,
+                outcome,
+                summary,
+                error_log,
+                rejected_approach,
+                diff_summary,
+                now
+            ],
+        )?;
+        let attempt_id = tx.last_insert_rowid();
+
+        if outcome == "abandoned" {
+            tx.execute(
+                "UPDATE tasks
+                 SET status = 'ready', assigned_session_id = NULL, updated_at = ?1
+                 WHERE task_id = ?2",
+                params![now, task_id],
+            )?;
+            tx.execute(
+                "UPDATE sessions
+                 SET current_task_id = NULL, status = 'idle', last_seen = ?1
+                 WHERE session_id = ?2",
+                params![now, session_id],
+            )?;
+        } else {
+            tx.execute(
+                "UPDATE tasks SET updated_at = ?1 WHERE task_id = ?2",
+                params![now, task_id],
+            )?;
+        }
+
+        Ok(attempt_id)
+    })
+}
+
+/// Submit a task for review (`Worker` only). Commits dirty worktree edits first
+/// (which runs the pre-commit lock guard hook).
+pub fn submit(
+    store: &mut Store,
+    session_id: &str,
+    task_id: &str,
+    notes: Option<&str>,
+) -> anyhow::Result<TaskRecord> {
+    sessions::require_role(&store.conn, session_id, Role::Worker, "submit_or_review(submit)")?;
+    let task = brief::get_task(&store.conn, task_id)?
+        .ok_or_else(|| anyhow::anyhow!("task '{task_id}' not found"))?;
+    if task.assigned_session_id.as_deref() != Some(session_id) {
+        bail!("task '{task_id}' is not assigned to session '{session_id}'");
+    }
+    if task.status != "in_progress" {
+        bail!("task '{task_id}' is '{}', expected 'in_progress'", task.status);
+    }
+
+    let wt_path = task
+        .worktree_path
+        .as_deref()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| store.paths.worktrees_dir.join(task_id));
+
+    if worktree::is_dirty(&wt_path)? {
+        worktree::commit_all(&wt_path, &format!("gary({task_id}): {}", task.title))?;
+    }
+
+    let diff_summary = best_effort_diff_stat(&store.paths.root, &task);
+    let sess = sessions::get_session(&store.conn, session_id)?;
+    let model = sess.and_then(|s| s.model);
+    let summary = notes.unwrap_or("submitted for review");
+    let now = now_ms();
+
+    store.tx(|tx| {
+        tx.execute(
+            "INSERT INTO attempts
+             (task_id, session_id, model, outcome, summary, diff_summary, created_at)
+             VALUES (?1, ?2, ?3, 'submitted', ?4, ?5, ?6)",
+            params![task_id, session_id, model, summary, diff_summary, now],
+        )?;
+        tx.execute(
+            "UPDATE tasks SET status = 'review', updated_at = ?1 WHERE task_id = ?2",
+            params![now, task_id],
+        )?;
+        tx.execute(
+            "UPDATE sessions SET status = 'idle', current_task_id = NULL, last_seen = ?1 WHERE session_id = ?2",
+            params![now, session_id],
+        )?;
+        get_task_tx(tx, task_id)?.ok_or_else(|| anyhow::anyhow!("task '{task_id}' vanished"))
+    })
+}
+
+/// Approve and merge a `review` task into main (`Mastermind` or human `None`).
+pub fn approve(
+    store: &mut Store,
+    actor_session_id: Option<&str>,
+    task_id: &str,
+    notes: Option<&str>,
+) -> anyhow::Result<TaskRecord> {
+    if let Some(sid) = actor_session_id {
+        sessions::require_role(&store.conn, sid, Role::Mastermind, "submit_or_review(approve)")?;
+    }
+    let task = brief::get_task(&store.conn, task_id)?
+        .ok_or_else(|| anyhow::anyhow!("task '{task_id}' not found"))?;
+    if task.status != "review" {
+        bail!("task '{task_id}' is '{}', expected 'review'", task.status);
+    }
+
+    let branch = task
+        .branch_name
+        .clone()
+        .unwrap_or_else(|| format!("gary/{task_id}"));
+    let wt_path = task
+        .worktree_path
+        .as_deref()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| store.paths.worktrees_dir.join(task_id));
+
+    worktree::merge_into_main(&store.paths, &branch)?;
+    worktree::remove_worktree(&store.paths, &wt_path)?;
+
+    let now = now_ms();
+    store.tx(|tx| {
+        tx.execute(
+            "UPDATE tasks
+             SET status = 'done', assigned_session_id = NULL, updated_at = ?1
+             WHERE task_id = ?2",
+            params![now, task_id],
+        )?;
+        locks::release_task_locks_tx(tx, task_id)?;
+        if let Some(n) = notes
+            && !n.trim().is_empty()
+        {
+            tx.execute(
+                "INSERT INTO meta (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![format!("review_note:{task_id}"), n.trim()],
+            )?;
+        }
+        get_task_tx(tx, task_id)?.ok_or_else(|| anyhow::anyhow!("task '{task_id}' vanished"))
+    })
+}
+
+/// Reject a `review` task (`Mastermind` or human `None`). After 3 rejections,
+/// transitions to `blocked`; otherwise returns to `ready`. Keeps the worktree.
+pub fn reject(
+    store: &mut Store,
+    actor_session_id: Option<&str>,
+    task_id: &str,
+    notes: &str,
+) -> anyhow::Result<TaskRecord> {
+    if let Some(sid) = actor_session_id {
+        sessions::require_role(&store.conn, sid, Role::Mastermind, "submit_or_review(reject)")?;
+    }
+    let task = brief::get_task(&store.conn, task_id)?
+        .ok_or_else(|| anyhow::anyhow!("task '{task_id}' not found"))?;
+    if task.status != "review" {
+        bail!("task '{task_id}' is '{}', expected 'review'", task.status);
+    }
+
+    let diff_summary = best_effort_diff_stat(&store.paths.root, &task);
+    let model = actor_session_id
+        .and_then(|sid| sessions::get_session(&store.conn, sid).ok().flatten())
+        .and_then(|s| s.model);
+    let now = now_ms();
+
+    store.tx(|tx| {
+        tx.execute(
+            "INSERT INTO attempts
+             (task_id, session_id, model, outcome, summary, rejected_approach, diff_summary, created_at)
+             VALUES (?1, ?2, ?3, 'rejected', ?4, ?4, ?5, ?6)",
+            params![task_id, actor_session_id, model, notes, diff_summary, now],
+        )?;
+        let rejected_count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM attempts WHERE task_id = ?1 AND outcome = 'rejected'",
+            [task_id],
+            |r| r.get(0),
+        )?;
+        let next_status = if rejected_count >= 3 {
+            "blocked"
+        } else {
+            "ready"
+        };
+        tx.execute(
+            "UPDATE tasks
+             SET status = ?1, assigned_session_id = NULL, updated_at = ?2
+             WHERE task_id = ?3",
+            params![next_status, now, task_id],
+        )?;
+        get_task_tx(tx, task_id)?.ok_or_else(|| anyhow::anyhow!("task '{task_id}' vanished"))
+    })
+}
+
+/// Resolve which task `rethink` should target when `--task` is omitted.
+pub fn select_rethink_candidate(conn: &Connection) -> anyhow::Result<TaskRecord> {
+    let mut stmt = conn.prepare(
+        "SELECT task_id, title, spec, acceptance_criteria, status,
+                depends_on_json, modules_json, assigned_session_id,
+                worktree_path, branch_name, priority, created_at, updated_at
+         FROM tasks
+         WHERE status IN ('in_progress', 'orphaned')
+         ORDER BY updated_at ASC",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        let deps_raw: String = r.get(5)?;
+        let mods_raw: String = r.get(6)?;
+        Ok(TaskRecord {
+            task_id: r.get(0)?,
+            title: r.get(1)?,
+            spec: r.get(2)?,
+            acceptance_criteria: r.get(3)?,
+            status: r.get(4)?,
+            depends_on: serde_json::from_str(&deps_raw).unwrap_or_default(),
+            modules: serde_json::from_str(&mods_raw).unwrap_or_default(),
+            assigned_session_id: r.get(7)?,
+            worktree_path: r.get(8)?,
+            branch_name: r.get(9)?,
+            priority: r.get(10)?,
+            created_at: r.get(11)?,
+            updated_at: r.get(12)?,
+        })
+    })?;
+    let mut active = Vec::new();
+    for r in rows {
+        active.push(r?);
+    }
+
+    match active.len() {
+        0 => bail!("no active (in_progress or orphaned) tasks to rethink"),
+        1 => Ok(active.remove(0)),
+        _ => {
+            let list = active
+                .iter()
+                .map(|t| format!("{} [{}] {}", t.task_id, t.status, t.title))
+                .collect::<Vec<_>>()
+                .join(", ");
+            bail!("multiple active tasks found ({list}); specify --task <ID>")
+        }
+    }
+}
+
+/// Freeze a stalled attempt: capture worktree diff + last error into `attempts`
+/// (`outcome = 'abandoned'`), stash dirty edits cleanly, and reset task to `ready`.
+pub fn rethink(
+    store: &mut Store,
+    task_id: Option<&str>,
+    note: &str,
+) -> anyhow::Result<RethinkResult> {
+    let task = if let Some(id) = task_id {
+        brief::get_task(&store.conn, id)?
+            .ok_or_else(|| anyhow::anyhow!("task '{id}' not found"))?
+    } else {
+        select_rethink_candidate(&store.conn)?
+    };
+
+    let wt_path = task
+        .worktree_path
+        .as_deref()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| store.paths.worktrees_dir.join(&task.task_id));
+    let branch = task
+        .branch_name
+        .clone()
+        .unwrap_or_else(|| format!("gary/{}", task.task_id));
+
+    let raw_diff = worktree::diff_text(&wt_path, &store.paths.root, &branch).unwrap_or_default();
+    let diff_stat_str = worktree::diff_stat(&wt_path, &store.paths.root, &branch).ok();
+    let diff_summary = diff_stat_str.filter(|s| !s.trim().is_empty());
+
+    let rejected_approach = {
+        let mut s = String::new();
+        if !note.trim().is_empty() {
+            s.push_str(note.trim());
+        }
+        if !raw_diff.trim().is_empty() {
+            if !s.is_empty() {
+                s.push_str("\n\n");
+            }
+            s.push_str(&truncate_chars(&raw_diff, 8000));
+        }
+        if s.is_empty() {
+            None
+        } else {
+            Some(s)
+        }
+    };
+
+    let last_error: Option<String> = store
+        .conn
+        .query_row(
+            "SELECT error_log FROM attempts
+             WHERE task_id = ?1 AND outcome = 'failed' AND error_log IS NOT NULL
+             ORDER BY attempt_id DESC LIMIT 1",
+            [&task.task_id],
+            |r| r.get(0),
+        )
+        .ok()
+        .flatten();
+
+    let stashed = if worktree::is_dirty(&wt_path)? {
+        worktree::stash(&wt_path, &format!("gary rethink {}", task.task_id))?;
+        true
+    } else {
+        false
+    };
+
+    let prev_owner = task.assigned_session_id.clone();
+    let model = prev_owner
+        .as_deref()
+        .and_then(|sid| sessions::get_session(&store.conn, sid).ok().flatten())
+        .and_then(|s| s.model);
+    let summary = format!("rethink: {}", note.trim());
+    let now = now_ms();
+
+    let attempt_id = store.tx(|tx| {
+        tx.execute(
+            "INSERT INTO attempts
+             (task_id, session_id, model, outcome, summary, error_log, rejected_approach, diff_summary, created_at)
+             VALUES (?1, ?2, ?3, 'abandoned', ?4, ?5, ?6, ?7, ?8)",
+            params![
+                task.task_id,
+                prev_owner,
+                model,
+                summary,
+                last_error,
+                rejected_approach,
+                diff_summary,
+                now
+            ],
+        )?;
+        let aid = tx.last_insert_rowid();
+
+        tx.execute(
+            "UPDATE tasks
+             SET status = 'ready', assigned_session_id = NULL, updated_at = ?1
+             WHERE task_id = ?2",
+            params![now, task.task_id],
+        )?;
+        tx.execute(
+            "UPDATE sessions
+             SET current_task_id = NULL,
+                 status = CASE WHEN status = 'disconnected' THEN 'disconnected' ELSE 'idle' END,
+                 last_seen = ?1
+             WHERE current_task_id = ?2",
+            params![now, task.task_id],
+        )?;
+        Ok(aid)
+    })?;
+
+    Ok(RethinkResult {
+        task_id: task.task_id,
+        attempt_id,
+        diff_summary,
+        stashed,
+    })
+}
+
+/// Return compressed state delta since the Mastermind's last `sync_state` call.
+pub fn sync_state(store: &mut Store, session_id: &str) -> anyhow::Result<SyncStateResult> {
+    sessions::require_role(&store.conn, session_id, Role::Mastermind, "sync_state")?;
+    let meta_key = format!("last_sync:{session_id}");
+    let since: i64 = store
+        .get_meta(&meta_key)?
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(0);
+    let now = now_ms();
+
+    let all_tasks = brief::list_tasks(&store.conn)?;
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut tasks_changed = Vec::new();
+    let mut orphaned = Vec::new();
+    let mut review_queue = Vec::new();
+    let mut in_progress_tasks = Vec::new();
+
+    for t in &all_tasks {
+        *counts.entry(t.status.clone()).or_insert(0) += 1;
+        let sb = SyncTaskBrief {
+            task_id: t.task_id.clone(),
+            title: t.title.clone(),
+            status: t.status.clone(),
+            assigned_session_id: t.assigned_session_id.clone(),
+        };
+        if t.updated_at > since {
+            tasks_changed.push(sb.clone());
+        }
+        if t.status == "orphaned" {
+            orphaned.push(sb.clone());
+        } else if t.status == "review" {
+            review_queue.push(sb.clone());
+        } else if t.status == "in_progress" {
+            in_progress_tasks.push(t);
+        }
+    }
+
+    let mut failures = Vec::new();
+    {
+        let mut stmt = store.conn.prepare(
+            "SELECT attempt_id, task_id, outcome, model, summary, error_log, rejected_approach, created_at
+             FROM attempts
+             WHERE outcome IN ('failed', 'abandoned', 'rejected')
+               AND created_at > ?1
+             ORDER BY attempt_id ASC",
+        )?;
+        let rows = stmt.query_map([since], |r| {
+            let err: Option<String> = r.get(5)?;
+            Ok(SyncFailureBrief {
+                attempt_id: r.get(0)?,
+                task_id: r.get(1)?,
+                outcome: r.get(2)?,
+                model: r.get(3)?,
+                summary: r.get(4)?,
+                error_log: err.map(|e| truncate_chars(&e, 1500)),
+                rejected_approach: r.get(6)?,
+                created_at: r.get(7)?,
+            })
+        })?;
+        for r in rows {
+            failures.push(r?);
+        }
+    }
+
+    let mut dirty_modules = BTreeMap::new();
+    for t in in_progress_tasks {
+        let wt = t
+            .worktree_path
+            .as_deref()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| store.paths.worktrees_dir.join(&t.task_id));
+        let branch = t
+            .branch_name
+            .as_deref()
+            .unwrap_or("HEAD");
+        let mut files = worktree::changed_files(&wt, &store.paths.root, branch).unwrap_or_default();
+        if files.len() > 30 {
+            files.truncate(30);
+        }
+        dirty_modules.insert(t.task_id.clone(), files);
+    }
+
+    let active_locks = brief::list_active_locks(&store.conn, None)?;
+    let sessions = sessions::list_sessions(&store.conn)?
+        .into_iter()
+        .filter(|s| s.status != "disconnected")
+        .collect();
+
+    store.set_meta(&meta_key, &now.to_string())?;
+
+    Ok(SyncStateResult {
+        since,
+        now,
+        tasks_changed,
+        failures,
+        orphaned,
+        review_queue,
+        dirty_modules,
+        active_locks,
+        sessions,
+        counts,
+    })
+}
+
+fn best_effort_diff_stat(root: &std::path::Path, task: &TaskRecord) -> Option<String> {
+    let wt = task.worktree_path.as_deref()?;
+    let branch = task.branch_name.as_deref()?;
+    worktree::diff_stat(std::path::Path::new(wt), root, branch)
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+}
+
+fn get_task_tx(tx: &rusqlite::Transaction<'_>, task_id: &str) -> anyhow::Result<Option<TaskRecord>> {
+    let mut stmt = tx.prepare(
+        "SELECT task_id, title, spec, acceptance_criteria, status,
+                depends_on_json, modules_json, assigned_session_id,
+                worktree_path, branch_name, priority, created_at, updated_at
+         FROM tasks WHERE task_id = ?1",
+    )?;
+    let mut rows = stmt.query_map([task_id], |r| {
+        let deps_raw: String = r.get(5)?;
+        let mods_raw: String = r.get(6)?;
+        Ok(TaskRecord {
+            task_id: r.get(0)?,
+            title: r.get(1)?,
+            spec: r.get(2)?,
+            acceptance_criteria: r.get(3)?,
+            status: r.get(4)?,
+            depends_on: serde_json::from_str(&deps_raw).unwrap_or_default(),
+            modules: serde_json::from_str(&mods_raw).unwrap_or_default(),
+            assigned_session_id: r.get(7)?,
+            worktree_path: r.get(8)?,
+            branch_name: r.get(9)?,
+            priority: r.get(10)?,
+            created_at: r.get(11)?,
+            updated_at: r.get(12)?,
+        })
+    })?;
+    if let Some(r) = rows.next() {
+        Ok(Some(r?))
+    } else {
+        Ok(None)
+    }
+}
+
+fn truncate_chars(s: &str, max_chars: usize) -> String {
+    let mut chars = s.chars();
+    let collected: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{collected}\n...[truncated]")
+    } else {
+        collected
+    }
+}

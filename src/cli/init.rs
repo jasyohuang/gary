@@ -4,6 +4,7 @@ use clap::Args;
 
 use crate::graph::indexer::index_repo;
 use crate::store::{Store, StoreMode};
+use crate::worktree;
 
 #[derive(Debug, Args)]
 pub struct InitArgs {
@@ -28,6 +29,9 @@ pub fn run(repo: &Path, args: InitArgs) -> anyhow::Result<()> {
     };
 
     let mut store = Store::init(repo, mode)?;
+    if let Err(e) = worktree::install_hook(&store.paths) {
+        eprintln!("warning: failed to install pre-commit hook: {e:#}");
+    }
     println!(
         "Initialized G.A.R.Y. ({}) for {}",
         store.paths.mode,

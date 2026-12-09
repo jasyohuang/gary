@@ -1,0 +1,267 @@
+#![deny(clippy::print_stdout, clippy::print_stderr)]
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, bail};
+use tempfile::NamedTempFile;
+
+use crate::store::ProjectPaths;
+use crate::util::git::{git, git_raw, git_stdout_exact};
+
+const PRE_COMMIT_TEMPLATE: &str = include_str!("../../assets/hooks/pre-commit.sh");
+const HOOK_MARKER: &str = "# gary-hook";
+
+/// Validate a task ID: `^[A-Za-z0-9_-]{1,40}$`.
+pub fn validate_task_id(task_id: &str) -> anyhow::Result<()> {
+    if task_id.is_empty() || task_id.len() > 40 {
+        bail!("invalid task_id '{task_id}': must be 1..=40 characters");
+    }
+    if !task_id
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        bail!("invalid task_id '{task_id}': only [A-Za-z0-9_-] allowed");
+    }
+    Ok(())
+}
+
+/// Ensure a linked git worktree exists for `task_id` at `<worktrees_dir>/<task_id>`
+/// on branch `gary/<task_id>`. Returns `(worktree_path, branch_name)`.
+pub fn ensure_worktree(paths: &ProjectPaths, task_id: &str) -> anyhow::Result<(PathBuf, String)> {
+    validate_task_id(task_id)?;
+    let branch = format!("gary/{task_id}");
+    let wt_path = paths.worktrees_dir.join(task_id);
+    fs::create_dir_all(&paths.worktrees_dir)?;
+
+    if wt_path.exists() {
+        let canon_wt = wt_path.canonicalize().unwrap_or_else(|_| wt_path.clone());
+        let registered = list_registered_worktrees(&paths.root)?;
+        if registered.iter().any(|p| p == &canon_wt) {
+            return Ok((wt_path, branch));
+        }
+    }
+
+    let ref_name = format!("refs/heads/{branch}");
+    let branch_exists = git_raw(&paths.root, &["show-ref", "--verify", "--quiet", &ref_name])?
+        .status
+        .success();
+
+    let wt_str = wt_path.to_string_lossy().into_owned();
+    if branch_exists {
+        git(&paths.root, &["worktree", "add", &wt_str, &branch])?;
+    } else {
+        git(&paths.root, &["worktree", "add", "-b", &branch, &wt_str, "HEAD"])?;
+    }
+
+    Ok((wt_path, branch))
+}
+
+fn list_registered_worktrees(root: &Path) -> anyhow::Result<Vec<PathBuf>> {
+    let out = git(root, &["worktree", "list", "--porcelain"])?;
+    let mut paths = Vec::new();
+    for line in out.lines() {
+        if let Some(rest) = line.strip_prefix("worktree ") {
+            let p = PathBuf::from(rest.trim());
+            paths.push(p.canonicalize().unwrap_or(p));
+        }
+    }
+    Ok(paths)
+}
+
+/// Compute the merge-base commit between the main repo's `HEAD` and `branch`.
+pub fn merge_base(root: &Path, branch: &str) -> anyhow::Result<String> {
+    if let Ok(mb) = git(root, &["merge-base", "HEAD", branch])
+        && !mb.trim().is_empty()
+    {
+        return Ok(mb.trim().to_string());
+    }
+    git(root, &["rev-parse", "HEAD"])
+}
+
+/// Return the deduplicated, sorted list of changed files in `wt` (committed on the
+/// branch since merge-base, staged/unstaged, and untracked).
+pub fn changed_files(wt: &Path, root: &Path, branch: &str) -> anyhow::Result<Vec<String>> {
+    if !wt.exists() {
+        return Ok(Vec::new());
+    }
+    let mut files = BTreeSet::new();
+    let base = merge_base(root, branch)?;
+
+    if let Ok(committed) = git(wt, &["diff", "--name-only", &format!("{base}..HEAD")]) {
+        for line in committed.lines() {
+            let t = line.trim();
+            if !t.is_empty() {
+                files.insert(t.to_string());
+            }
+        }
+    }
+
+    if let Ok(status) = git(wt, &["status", "--porcelain"]) {
+        for line in status.lines() {
+            if line.len() > 3 {
+                let raw_path = line[3..].trim();
+                let path = raw_path
+                    .split(" -> ")
+                    .last()
+                    .unwrap_or(raw_path)
+                    .trim_matches('"');
+                if !path.is_empty() {
+                    files.insert(path.to_string());
+                }
+            }
+        }
+    }
+
+    if let Ok(untracked) = git(wt, &["ls-files", "--others", "--exclude-standard"]) {
+        for line in untracked.lines() {
+            let t = line.trim();
+            if !t.is_empty() {
+                files.insert(t.to_string());
+            }
+        }
+    }
+
+    Ok(files.into_iter().collect())
+}
+
+/// Extract full diff text of `wt` against its merge-base with `HEAD`.
+pub fn diff_text(wt: &Path, root: &Path, branch: &str) -> anyhow::Result<String> {
+    if !wt.exists() {
+        return Ok(String::new());
+    }
+    let base = merge_base(root, branch)?;
+    git_stdout_exact(wt, &["diff", &base])
+}
+
+/// Extract `git diff --stat` of `wt` against its merge-base with `HEAD`.
+pub fn diff_stat(wt: &Path, root: &Path, branch: &str) -> anyhow::Result<String> {
+    if !wt.exists() {
+        return Ok(String::new());
+    }
+    let base = merge_base(root, branch)?;
+    git(wt, &["diff", "--stat", &base])
+}
+
+/// Return `true` if `wt` has any staged, unstaged, or untracked changes.
+pub fn is_dirty(wt: &Path) -> anyhow::Result<bool> {
+    if !wt.exists() {
+        return Ok(false);
+    }
+    let status = git(wt, &["status", "--porcelain"])?;
+    Ok(!status.trim().is_empty())
+}
+
+/// Stage all changes in `wt` and commit them (triggers the pre-commit hook).
+pub fn commit_all(wt: &Path, msg: &str) -> anyhow::Result<()> {
+    git(wt, &["add", "-A"])?;
+    git(wt, &["commit", "-m", msg])?;
+    Ok(())
+}
+
+/// Stash all dirty/untracked edits in `wt` cleanly.
+pub fn stash(wt: &Path, msg: &str) -> anyhow::Result<()> {
+    if is_dirty(wt)? {
+        git(wt, &["stash", "push", "-u", "-m", msg])?;
+    }
+    Ok(())
+}
+
+/// Merge `branch` into the main repository working tree using `--no-ff`.
+/// Refuses if tracked files in the main working tree are dirty, and aborts on conflict.
+pub fn merge_into_main(paths: &ProjectPaths, branch: &str) -> anyhow::Result<()> {
+    let dirty = git(&paths.root, &["status", "--porcelain", "--untracked-files=no"])?;
+    if !dirty.trim().is_empty() {
+        bail!("main working tree has uncommitted tracked changes; commit or stash before merging");
+    }
+
+    let out = git_raw(&paths.root, &["merge", "--no-ff", "--no-edit", branch])?;
+    if !out.status.success() {
+        let conflicts = git(&paths.root, &["diff", "--name-only", "--diff-filter=U"])
+            .unwrap_or_default();
+        let _ = git(&paths.root, &["merge", "--abort"]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if conflicts.trim().is_empty() {
+            bail!("git merge --no-ff {branch} failed: {}", stderr.trim());
+        } else {
+            bail!(
+                "merge conflict on {branch}; aborted. Conflicting files:\n{}",
+                conflicts.trim()
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Remove the worktree checkout at `wt_path` while preserving the git branch.
+pub fn remove_worktree(paths: &ProjectPaths, wt_path: &Path) -> anyhow::Result<()> {
+    if wt_path.exists() {
+        let wt_str = wt_path.to_string_lossy().into_owned();
+        git(&paths.root, &["worktree", "remove", "--force", &wt_str])?;
+    }
+    Ok(())
+}
+
+/// Return the absolute path to the repository's hooks directory (`core.hooksPath` aware).
+pub fn hooks_dir(root: &Path) -> anyhow::Result<PathBuf> {
+    let s = git(root, &["rev-parse", "--path-format=absolute", "--git-path", "hooks"])?;
+    Ok(PathBuf::from(s))
+}
+
+/// Install the G.A.R.Y. pre-commit hook pointing at the current executable.
+pub fn install_hook(paths: &ProjectPaths) -> anyhow::Result<PathBuf> {
+    let exe = std::env::current_exe()
+        .context("failed to determine current executable path")?
+        .canonicalize()
+        .context("failed to canonicalize current executable path")?;
+    install_hook_with_bin(paths, &exe)
+}
+
+/// Install the G.A.R.Y. pre-commit hook pointing at `bin_path` (idempotent; chains any
+/// pre-existing non-G.A.R.Y. hook to `pre-commit.gary-chained`).
+pub fn install_hook_with_bin(paths: &ProjectPaths, bin_path: &Path) -> anyhow::Result<PathBuf> {
+    let dir = hooks_dir(&paths.root)?;
+    fs::create_dir_all(&dir)?;
+    let hook_path = dir.join("pre-commit");
+
+    if hook_path.exists() {
+        let existing = fs::read_to_string(&hook_path).unwrap_or_default();
+        if !existing.contains(HOOK_MARKER) {
+            let chained = dir.join("pre-commit.gary-chained");
+            if !chained.exists() {
+                fs::rename(&hook_path, &chained).with_context(|| {
+                    format!(
+                        "failed to chain existing pre-commit hook to {}",
+                        chained.display()
+                    )
+                })?;
+            }
+        }
+    }
+
+    let rendered = PRE_COMMIT_TEMPLATE.replace("__GARY_BIN__", &bin_path.to_string_lossy());
+    if hook_path.exists()
+        && let Ok(cur) = fs::read_to_string(&hook_path)
+        && cur == rendered
+    {
+        return Ok(hook_path);
+    }
+
+    let mut tmp = NamedTempFile::new_in(&dir)?;
+    use std::io::Write;
+    tmp.write_all(rendered.as_bytes())?;
+    tmp.flush()?;
+    let persisted = tmp.persist(&hook_path).map_err(|e| e.error)?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = persisted.metadata()?.permissions();
+        perms.set_mode(0o755);
+        persisted.set_permissions(perms)?;
+    }
+    let _ = persisted;
+
+    Ok(hook_path)
+}
