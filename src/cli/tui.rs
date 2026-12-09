@@ -6,7 +6,12 @@ use clap::Args;
 #[derive(Debug, Args)]
 pub struct TuiArgs {}
 
-pub fn run(_repo: &Path, _args: TuiArgs) -> ExitCode {
-    eprintln!("not yet implemented");
-    ExitCode::from(2)
+pub fn run(repo: &Path, _args: TuiArgs) -> ExitCode {
+    match crate::tui::run_tui(repo) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e:#}");
+            ExitCode::from(1)
+        }
+    }
 }

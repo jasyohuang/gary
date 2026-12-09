@@ -1,0 +1,938 @@
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::PathBuf;
+use std::time::Instant;
+
+use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::text::Line;
+
+use crate::core::brief::{self, AttemptRecord, TaskRecord};
+use crate::core::liveness;
+use crate::core::locks::{self, LockRecord};
+use crate::core::sessions::{self, SessionRecord};
+use crate::core::tasks;
+use crate::graph;
+use crate::graph::query::{ModuleCouplingRow, file_neighbors, module_coupling_table};
+use crate::store::Store;
+use crate::store::paths::{ProjectPaths, gary_data_dir};
+use crate::store::registry::{self, RegistryEntry};
+use crate::tui::diff;
+use crate::util::clipboard;
+use crate::util::git;
+use crate::worktree;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    Pulse,
+    Board,
+    Radar,
+    Gate,
+}
+
+impl Tab {
+    pub const ALL: &'static [Tab] = &[Tab::Pulse, Tab::Board, Tab::Radar, Tab::Gate];
+
+    pub fn title(&self) -> &'static str {
+        match self {
+            Tab::Pulse => "1 Pulse",
+            Tab::Board => "2 Board",
+            Tab::Radar => "3 Radar",
+            Tab::Gate => "4 Gate",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Tab::Pulse => Tab::Board,
+            Tab::Board => Tab::Radar,
+            Tab::Radar => Tab::Gate,
+            Tab::Gate => Tab::Pulse,
+        }
+    }
+
+    pub fn prev(self) -> Self {
+        match self {
+            Tab::Pulse => Tab::Gate,
+            Tab::Board => Tab::Pulse,
+            Tab::Radar => Tab::Board,
+            Tab::Gate => Tab::Radar,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CollisionSeverity {
+    Red,
+    Amber,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CollisionAlert {
+    pub task_a: String,
+    pub task_b: String,
+    pub file: String,
+    pub severity: CollisionSeverity,
+}
+
+#[derive(Debug, Clone)]
+pub struct RadarRow {
+    pub coupling: ModuleCouplingRow,
+    pub active_touches: usize,
+    pub locked: Option<LockRecord>,
+    pub collision: Option<CollisionSeverity>,
+    pub touching_tasks: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub enum Modal {
+    None,
+    Palette {
+        query: String,
+        selected: usize,
+    },
+    ProjectSwitcher {
+        projects: Vec<(String, RegistryEntry)>,
+        selected: usize,
+    },
+    ConfirmRethink {
+        task_id: String,
+    },
+    ConfirmMerge {
+        task_id: String,
+        branch: String,
+    },
+    RejectNotes {
+        task_id: String,
+        input: String,
+    },
+    Help,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaletteAction {
+    TabPulse,
+    TabBoard,
+    TabRadar,
+    TabGate,
+    ToggleInspector,
+    ToggleMouse,
+    StartFilter,
+    ProjectSwitcher,
+    CopyBrief,
+    RethinkTask,
+    ToggleHumanLock,
+    ReindexGraph,
+    MergeReview,
+    RejectReview,
+    ShowHelp,
+    Quit,
+}
+
+pub struct PaletteItem {
+    pub label: &'static str,
+    pub shortcut: &'static str,
+    pub action: PaletteAction,
+}
+
+pub const PALETTE_ITEMS: &[PaletteItem] = &[
+    PaletteItem { label: "Switch to Pulse tab", shortcut: "1", action: PaletteAction::TabPulse },
+    PaletteItem { label: "Switch to Board tab", shortcut: "2", action: PaletteAction::TabBoard },
+    PaletteItem { label: "Switch to Radar tab", shortcut: "3", action: PaletteAction::TabRadar },
+    PaletteItem { label: "Switch to Gate tab", shortcut: "4", action: PaletteAction::TabGate },
+    PaletteItem { label: "Toggle inspector drawer", shortcut: "i", action: PaletteAction::ToggleInspector },
+    PaletteItem { label: "Toggle mouse capture", shortcut: "m", action: PaletteAction::ToggleMouse },
+    PaletteItem { label: "Filter current list", shortcut: "/", action: PaletteAction::StartFilter },
+    PaletteItem { label: "Switch repository (Project Switcher)", shortcut: "p", action: PaletteAction::ProjectSwitcher },
+    PaletteItem { label: "Copy handoff brief (OSC 52)", shortcut: "y", action: PaletteAction::CopyBrief },
+    PaletteItem { label: "Rethink selected task", shortcut: "r", action: PaletteAction::RethinkTask },
+    PaletteItem { label: "Toggle human lock on module", shortcut: "l", action: PaletteAction::ToggleHumanLock },
+    PaletteItem { label: "Refresh & re-index CodeGraph", shortcut: "R", action: PaletteAction::ReindexGraph },
+    PaletteItem { label: "Merge selected review task to main", shortcut: "M", action: PaletteAction::MergeReview },
+    PaletteItem { label: "Reject selected review task", shortcut: "X", action: PaletteAction::RejectReview },
+    PaletteItem { label: "Show keyboard shortcuts help", shortcut: "?", action: PaletteAction::ShowHelp },
+    PaletteItem { label: "Quit G.A.R.Y. TUI", shortcut: "q", action: PaletteAction::Quit },
+];
+
+#[derive(Debug, Clone)]
+pub struct CachedDiff {
+    pub sha: String,
+    pub lines: Vec<Line<'static>>,
+}
+
+#[derive(Debug, Default)]
+pub struct TuiSnapshot {
+    pub sessions: Vec<SessionRecord>,
+    pub tasks: Vec<TaskRecord>,
+    pub attempts_by_task: HashMap<String, Vec<AttemptRecord>>,
+    pub locks: Vec<LockRecord>,
+    pub review_notes: HashMap<String, String>,
+    pub coupling: Vec<ModuleCouplingRow>,
+    pub dirty_by_task: BTreeMap<String, Vec<String>>,
+    pub collisions: Vec<CollisionAlert>,
+    pub collision_by_file: HashMap<String, CollisionSeverity>,
+    pub radar_rows: Vec<RadarRow>,
+}
+
+pub struct AppState {
+    pub store: Store,
+    pub snapshot: TuiSnapshot,
+    pub tab: Tab,
+    pub show_inspector: bool,
+    pub inspector_focused: bool,
+    pub inspector_scroll: u16,
+    pub mouse_enabled: bool,
+    pub filter_active: bool,
+    pub filter_text: String,
+    pub selected_pulse: usize,
+    pub selected_board: usize,
+    pub selected_radar: usize,
+    pub selected_gate: usize,
+    pub modal: Modal,
+    pub toast: Option<(String, Instant)>,
+    pub diff_cache: HashMap<String, CachedDiff>,
+    pub tick_count: u64,
+    pub should_quit: bool,
+    last_snapshot: Instant,
+    last_liveness: Instant,
+    last_collision: Instant,
+    last_graph_refresh: Instant,
+}
+
+impl AppState {
+    pub fn new(mut store: Store) -> anyhow::Result<Self> {
+        let now = Instant::now();
+        let snapshot = load_snapshot(&mut store, &BTreeMap::new(), &[], &HashMap::new())?;
+        let mut app = Self {
+            store,
+            snapshot,
+            tab: Tab::Pulse,
+            show_inspector: true,
+            inspector_focused: false,
+            inspector_scroll: 0,
+            mouse_enabled: false,
+            filter_active: false,
+            filter_text: String::new(),
+            selected_pulse: 0,
+            selected_board: 0,
+            selected_radar: 0,
+            selected_gate: 0,
+            modal: Modal::None,
+            toast: None,
+            diff_cache: HashMap::new(),
+            tick_count: 0,
+            should_quit: false,
+            last_snapshot: now,
+            last_liveness: now,
+            last_collision: now,
+            last_graph_refresh: now,
+        };
+        app.recompute_collisions()?;
+        app.refresh_snapshot()?;
+        Ok(app)
+    }
+
+    pub fn set_toast(&mut self, msg: impl Into<String>) {
+        self.toast = Some((msg.into(), Instant::now()));
+    }
+
+    pub fn active_toast(&self) -> Option<&str> {
+        self.toast.as_ref().and_then(|(m, at)| {
+            if at.elapsed().as_secs() < 4 {
+                Some(m.as_str())
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Periodic timer tick (called roughly every 100ms).
+    pub fn on_tick(&mut self) {
+        self.tick_count = self.tick_count.wrapping_add(1);
+        let now = Instant::now();
+
+        if now.duration_since(self.last_liveness).as_secs() >= 2 {
+            let _ = liveness::sweep(&mut self.store);
+            let _ = liveness::infer_status(&mut self.store);
+            self.last_liveness = now;
+        }
+
+        if now.duration_since(self.last_graph_refresh).as_secs() >= 60 {
+            let _ = graph::ensure_fresh(&mut self.store, 60_000);
+            self.last_graph_refresh = now;
+        }
+
+        if now.duration_since(self.last_collision).as_secs() >= 5 {
+            let _ = self.recompute_collisions();
+            self.last_collision = now;
+        }
+
+        if now.duration_since(self.last_snapshot).as_secs() >= 1 {
+            let _ = self.refresh_snapshot();
+            self.last_snapshot = now;
+        }
+    }
+
+    pub fn refresh_snapshot(&mut self) -> anyhow::Result<()> {
+        let prev_dirty = std::mem::take(&mut self.snapshot.dirty_by_task);
+        let prev_cols = std::mem::take(&mut self.snapshot.collisions);
+        let prev_col_map = std::mem::take(&mut self.snapshot.collision_by_file);
+        self.snapshot = load_snapshot(&mut self.store, &prev_dirty, &prev_cols, &prev_col_map)?;
+        self.clamp_selections();
+        if self.tab == Tab::Gate {
+            self.ensure_selected_gate_diff();
+        }
+        Ok(())
+    }
+
+    pub fn recompute_collisions(&mut self) -> anyhow::Result<()> {
+        let mut dirty_by_task = BTreeMap::new();
+        for t in &self.snapshot.tasks {
+            if t.status == "in_progress" {
+                let wt = t
+                    .worktree_path
+                    .as_deref()
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| self.store.paths.worktrees_dir.join(&t.task_id));
+                let branch = t.branch_name.as_deref().unwrap_or("HEAD");
+                let changed =
+                    worktree::changed_files(&wt, &self.store.paths.root, branch).unwrap_or_default();
+                dirty_by_task.insert(t.task_id.clone(), changed);
+            }
+        }
+
+        let mut all_changed: HashSet<String> = HashSet::new();
+        for files in dirty_by_task.values() {
+            all_changed.extend(files.iter().cloned());
+        }
+
+        let mut adj_1hop: HashMap<String, HashSet<String>> = HashMap::new();
+        let mut adj_2hop: HashMap<String, HashSet<String>> = HashMap::new();
+        for f in &all_changed {
+            if let Ok(h1) = file_neighbors(&self.store.conn, f, 1) {
+                adj_1hop.insert(f.clone(), h1);
+            }
+            if let Ok(h2) = file_neighbors(&self.store.conn, f, 2) {
+                adj_2hop.insert(f.clone(), h2);
+            }
+        }
+
+        let active_vec: Vec<(String, Vec<String>)> = dirty_by_task
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        let collisions = compute_collisions(&active_vec, &adj_1hop, &adj_2hop);
+        let mut collision_by_file = HashMap::new();
+        for c in &collisions {
+            collision_by_file
+                .entry(c.file.clone())
+                .and_modify(|cur: &mut CollisionSeverity| {
+                    if c.severity == CollisionSeverity::Red {
+                        *cur = CollisionSeverity::Red;
+                    }
+                })
+                .or_insert(c.severity);
+        }
+
+        self.snapshot.dirty_by_task = dirty_by_task;
+        self.snapshot.collisions = collisions;
+        self.snapshot.collision_by_file = collision_by_file;
+        self.snapshot.radar_rows = build_radar_rows(
+            &self.snapshot.coupling,
+            &self.snapshot.locks,
+            &self.snapshot.dirty_by_task,
+            &self.snapshot.collision_by_file,
+        );
+        Ok(())
+    }
+
+    pub fn filtered_sessions(&self) -> Vec<&SessionRecord> {
+        let q = self.filter_text.trim().to_ascii_lowercase();
+        self.snapshot
+            .sessions
+            .iter()
+            .filter(|s| {
+                if q.is_empty() {
+                    return true;
+                }
+                s.client_name.to_ascii_lowercase().contains(&q)
+                    || s.model.as_deref().unwrap_or("").to_ascii_lowercase().contains(&q)
+                    || s.role.as_str().contains(&q)
+                    || s.current_task_id
+                        .as_deref()
+                        .unwrap_or("")
+                        .to_ascii_lowercase()
+                        .contains(&q)
+            })
+            .collect()
+    }
+
+    /// Board items ordered by section: Ready, In Progress, Blocked/Orphaned, Review, Done.
+    pub fn ordered_board_tasks(&self) -> Vec<&TaskRecord> {
+        let q = self.filter_text.trim().to_ascii_lowercase();
+        let section_rank = |status: &str| match status {
+            "ready" => 0,
+            "in_progress" => 1,
+            "blocked" | "orphaned" => 2,
+            "review" => 3,
+            "done" => 4,
+            _ => 5,
+        };
+        let mut items: Vec<&TaskRecord> = self
+            .snapshot
+            .tasks
+            .iter()
+            .filter(|t| {
+                if q.is_empty() {
+                    return true;
+                }
+                t.task_id.to_ascii_lowercase().contains(&q)
+                    || t.title.to_ascii_lowercase().contains(&q)
+                    || t.status.to_ascii_lowercase().contains(&q)
+            })
+            .collect();
+        items.sort_by_key(|t| (section_rank(&t.status), std::cmp::Reverse(t.priority), t.created_at));
+        items
+    }
+
+    pub fn filtered_radar_rows(&self) -> Vec<&RadarRow> {
+        let q = self.filter_text.trim().to_ascii_lowercase();
+        self.snapshot
+            .radar_rows
+            .iter()
+            .filter(|r| {
+                if q.is_empty() {
+                    return true;
+                }
+                r.coupling.file_path.to_ascii_lowercase().contains(&q)
+                    || r.coupling.language.to_ascii_lowercase().contains(&q)
+            })
+            .collect()
+    }
+
+    pub fn filtered_gate_tasks(&self) -> Vec<&TaskRecord> {
+        let q = self.filter_text.trim().to_ascii_lowercase();
+        self.snapshot
+            .tasks
+            .iter()
+            .filter(|t| t.status == "review")
+            .filter(|t| {
+                if q.is_empty() {
+                    return true;
+                }
+                t.task_id.to_ascii_lowercase().contains(&q)
+                    || t.title.to_ascii_lowercase().contains(&q)
+            })
+            .collect()
+    }
+
+    pub fn selected_task_id(&self) -> Option<String> {
+        match self.tab {
+            Tab::Pulse => self
+                .filtered_sessions()
+                .get(self.selected_pulse)
+                .and_then(|s| s.current_task_id.clone()),
+            Tab::Board => self
+                .ordered_board_tasks()
+                .get(self.selected_board)
+                .map(|t| t.task_id.clone()),
+            Tab::Gate => self
+                .filtered_gate_tasks()
+                .get(self.selected_gate)
+                .map(|t| t.task_id.clone()),
+            Tab::Radar => self
+                .filtered_radar_rows()
+                .get(self.selected_radar)
+                .and_then(|r| r.touching_tasks.first().cloned()),
+        }
+    }
+
+    pub fn ensure_selected_gate_diff(&mut self) {
+        let Some(task_id) = self
+            .filtered_gate_tasks()
+            .get(self.selected_gate)
+            .map(|t| t.task_id.clone())
+        else {
+            return;
+        };
+        let Some(task) = self.snapshot.tasks.iter().find(|t| t.task_id == task_id) else {
+            return;
+        };
+        let branch = task
+            .branch_name
+            .clone()
+            .unwrap_or_else(|| format!("gary/{task_id}"));
+        let wt_path = task
+            .worktree_path
+            .as_deref()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| self.store.paths.worktrees_dir.join(&task_id));
+
+        let sha = git::git(&self.store.paths.root, &["rev-parse", &branch])
+            .unwrap_or_else(|_| "unknown".to_string());
+
+        let needs_refresh = self
+            .diff_cache
+            .get(&task_id)
+            .is_none_or(|c| c.sha != sha);
+        if needs_refresh {
+            let text = worktree::diff_text(&wt_path, &self.store.paths.root, &branch)
+                .or_else(|_| {
+                    let base = worktree::merge_base(&self.store.paths.root, &branch)?;
+                    git::git_stdout_exact(&self.store.paths.root, &["diff", &format!("{base}..{branch}")])
+                })
+                .unwrap_or_default();
+            let lines = diff::highlight_diff(&text);
+            self.diff_cache.insert(task_id, CachedDiff { sha, lines });
+        }
+    }
+
+    pub fn current_list_len(&self) -> usize {
+        match self.tab {
+            Tab::Pulse => self.filtered_sessions().len(),
+            Tab::Board => self.ordered_board_tasks().len(),
+            Tab::Radar => self.filtered_radar_rows().len(),
+            Tab::Gate => self.filtered_gate_tasks().len(),
+        }
+    }
+
+    pub fn selected_index_mut(&mut self) -> &mut usize {
+        match self.tab {
+            Tab::Pulse => &mut self.selected_pulse,
+            Tab::Board => &mut self.selected_board,
+            Tab::Radar => &mut self.selected_radar,
+            Tab::Gate => &mut self.selected_gate,
+        }
+    }
+
+    pub fn move_selection(&mut self, delta: isize) {
+        let len = self.current_list_len();
+        let idx = self.selected_index_mut();
+        if len == 0 {
+            *idx = 0;
+            return;
+        }
+        let next = (*idx as isize + delta).clamp(0, len as isize - 1) as usize;
+        *idx = next;
+        self.inspector_scroll = 0;
+        if self.tab == Tab::Gate {
+            self.ensure_selected_gate_diff();
+        }
+    }
+
+    pub fn clamp_selections(&mut self) {
+        let p_len = self.filtered_sessions().len();
+        if p_len == 0 {
+            self.selected_pulse = 0;
+        } else {
+            self.selected_pulse = self.selected_pulse.min(p_len - 1);
+        }
+        let b_len = self.ordered_board_tasks().len();
+        if b_len == 0 {
+            self.selected_board = 0;
+        } else {
+            self.selected_board = self.selected_board.min(b_len - 1);
+        }
+        let r_len = self.filtered_radar_rows().len();
+        if r_len == 0 {
+            self.selected_radar = 0;
+        } else {
+            self.selected_radar = self.selected_radar.min(r_len - 1);
+        }
+        let g_len = self.filtered_gate_tasks().len();
+        if g_len == 0 {
+            self.selected_gate = 0;
+        } else {
+            self.selected_gate = self.selected_gate.min(g_len - 1);
+        }
+    }
+
+    pub fn switch_project(&mut self, entry: &RegistryEntry) -> anyhow::Result<()> {
+        let paths = ProjectPaths::for_mode(entry.path.clone(), entry.mode)?;
+        let next_store = Store::open_at_paths(paths)?;
+        self.store = next_store;
+        self.diff_cache.clear();
+        self.filter_text.clear();
+        self.selected_pulse = 0;
+        self.selected_board = 0;
+        self.selected_radar = 0;
+        self.selected_gate = 0;
+        self.recompute_collisions()?;
+        self.refresh_snapshot()?;
+        self.set_toast(format!("Switched to {}", entry.name));
+        Ok(())
+    }
+
+    pub fn open_project_switcher(&mut self) {
+        let Ok(data_dir) = gary_data_dir() else {
+            self.set_toast("Unable to locate registry");
+            return;
+        };
+        let reg = registry::load(&data_dir).unwrap_or_default();
+        let mut projects: Vec<(String, RegistryEntry)> = reg.into_iter().collect();
+        projects.sort_by_key(|a| std::cmp::Reverse(a.1.last_opened_ms));
+        self.modal = Modal::ProjectSwitcher {
+            projects,
+            selected: 0,
+        };
+    }
+
+    pub fn copy_selected_brief(&mut self) {
+        let Some(tid) = self.selected_task_id() else {
+            self.set_toast("No task selected");
+            return;
+        };
+        match brief::handoff_brief(&self.store, &tid) {
+            Ok(hb) => {
+                let md = hb.to_markdown();
+                match clipboard::copy(&md) {
+                    Ok(via) => self.set_toast(format!("Copied brief for {tid} via {via}")),
+                    Err(e) => self.set_toast(format!("Copy failed: {e}")),
+                }
+            }
+            Err(e) => self.set_toast(format!("Brief error: {e}")),
+        }
+    }
+
+    pub fn toggle_selected_lock(&mut self) {
+        if self.tab != Tab::Radar {
+            self.set_toast("Switch to [3 Radar] to toggle a module lock");
+            return;
+        }
+        let Some(file_path) = self
+            .filtered_radar_rows()
+            .get(self.selected_radar)
+            .map(|r| r.coupling.file_path.clone())
+        else {
+            self.set_toast("No module selected");
+            return;
+        };
+        match locks::toggle_human_lock(&mut self.store, &file_path, "locked by human in TUI") {
+            Ok(locked) => {
+                let _ = self.refresh_snapshot();
+                self.set_toast(if locked {
+                    format!("Locked {file_path}")
+                } else {
+                    format!("Unlocked {file_path}")
+                });
+            }
+            Err(e) => self.set_toast(format!("Lock error: {e}")),
+        }
+    }
+
+    pub fn execute_palette_action(&mut self, action: PaletteAction) {
+        self.modal = Modal::None;
+        match action {
+            PaletteAction::TabPulse => {
+                self.tab = Tab::Pulse;
+                self.inspector_focused = false;
+            }
+            PaletteAction::TabBoard => {
+                self.tab = Tab::Board;
+                self.inspector_focused = false;
+            }
+            PaletteAction::TabRadar => {
+                self.tab = Tab::Radar;
+                self.inspector_focused = false;
+            }
+            PaletteAction::TabGate => {
+                self.tab = Tab::Gate;
+                self.inspector_focused = false;
+                self.ensure_selected_gate_diff();
+            }
+            PaletteAction::ToggleInspector => {
+                self.show_inspector = !self.show_inspector;
+                if !self.show_inspector {
+                    self.inspector_focused = false;
+                }
+            }
+            PaletteAction::ToggleMouse => {
+                self.mouse_enabled = !self.mouse_enabled;
+                self.set_toast(if self.mouse_enabled {
+                    "Mouse capture ON"
+                } else {
+                    "Mouse capture OFF (native selection active)"
+                });
+            }
+            PaletteAction::StartFilter => {
+                self.filter_active = true;
+            }
+            PaletteAction::ProjectSwitcher => self.open_project_switcher(),
+            PaletteAction::CopyBrief => self.copy_selected_brief(),
+            PaletteAction::RethinkTask => {
+                if let Some(tid) = self.selected_task_id() {
+                    self.modal = Modal::ConfirmRethink { task_id: tid };
+                } else {
+                    self.set_toast("No task selected");
+                }
+            }
+            PaletteAction::ToggleHumanLock => self.toggle_selected_lock(),
+            PaletteAction::ReindexGraph => match graph::indexer::index_repo(&mut self.store, false) {
+                Ok(stats) => {
+                    let _ = self.recompute_collisions();
+                    let _ = self.refresh_snapshot();
+                    self.set_toast(format!(
+                        "Indexed {} files ({} changed) in {} ms",
+                        stats.files_scanned, stats.files_changed, stats.ms
+                    ));
+                }
+                Err(e) => self.set_toast(format!("Index error: {e}")),
+            },
+            PaletteAction::MergeReview => {
+                if let Some(t) = self.filtered_gate_tasks().get(self.selected_gate).cloned() {
+                    let branch = t
+                        .branch_name
+                        .clone()
+                        .unwrap_or_else(|| format!("gary/{}", t.task_id));
+                    self.modal = Modal::ConfirmMerge {
+                        task_id: t.task_id.clone(),
+                        branch,
+                    };
+                } else {
+                    self.set_toast("No review task selected in Gate");
+                }
+            }
+            PaletteAction::RejectReview => {
+                if let Some(t) = self.filtered_gate_tasks().get(self.selected_gate).cloned() {
+                    self.modal = Modal::RejectNotes {
+                        task_id: t.task_id.clone(),
+                        input: String::new(),
+                    };
+                } else {
+                    self.set_toast("No review task selected in Gate");
+                }
+            }
+            PaletteAction::ShowHelp => {
+                self.modal = Modal::Help;
+            }
+            PaletteAction::Quit => {
+                self.should_quit = true;
+            }
+        }
+    }
+
+    pub fn confirm_rethink(&mut self, task_id: &str) {
+        match tasks::rethink(&mut self.store, Some(task_id), "rethought from TUI") {
+            Ok(res) => {
+                let _ = self.recompute_collisions();
+                let _ = self.refresh_snapshot();
+                self.set_toast(format!("Rethought {} (attempt #{})", res.task_id, res.attempt_id));
+            }
+            Err(e) => self.set_toast(format!("Rethink failed: {e}")),
+        }
+    }
+
+    pub fn confirm_merge(&mut self, task_id: &str) {
+        match tasks::approve(&mut self.store, None, task_id, Some("approved in TUI Gate")) {
+            Ok(_) => {
+                let _ = self.recompute_collisions();
+                let _ = self.refresh_snapshot();
+                self.set_toast(format!("Merged {task_id} into main"));
+            }
+            Err(e) => self.set_toast(format!("Merge failed: {e}")),
+        }
+    }
+
+    pub fn confirm_reject(&mut self, task_id: &str, notes: &str) {
+        let msg = if notes.trim().is_empty() {
+            "rejected in TUI Gate"
+        } else {
+            notes.trim()
+        };
+        match tasks::reject(&mut self.store, None, task_id, msg) {
+            Ok(t) => {
+                let _ = self.recompute_collisions();
+                let _ = self.refresh_snapshot();
+                self.set_toast(format!("Rejected {task_id} -> {}", t.status));
+            }
+            Err(e) => self.set_toast(format!("Reject failed: {e}")),
+        }
+    }
+}
+
+/// Pure layout breakpoint: horizontal 60/40 at `width >= 80`, vertical stack below 80.
+pub fn split_main_layout(area: Rect, show_inspector: bool) -> (Rect, Option<Rect>) {
+    if !show_inspector {
+        return (area, None);
+    }
+    if area.width >= 80 {
+        let chunks = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Percentage(60), Constraint::Percentage(40)])
+            .split(area);
+        (chunks[0], Some(chunks[1]))
+    } else {
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Percentage(55), Constraint::Percentage(45)])
+            .split(area);
+        (chunks[0], Some(chunks[1]))
+    }
+}
+
+/// Self-written subsequence fuzzy scorer. Higher score = better match; `None` = no match.
+pub fn fuzzy_score(query: &str, candidate: &str) -> Option<i64> {
+    let q = query.trim().to_ascii_lowercase();
+    if q.is_empty() {
+        return Some(0);
+    }
+    let c = candidate.to_ascii_lowercase();
+    let c_chars: Vec<char> = c.chars().collect();
+    let mut score: i64 = 0;
+    let mut ci = 0usize;
+    let mut prev_match: Option<usize> = None;
+
+    for qc in q.chars() {
+        let mut found = None;
+        while ci < c_chars.len() {
+            if c_chars[ci] == qc {
+                found = Some(ci);
+                ci += 1;
+                break;
+            }
+            ci += 1;
+        }
+        let pos = found?;
+        score += 10;
+        if pos == 0 || matches!(c_chars.get(pos.saturating_sub(1)), Some(' ' | '_' | '-' | '/' | '(')) {
+            score += 15;
+        }
+        if let Some(prev) = prev_match
+            && pos == prev + 1
+        {
+            score += 20;
+        }
+        prev_match = Some(pos);
+    }
+
+    score -= (c_chars.len() as i64) / 4;
+    Some(score)
+}
+
+/// Compute 1-hop / 2-hop / direct collisions across pairs of `in_progress` tasks.
+pub fn compute_collisions(
+    in_progress: &[(String, Vec<String>)],
+    adj_1hop: &HashMap<String, HashSet<String>>,
+    adj_2hop: &HashMap<String, HashSet<String>>,
+) -> Vec<CollisionAlert> {
+    let mut alerts = Vec::new();
+    for i in 0..in_progress.len() {
+        for j in (i + 1)..in_progress.len() {
+            let (ta, files_a) = &in_progress[i];
+            let (tb, files_b) = &in_progress[j];
+            let set_b: HashSet<&str> = files_b.iter().map(String::as_str).collect();
+
+            for fa in files_a {
+                let direct = set_b.contains(fa.as_str());
+                let hop1 = !direct
+                    && adj_1hop
+                        .get(fa)
+                        .is_some_and(|n| files_b.iter().any(|fb| n.contains(fb)));
+                let hop2 = !direct
+                    && !hop1
+                    && adj_2hop
+                        .get(fa)
+                        .is_some_and(|n| files_b.iter().any(|fb| n.contains(fb)));
+
+                if direct || hop1 {
+                    alerts.push(CollisionAlert {
+                        task_a: ta.clone(),
+                        task_b: tb.clone(),
+                        file: fa.clone(),
+                        severity: CollisionSeverity::Red,
+                    });
+                } else if hop2 {
+                    alerts.push(CollisionAlert {
+                        task_a: ta.clone(),
+                        task_b: tb.clone(),
+                        file: fa.clone(),
+                        severity: CollisionSeverity::Amber,
+                    });
+                }
+            }
+        }
+    }
+    alerts
+}
+
+fn build_radar_rows(
+    coupling: &[ModuleCouplingRow],
+    locks: &[LockRecord],
+    dirty_by_task: &BTreeMap<String, Vec<String>>,
+    collision_by_file: &HashMap<String, CollisionSeverity>,
+) -> Vec<RadarRow> {
+    let mut rows: Vec<RadarRow> = coupling
+        .iter()
+        .map(|c| {
+            let mut touching_tasks = Vec::new();
+            for (tid, files) in dirty_by_task {
+                if files.iter().any(|f| f == &c.file_path) {
+                    touching_tasks.push(tid.clone());
+                }
+            }
+            let locked = locks
+                .iter()
+                .find(|l| locks::module_matches_file(&l.module_path, &c.file_path))
+                .cloned();
+            let collision = collision_by_file.get(&c.file_path).copied();
+            RadarRow {
+                coupling: c.clone(),
+                active_touches: touching_tasks.len(),
+                locked,
+                collision,
+                touching_tasks,
+            }
+        })
+        .collect();
+
+    rows.sort_by(|a, b| {
+        b.active_touches
+            .cmp(&a.active_touches)
+            .then_with(|| (b.coupling.fan_in + b.coupling.fan_out).cmp(&(a.coupling.fan_in + a.coupling.fan_out)))
+            .then_with(|| a.coupling.file_path.cmp(&b.coupling.file_path))
+    });
+    rows
+}
+
+/// Load a read snapshot from SQLite using a separate read connection.
+pub fn load_snapshot(
+    store: &mut Store,
+    dirty_by_task: &BTreeMap<String, Vec<String>>,
+    collisions: &[CollisionAlert],
+    collision_by_file: &HashMap<String, CollisionSeverity>,
+) -> anyhow::Result<TuiSnapshot> {
+    let conn = Store::open_secondary_conn(&store.paths)?;
+    let sessions = sessions::list_sessions(&conn)?;
+    let tasks = brief::list_tasks(&conn)?;
+    let locks = locks::list_all_active_locks(&conn)?;
+    let coupling = module_coupling_table(&conn)?;
+
+    let mut attempts_by_task: HashMap<String, Vec<AttemptRecord>> = HashMap::new();
+    for t in &tasks {
+        attempts_by_task.insert(t.task_id.clone(), brief::list_attempts(&conn, &t.task_id)?);
+    }
+
+    let mut review_notes = HashMap::new();
+    if let Ok(mut stmt) = conn.prepare("SELECT key, value FROM meta WHERE key LIKE 'review_note:%'")
+        && let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+    {
+        for (k, v) in rows.flatten() {
+            if let Some(tid) = k.strip_prefix("review_note:") {
+                review_notes.insert(tid.to_string(), v);
+            }
+        }
+    }
+
+    let radar_rows = build_radar_rows(&coupling, &locks, dirty_by_task, collision_by_file);
+
+    Ok(TuiSnapshot {
+        sessions,
+        tasks,
+        attempts_by_task,
+        locks,
+        review_notes,
+        coupling,
+        dirty_by_task: dirty_by_task.clone(),
+        collisions: collisions.to_vec(),
+        collision_by_file: collision_by_file.clone(),
+        radar_rows,
+    })
+}

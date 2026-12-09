@@ -5,6 +5,7 @@ pub mod logging;
 pub mod mcp;
 pub mod provision;
 pub mod store;
+pub mod tui;
 pub mod util;
 pub mod worktree;
 
