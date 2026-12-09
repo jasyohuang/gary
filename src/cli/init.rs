@@ -2,6 +2,7 @@ use std::path::Path;
 
 use clap::Args;
 
+use crate::graph::indexer::index_repo;
 use crate::store::{Store, StoreMode};
 
 #[derive(Debug, Args)]
@@ -26,7 +27,7 @@ pub fn run(repo: &Path, args: InitArgs) -> anyhow::Result<()> {
         StoreMode::Global
     };
 
-    let store = Store::init(repo, mode)?;
+    let mut store = Store::init(repo, mode)?;
     println!(
         "Initialized G.A.R.Y. ({}) for {}",
         store.paths.mode,
@@ -34,7 +35,11 @@ pub fn run(repo: &Path, args: InitArgs) -> anyhow::Result<()> {
     );
     println!("  state: {}", store.paths.state_dir.display());
     if !args.no_index {
-        eprintln!("note: initial CodeGraph indexing will be available in Milestone 2");
+        let stats = index_repo(&mut store, true)?;
+        println!(
+            "  graph: {} files -> {} nodes, {} edges in {} ms",
+            stats.files_scanned, stats.nodes, stats.edges, stats.ms
+        );
     }
     Ok(())
 }

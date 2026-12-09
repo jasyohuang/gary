@@ -3,6 +3,12 @@ use std::process::ExitCode;
 
 use clap::Args;
 
+use crate::core::brief::{self, HandoffBrief, TaskRecord};
+use crate::graph::ensure_fresh;
+use crate::graph::query::{ActiveLockInfo, GraphSlice, SymbolMatch, fts_search, query_graph};
+use crate::store::Store;
+use crate::util::clipboard;
+
 #[derive(Debug, Args)]
 pub struct AskArgs {
     /// Query text (e.g. "callers of foo", "impact bar", "brief T001")
@@ -18,7 +24,323 @@ pub struct AskArgs {
     pub json: bool,
 }
 
-pub fn run(_repo: &Path, _args: AskArgs) -> ExitCode {
-    eprintln!("not yet implemented");
-    ExitCode::from(2)
+enum AskRoute {
+    Callers(String),
+    Callees(String),
+    Impact(String),
+    Deps(String),
+    Locks(Option<String>),
+    Tasks,
+    Task(String),
+    Brief(String),
+    Fts(String),
+}
+
+pub fn run(repo: &Path, args: AskArgs) -> ExitCode {
+    match run_inner(repo, args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e:#}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn run_inner(repo: &Path, args: AskArgs) -> anyhow::Result<()> {
+    let mut store = Store::open(repo)?;
+    let _ = ensure_fresh(&mut store, 30_000)?;
+    let raw = args.query.join(" ").trim().to_string();
+
+    let (text_out, json_out) = match route_query(&raw) {
+        AskRoute::Callers(target) => {
+            let slice = query_graph(&store.conn, &target, 1)?;
+            (
+                format_slice(&slice, Some("callers")),
+                serde_json::to_string_pretty(&slice)?,
+            )
+        }
+        AskRoute::Callees(target) => {
+            let slice = query_graph(&store.conn, &target, 1)?;
+            (
+                format_slice(&slice, Some("callees")),
+                serde_json::to_string_pretty(&slice)?,
+            )
+        }
+        AskRoute::Impact(target) => {
+            let slice = query_graph(&store.conn, &target, 2)?;
+            (
+                format_slice(&slice, None),
+                serde_json::to_string_pretty(&slice)?,
+            )
+        }
+        AskRoute::Deps(target) => {
+            let slice = query_graph(&store.conn, &target, 1)?;
+            (
+                format_slice(&slice, Some("deps")),
+                serde_json::to_string_pretty(&slice)?,
+            )
+        }
+        AskRoute::Locks(filter) => {
+            let locks = brief::list_active_locks(&store.conn, filter.as_deref())?;
+            (
+                format_locks(&locks),
+                serde_json::to_string_pretty(&locks)?,
+            )
+        }
+        AskRoute::Tasks => {
+            let tasks = brief::list_tasks(&store.conn)?;
+            (
+                format_tasks(&tasks),
+                serde_json::to_string_pretty(&tasks)?,
+            )
+        }
+        AskRoute::Task(id) => {
+            let task = brief::get_task(&store.conn, &id)?
+                .ok_or_else(|| anyhow::anyhow!("task '{id}' not found"))?;
+            let attempts = brief::list_attempts(&store.conn, &id)?;
+            let val = serde_json::json!({ "task": task, "attempts": attempts });
+            (
+                format_single_task(&task, attempts.len()),
+                serde_json::to_string_pretty(&val)?,
+            )
+        }
+        AskRoute::Brief(id) => {
+            let hb: HandoffBrief = brief::handoff_brief(&store, &id)?;
+            (hb.to_markdown(), serde_json::to_string_pretty(&hb)?)
+        }
+        AskRoute::Fts(q) => {
+            let hits = fts_search(&store.conn, &q, 50)?;
+            (
+                format_fts(&q, &hits),
+                serde_json::to_string_pretty(&hits)?,
+            )
+        }
+    };
+
+    let output = if args.json { json_out } else { text_out };
+    println!("{output}");
+
+    if args.copy {
+        match clipboard::copy(&output) {
+            Ok(method) => eprintln!("copied to clipboard via {method}"),
+            Err(e) => eprintln!("warning: clipboard copy failed: {e:#}"),
+        }
+    }
+
+    Ok(())
+}
+
+fn route_query(raw: &str) -> AskRoute {
+    let trimmed = raw.trim();
+    let lower = trimmed.to_ascii_lowercase();
+
+    for prefix in ["callers of ", "who calls "] {
+        if let Some(rest) = strip_prefix_ci(trimmed, &lower, prefix) {
+            return AskRoute::Callers(rest);
+        }
+    }
+    for prefix in ["callees of ", "what does "] {
+        if let Some(mut rest) = strip_prefix_ci(trimmed, &lower, prefix) {
+            if prefix == "what does "
+                && let Some(stripped) = rest.strip_suffix(" call").or_else(|| rest.strip_suffix(" call?"))
+            {
+                rest = stripped.trim().to_string();
+            }
+            return AskRoute::Callees(rest);
+        }
+    }
+    for prefix in ["impact ", "blast "] {
+        if let Some(rest) = strip_prefix_ci(trimmed, &lower, prefix) {
+            return AskRoute::Impact(rest);
+        }
+    }
+    for prefix in ["deps ", "imports "] {
+        if let Some(rest) = strip_prefix_ci(trimmed, &lower, prefix) {
+            return AskRoute::Deps(rest);
+        }
+    }
+    if lower == "locks" {
+        return AskRoute::Locks(None);
+    }
+    if let Some(rest) = strip_prefix_ci(trimmed, &lower, "locks on ") {
+        return AskRoute::Locks(Some(rest));
+    }
+    if let Some(rest) = strip_prefix_ci(trimmed, &lower, "locks ") {
+        return AskRoute::Locks(Some(rest));
+    }
+    if lower == "tasks" || lower == "status" {
+        return AskRoute::Tasks;
+    }
+    if let Some(rest) = strip_prefix_ci(trimmed, &lower, "task ") {
+        return AskRoute::Task(rest);
+    }
+    for prefix in ["brief ", "handoff "] {
+        if let Some(rest) = strip_prefix_ci(trimmed, &lower, prefix) {
+            return AskRoute::Brief(rest);
+        }
+    }
+    AskRoute::Fts(trimmed.to_string())
+}
+
+fn strip_prefix_ci(orig: &str, lower: &str, prefix: &str) -> Option<String> {
+    if lower.starts_with(prefix) {
+        let rest = orig[prefix.len()..].trim();
+        if !rest.is_empty() {
+            return Some(rest.to_string());
+        }
+    }
+    None
+}
+
+fn format_slice(slice: &GraphSlice, focus: Option<&str>) -> String {
+    let mut out = String::new();
+    out.push_str(&format!(
+        "Target: {} ({} match(es), fan_in={}, fan_out={})\n",
+        slice.target,
+        slice.matches.len(),
+        slice.coupling.fan_in,
+        slice.coupling.fan_out
+    ));
+    for m in &slice.matches {
+        out.push_str(&format!(
+            "  [{}] {} ({}:{}-{})\n",
+            m.kind, m.symbol, m.file, m.start_line, m.end_line
+        ));
+    }
+
+    if matches!(focus, None | Some("callers")) && !slice.callers.is_empty() {
+        out.push_str("\nCallers (hop 1):\n");
+        for c in &slice.callers {
+            out.push_str(&format!("  {} ({}:{})\n", c.symbol, c.file, c.line));
+        }
+    }
+    if matches!(focus, None | Some("callees")) && !slice.callees.is_empty() {
+        out.push_str("\nCallees (hop 1):\n");
+        for c in &slice.callees {
+            if c.file.is_empty() {
+                out.push_str(&format!("  {}\n", c.symbol));
+            } else {
+                out.push_str(&format!("  {} ({}:{})\n", c.symbol, c.file, c.line));
+            }
+        }
+    }
+    if matches!(focus, None | Some("deps")) {
+        if !slice.imports.is_empty() {
+            out.push_str("\nImports:\n");
+            for i in &slice.imports {
+                out.push_str(&format!("  {}\n", i.symbol));
+            }
+        }
+        if !slice.imported_by.is_empty() {
+            out.push_str("\nImported by:\n");
+            for i in &slice.imported_by {
+                out.push_str(&format!("  {}\n", i.file));
+            }
+        }
+    }
+    if let Some(h2) = &slice.hop2 {
+        if !h2.callers.is_empty() {
+            out.push_str("\nCallers (hop 2):\n");
+            for c in &h2.callers {
+                out.push_str(&format!("  {} ({}:{})\n", c.symbol, c.file, c.line));
+            }
+        }
+        if !h2.callees.is_empty() {
+            out.push_str("\nCallees (hop 2):\n");
+            for c in &h2.callees {
+                if c.file.is_empty() {
+                    out.push_str(&format!("  {}\n", c.symbol));
+                } else {
+                    out.push_str(&format!("  {} ({}:{})\n", c.symbol, c.file, c.line));
+                }
+            }
+        }
+        if !h2.imported_by.is_empty() {
+            out.push_str("\nImported by (hop 2):\n");
+            for i in &h2.imported_by {
+                out.push_str(&format!("  {}\n", i.file));
+            }
+        }
+    }
+    if !slice.locks.is_empty() {
+        out.push_str("\nActive Locks:\n");
+        for l in &slice.locks {
+            out.push_str(&format!(
+                "  {} [{}] {}\n",
+                l.module_path, l.locked_by, l.reason
+            ));
+        }
+    }
+    out
+}
+
+fn format_locks(locks: &[ActiveLockInfo]) -> String {
+    if locks.is_empty() {
+        return "No active locks.\n".to_string();
+    }
+    let mut out = String::from("Active Locks:\n");
+    for l in locks {
+        out.push_str(&format!(
+            "  #{} {} [{}]{}: {}\n",
+            l.lock_id,
+            l.module_path,
+            l.locked_by,
+            l.task_id
+                .as_deref()
+                .map(|t| format!(" (task {t})"))
+                .unwrap_or_default(),
+            l.reason
+        ));
+    }
+    out
+}
+
+fn format_tasks(tasks: &[TaskRecord]) -> String {
+    if tasks.is_empty() {
+        return "No tasks recorded.\n".to_string();
+    }
+    let mut out = String::from("Tasks:\n");
+    for t in tasks {
+        out.push_str(&format!(
+            "  {} [{}] (p={}) {}\n",
+            t.task_id, t.status, t.priority, t.title
+        ));
+    }
+    out
+}
+
+fn format_single_task(t: &TaskRecord, attempt_count: usize) -> String {
+    format!(
+        "{}: {} [{}] (priority={}, attempts={})\n  modules: {}\n  deps: {}\n  spec: {}\n",
+        t.task_id,
+        t.title,
+        t.status,
+        t.priority,
+        attempt_count,
+        if t.modules.is_empty() {
+            "-".to_string()
+        } else {
+            t.modules.join(", ")
+        },
+        if t.depends_on.is_empty() {
+            "-".to_string()
+        } else {
+            t.depends_on.join(", ")
+        },
+        t.spec
+    )
+}
+
+fn format_fts(query: &str, hits: &[SymbolMatch]) -> String {
+    if hits.is_empty() {
+        return format!("No symbols matching '{query}'.\n");
+    }
+    let mut out = format!("Matches for '{query}':\n");
+    for h in hits {
+        out.push_str(&format!(
+            "  [{}] {} ({}:{}-{})\n",
+            h.kind, h.symbol, h.file, h.start_line, h.end_line
+        ));
+    }
+    out
 }

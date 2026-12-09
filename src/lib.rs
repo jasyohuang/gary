@@ -1,4 +1,6 @@
 pub mod cli;
+pub mod core;
+pub mod graph;
 pub mod logging;
 pub mod store;
 pub mod util;
