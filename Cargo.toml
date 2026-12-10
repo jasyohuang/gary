@@ -2,6 +2,12 @@
 name = "gary-helper"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
+description = "G.A.R.Y. (Get Agents Ready for You): passive side-pane cockpit, CodeGraph, and MCP coordinator for AI coding agents"
+repository = "https://github.com/<your-github-user>/gary"
+readme = "README.md"
+keywords = ["mcp", "ai-agents", "tui", "codegraph", "tree-sitter"]
+categories = ["command-line-utilities", "development-tools"]
 
 [lib]
 name = "gary"
