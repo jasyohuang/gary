@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::text::Line;
@@ -23,6 +23,7 @@ use crate::store::Store;
 use crate::store::paths::{ProjectPaths, gary_data_dir};
 use crate::store::registry::{self, RegistryEntry};
 use crate::tui::diff;
+use crate::tui::theme::TuiConfig;
 use crate::util::clipboard;
 use crate::util::git;
 use crate::worktree;
@@ -111,7 +112,26 @@ pub enum Modal {
         task_id: String,
         input: String,
     },
+    Messages {
+        scroll: u16,
+    },
     Help,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoticeKind {
+    Info,
+    Success,
+    Warning,
+    Error,
+}
+
+#[derive(Debug, Clone)]
+pub struct Notice {
+    pub kind: NoticeKind,
+    pub text: String,
+    pub timestamp: String,
+    pub created: Instant,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,6 +141,7 @@ pub enum PaletteAction {
     TabRadar,
     TabGate,
     ToggleInspector,
+    TogglePause,
     ToggleMouse,
     StartFilter,
     ProjectSwitcher,
@@ -134,6 +155,10 @@ pub enum PaletteAction {
     ReindexGraph,
     MergeReview,
     RejectReview,
+    ShowMessages,
+    ToggleReducedMotion,
+    ToggleAscii,
+    CycleColorMode,
     ShowHelp,
     Quit,
 }
@@ -150,7 +175,12 @@ pub const PALETTE_ITEMS: &[PaletteItem] = &[
     PaletteItem { label: "Switch to Radar tab", shortcut: "3", action: PaletteAction::TabRadar },
     PaletteItem { label: "Switch to Gate tab", shortcut: "4", action: PaletteAction::TabGate },
     PaletteItem { label: "Toggle inspector drawer", shortcut: "i", action: PaletteAction::ToggleInspector },
+    PaletteItem { label: "Pause / resume live polling", shortcut: "z", action: PaletteAction::TogglePause },
+    PaletteItem { label: "Open session message log", shortcut: "L", action: PaletteAction::ShowMessages },
     PaletteItem { label: "Toggle mouse capture", shortcut: "m", action: PaletteAction::ToggleMouse },
+    PaletteItem { label: "Toggle reduced motion (static mode)", shortcut: "-", action: PaletteAction::ToggleReducedMotion },
+    PaletteItem { label: "Toggle ASCII borders & glyphs", shortcut: "-", action: PaletteAction::ToggleAscii },
+    PaletteItem { label: "Cycle color tier (truecolor/ansi16/mono)", shortcut: "-", action: PaletteAction::CycleColorMode },
     PaletteItem { label: "Filter current list", shortcut: "/", action: PaletteAction::StartFilter },
     PaletteItem { label: "Switch repository (Project Switcher)", shortcut: "p", action: PaletteAction::ProjectSwitcher },
     PaletteItem { label: "Copy handoff brief (OSC 52)", shortcut: "y", action: PaletteAction::CopyBrief },
@@ -196,19 +226,27 @@ pub struct TuiSnapshot {
 pub struct AppState {
     pub store: Store,
     pub snapshot: TuiSnapshot,
+    pub config: TuiConfig,
     pub tab: Tab,
     pub show_inspector: bool,
     pub inspector_focused: bool,
     pub inspector_scroll: u16,
     pub mouse_enabled: bool,
+    pub paused: bool,
+    pub pending_updates: usize,
     pub filter_active: bool,
     pub filter_text: String,
     pub selected_pulse: usize,
     pub selected_board: usize,
     pub selected_radar: usize,
     pub selected_gate: usize,
+    tracked_pulse_id: Option<String>,
+    tracked_board_id: Option<String>,
+    tracked_radar_path: Option<String>,
+    tracked_gate_id: Option<String>,
     pub modal: Modal,
-    pub toast: Option<(String, Instant)>,
+    pub active_notice: Option<Notice>,
+    pub message_log: Vec<Notice>,
     pub celebrate_until: Option<Instant>,
     pub diff_cache: HashMap<String, CachedDiff>,
     pub tick_count: u64,
@@ -220,25 +258,37 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new(mut store: Store) -> anyhow::Result<Self> {
+    pub fn new(store: Store) -> anyhow::Result<Self> {
+        Self::new_with_config(store, TuiConfig::from_env())
+    }
+
+    pub fn new_with_config(mut store: Store, config: TuiConfig) -> anyhow::Result<Self> {
         let now = Instant::now();
         let snapshot = load_snapshot(&mut store, &BTreeMap::new(), &[], &HashMap::new())?;
         let mut app = Self {
             store,
             snapshot,
+            config,
             tab: Tab::Pulse,
             show_inspector: true,
             inspector_focused: false,
             inspector_scroll: 0,
             mouse_enabled: false,
+            paused: false,
+            pending_updates: 0,
             filter_active: false,
             filter_text: String::new(),
             selected_pulse: 0,
             selected_board: 0,
             selected_radar: 0,
             selected_gate: 0,
+            tracked_pulse_id: None,
+            tracked_board_id: None,
+            tracked_radar_path: None,
+            tracked_gate_id: None,
             modal: Modal::None,
-            toast: None,
+            active_notice: None,
+            message_log: Vec::new(),
             celebrate_until: None,
             diff_cache: HashMap::new(),
             tick_count: 0,
@@ -250,27 +300,103 @@ impl AppState {
         };
         app.recompute_collisions()?;
         app.refresh_snapshot()?;
+        app.sync_tracked_selections();
         Ok(app)
     }
 
+    fn push_notice(&mut self, kind: NoticeKind, msg: impl Into<String>) {
+        let secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let h = (secs / 3600) % 24;
+        let m = (secs / 60) % 60;
+        let s = secs % 60;
+        let notice = Notice {
+            kind,
+            text: msg.into(),
+            timestamp: format!("{h:02}:{m:02}:{s:02}Z"),
+            created: Instant::now(),
+        };
+        self.message_log.push(notice.clone());
+        if self.message_log.len() > 200 {
+            let drain = self.message_log.len() - 200;
+            self.message_log.drain(0..drain);
+        }
+        self.active_notice = Some(notice);
+    }
+
+    pub fn notify_info(&mut self, msg: impl Into<String>) {
+        self.push_notice(NoticeKind::Info, msg);
+    }
+
+    pub fn notify_success(&mut self, msg: impl Into<String>) {
+        self.push_notice(NoticeKind::Success, msg);
+    }
+
+    pub fn notify_warn(&mut self, msg: impl Into<String>) {
+        self.push_notice(NoticeKind::Warning, msg);
+    }
+
+    pub fn notify_error(&mut self, msg: impl Into<String>) {
+        self.push_notice(NoticeKind::Error, msg);
+    }
+
     pub fn set_toast(&mut self, msg: impl Into<String>) {
-        self.toast = Some((msg.into(), Instant::now()));
+        self.notify_info(msg);
+    }
+
+    pub fn active_notice_display(&self) -> Option<&Notice> {
+        self.active_notice.as_ref().and_then(|n| match n.kind {
+            NoticeKind::Warning | NoticeKind::Error => Some(n),
+            NoticeKind::Info | NoticeKind::Success => {
+                if n.created.elapsed().as_secs() < 4 {
+                    Some(n)
+                } else {
+                    None
+                }
+            }
+        })
     }
 
     pub fn active_toast(&self) -> Option<&str> {
-        self.toast.as_ref().and_then(|(m, at)| {
-            if at.elapsed().as_secs() < 4 {
-                Some(m.as_str())
-            } else {
-                None
-            }
-        })
+        self.active_notice_display().map(|n| n.text.as_str())
+    }
+
+    pub fn dismiss_sticky_notice(&mut self) -> bool {
+        if let Some(n) = &self.active_notice
+            && matches!(n.kind, NoticeKind::Warning | NoticeKind::Error)
+        {
+            self.active_notice = None;
+            return true;
+        }
+        false
+    }
+
+    pub fn toggle_pause(&mut self) {
+        self.paused = !self.paused;
+        if self.paused {
+            self.notify_info("Live updates PAUSED (press z to resume)");
+        } else {
+            self.pending_updates = 0;
+            let _ = self.recompute_collisions();
+            let _ = self.refresh_snapshot();
+            self.notify_success("Live updates resumed");
+        }
     }
 
     /// Periodic timer tick (called roughly every 100ms).
     pub fn on_tick(&mut self) {
         self.tick_count = self.tick_count.wrapping_add(1);
         let now = Instant::now();
+
+        if self.paused {
+            if now.duration_since(self.last_snapshot).as_secs() >= 1 {
+                self.pending_updates = self.pending_updates.saturating_add(1);
+                self.last_snapshot = now;
+            }
+            return;
+        }
 
         if now.duration_since(self.last_liveness).as_secs() >= 2 {
             let _ = liveness::sweep(&mut self.store);
@@ -309,12 +435,12 @@ impl AppState {
             self.snapshot.pet = new_pet.clone();
             self.celebrate_until = Some(Instant::now() + Duration::from_secs(5));
             if leveled {
-                self.set_toast(format!(
-                    "Gary leveled up to Lv.{}! New accessories may be unlocked (H).",
+                self.notify_success(format!(
+                    "Gary leveled up to Lv.{}! New hat unlocked (H).",
                     new_pet.level
                 ));
             } else {
-                self.set_toast("Gary celebrates a completed task! (+25 XP)");
+                self.notify_success("Gary celebrates a completed task! (+25 XP)");
             }
         }
         self.clamp_selections();
@@ -578,10 +704,11 @@ impl AppState {
         let idx = self.selected_index_mut();
         if len == 0 {
             *idx = 0;
-            return;
+        } else {
+            let next = (*idx as isize + delta).clamp(0, len as isize - 1) as usize;
+            *idx = next;
         }
-        let next = (*idx as isize + delta).clamp(0, len as isize - 1) as usize;
-        *idx = next;
+        self.sync_tracked_selections();
         self.inspector_scroll = 0;
         if self.tab == Tab::Gate {
             self.ensure_selected_gate_diff();
@@ -590,31 +717,144 @@ impl AppState {
         }
     }
 
+    pub fn jump_start(&mut self) {
+        if self.inspector_focused {
+            self.inspector_scroll = 0;
+            return;
+        }
+        *self.selected_index_mut() = 0;
+        self.sync_tracked_selections();
+        self.inspector_scroll = 0;
+        if self.tab == Tab::Gate {
+            self.ensure_selected_gate_diff();
+        } else if self.tab == Tab::Radar {
+            self.ensure_selected_radar_graph();
+        }
+    }
+
+    pub fn jump_end(&mut self) {
+        if self.inspector_focused {
+            self.inspector_scroll = self.inspector_scroll.saturating_add(500);
+            return;
+        }
+        let len = self.current_list_len();
+        *self.selected_index_mut() = len.saturating_sub(1);
+        self.sync_tracked_selections();
+        self.inspector_scroll = 0;
+        if self.tab == Tab::Gate {
+            self.ensure_selected_gate_diff();
+        } else if self.tab == Tab::Radar {
+            self.ensure_selected_radar_graph();
+        }
+    }
+
+    pub fn move_half_page(&mut self, down: bool) {
+        if self.inspector_focused {
+            if down {
+                self.inspector_scroll = self.inspector_scroll.saturating_add(8);
+            } else {
+                self.inspector_scroll = self.inspector_scroll.saturating_sub(8);
+            }
+        } else {
+            self.move_selection(if down { 8 } else { -8 });
+        }
+    }
+
+    pub fn jump_gate_hunk(&mut self, next: bool) {
+        if self.tab != Tab::Gate {
+            return;
+        }
+        let Some(tid) = self
+            .filtered_gate_tasks()
+            .get(self.selected_gate)
+            .map(|t| t.task_id.clone())
+        else {
+            return;
+        };
+        let Some(cached) = self.diff_cache.get(&tid) else {
+            return;
+        };
+        let header_offset: usize = 4;
+        let hunk_offsets: Vec<u16> = cached
+            .lines
+            .iter()
+            .enumerate()
+            .filter_map(|(i, line)| {
+                let text: String = line.spans.iter().map(|sp| sp.content.as_ref()).collect();
+                if text.trim_start().starts_with("@@") {
+                    Some((i + header_offset).min(u16::MAX as usize) as u16)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if hunk_offsets.is_empty() {
+            return;
+        }
+        if next {
+            if let Some(&pos) = hunk_offsets.iter().find(|&&p| p > self.inspector_scroll) {
+                self.inspector_scroll = pos;
+            } else {
+                self.inspector_scroll = hunk_offsets[0];
+            }
+        } else if let Some(&pos) = hunk_offsets.iter().rev().find(|&&p| p < self.inspector_scroll) {
+            self.inspector_scroll = pos;
+        } else {
+            self.inspector_scroll = *hunk_offsets.last().unwrap_or(&0);
+        }
+    }
+
+    pub fn sync_tracked_selections(&mut self) {
+        self.tracked_pulse_id = self
+            .filtered_sessions()
+            .get(self.selected_pulse)
+            .map(|s| s.session_id.clone());
+        self.tracked_board_id = self
+            .ordered_board_tasks()
+            .get(self.selected_board)
+            .map(|t| t.task_id.clone());
+        self.tracked_radar_path = self
+            .filtered_radar_rows()
+            .get(self.selected_radar)
+            .map(|r| r.coupling.file_path.clone());
+        self.tracked_gate_id = self
+            .filtered_gate_tasks()
+            .get(self.selected_gate)
+            .map(|t| t.task_id.clone());
+    }
+
     pub fn clamp_selections(&mut self) {
-        let p_len = self.filtered_sessions().len();
-        if p_len == 0 {
-            self.selected_pulse = 0;
-        } else {
-            self.selected_pulse = self.selected_pulse.min(p_len - 1);
-        }
-        let b_len = self.ordered_board_tasks().len();
-        if b_len == 0 {
-            self.selected_board = 0;
-        } else {
-            self.selected_board = self.selected_board.min(b_len - 1);
-        }
-        let r_len = self.filtered_radar_rows().len();
-        if r_len == 0 {
-            self.selected_radar = 0;
-        } else {
-            self.selected_radar = self.selected_radar.min(r_len - 1);
-        }
-        let g_len = self.filtered_gate_tasks().len();
-        if g_len == 0 {
-            self.selected_gate = 0;
-        } else {
-            self.selected_gate = self.selected_gate.min(g_len - 1);
-        }
+        let p_ids: Vec<String> = self
+            .filtered_sessions()
+            .iter()
+            .map(|s| s.session_id.clone())
+            .collect();
+        self.selected_pulse =
+            reconcile_selection(&p_ids, self.selected_pulse, &mut self.tracked_pulse_id);
+
+        let b_ids: Vec<String> = self
+            .ordered_board_tasks()
+            .iter()
+            .map(|t| t.task_id.clone())
+            .collect();
+        self.selected_board =
+            reconcile_selection(&b_ids, self.selected_board, &mut self.tracked_board_id);
+
+        let r_ids: Vec<String> = self
+            .filtered_radar_rows()
+            .iter()
+            .map(|r| r.coupling.file_path.clone())
+            .collect();
+        self.selected_radar =
+            reconcile_selection(&r_ids, self.selected_radar, &mut self.tracked_radar_path);
+
+        let g_ids: Vec<String> = self
+            .filtered_gate_tasks()
+            .iter()
+            .map(|t| t.task_id.clone())
+            .collect();
+        self.selected_gate =
+            reconcile_selection(&g_ids, self.selected_gate, &mut self.tracked_gate_id);
     }
 
     pub fn switch_project(&mut self, entry: &RegistryEntry) -> anyhow::Result<()> {
@@ -656,17 +896,17 @@ impl AppState {
             Ok(hb) => {
                 let md = hb.to_markdown();
                 match clipboard::copy(&md) {
-                    Ok(via) => self.set_toast(format!("Copied brief for {tid} via {via}")),
-                    Err(e) => self.set_toast(format!("Copy failed: {e}")),
+                    Ok(via) => self.notify_success(format!("Copied brief for {tid} via {via}")),
+                    Err(e) => self.notify_error(format!("Copy failed: {e}")),
                 }
             }
-            Err(e) => self.set_toast(format!("Brief error: {e}")),
+            Err(e) => self.notify_error(format!("Brief error: {e}")),
         }
     }
 
     pub fn copy_selected_starter_prompt(&mut self) {
         let Some(tid) = self.selected_task_id() else {
-            self.set_toast("No task selected");
+            self.notify_warn("No task selected");
             return;
         };
         let prompt_res = if let Some(sp) = self.snapshot.starter_prompts.get(&tid) {
@@ -676,13 +916,13 @@ impl AppState {
         };
         match prompt_res {
             Ok(sp) => match clipboard::copy(&sp.prompt_text) {
-                Ok(via) => self.set_toast(format!(
+                Ok(via) => self.notify_success(format!(
                     "Copied Wave {} ({}) Starter Prompt for {tid} via {via}",
                     sp.wave, sp.execution_mode
                 )),
-                Err(e) => self.set_toast(format!("Copy failed: {e}")),
+                Err(e) => self.notify_error(format!("Copy failed: {e}")),
             },
-            Err(e) => self.set_toast(format!("Starter prompt error: {e}")),
+            Err(e) => self.notify_error(format!("Starter prompt error: {e}")),
         }
     }
 
@@ -692,15 +932,15 @@ impl AppState {
                 self.snapshot.pet = p.clone();
                 if leveled {
                     self.celebrate_until = Some(Instant::now() + Duration::from_secs(4));
-                    self.set_toast(format!("Yum! Gary leveled up to Lv.{}!", p.level));
+                    self.notify_success(format!("Yum! Gary leveled up to Lv.{}!", p.level));
                 } else {
-                    self.set_toast(format!(
-                        "Fed Gary! Hunger {}% · Happiness {}% (+10 XP)",
+                    self.notify_success(format!(
+                        "Fed Gary! Hunger {}% · Happiness {}% (+5 XP)",
                         p.hunger, p.happiness
                     ));
                 }
             }
-            Err(e) => self.set_toast(format!("Could not feed Gary: {e}")),
+            Err(e) => self.notify_error(format!("Could not feed Gary: {e}")),
         }
     }
 
@@ -710,12 +950,12 @@ impl AppState {
                 self.snapshot.pet = p.clone();
                 if leveled {
                     self.celebrate_until = Some(Instant::now() + Duration::from_secs(4));
-                    self.set_toast(format!("Gary loves pats! Lv.{} reached!", p.level));
+                    self.notify_success(format!("Gary loves pats! Lv.{} reached!", p.level));
                 } else {
-                    self.set_toast(format!("Patted Gary! Happiness {}% (+5 XP)", p.happiness));
+                    self.notify_success(format!("Patted Gary! Happiness {}% (+5 XP)", p.happiness));
                 }
             }
-            Err(e) => self.set_toast(format!("Could not pat Gary: {e}")),
+            Err(e) => self.notify_error(format!("Could not pat Gary: {e}")),
         }
     }
 
@@ -724,15 +964,20 @@ impl AppState {
             Ok(p) => {
                 let (name, glyph) = PET_HATS.get(p.hat_index).copied().unwrap_or(("none", ""));
                 self.snapshot.pet = p;
-                self.set_toast(format!("Gary's hat: {name} {glyph}"));
+                let g = if self.config.ascii || glyph.is_empty() {
+                    ""
+                } else {
+                    glyph
+                };
+                self.notify_info(format!("Gary's hat: {name} {g}").trim_end().to_string());
             }
-            Err(e) => self.set_toast(format!("Could not switch hat: {e}")),
+            Err(e) => self.notify_error(format!("Could not switch hat: {e}")),
         }
     }
 
     pub fn toggle_selected_lock(&mut self) {
         if self.tab != Tab::Radar {
-            self.set_toast("Switch to [3 Radar] to toggle a module lock");
+            self.notify_warn("Switch to [3 Radar] to toggle a module lock");
             return;
         }
         let Some(file_path) = self
@@ -740,19 +985,19 @@ impl AppState {
             .get(self.selected_radar)
             .map(|r| r.coupling.file_path.clone())
         else {
-            self.set_toast("No module selected");
+            self.notify_warn("No module selected");
             return;
         };
         match locks::toggle_human_lock(&mut self.store, &file_path, "locked by human in TUI") {
             Ok(locked) => {
                 let _ = self.refresh_snapshot();
-                self.set_toast(if locked {
+                self.notify_success(if locked {
                     format!("Locked {file_path}")
                 } else {
                     format!("Unlocked {file_path}")
                 });
             }
-            Err(e) => self.set_toast(format!("Lock error: {e}")),
+            Err(e) => self.notify_error(format!("Lock error: {e}")),
         }
     }
 
@@ -782,6 +1027,30 @@ impl AppState {
                 if !self.show_inspector {
                     self.inspector_focused = false;
                 }
+            }
+            PaletteAction::TogglePause => self.toggle_pause(),
+            PaletteAction::ShowMessages => {
+                self.modal = Modal::Messages { scroll: 0 };
+            }
+            PaletteAction::ToggleReducedMotion => {
+                self.config.reduced_motion = !self.config.reduced_motion;
+                self.notify_info(if self.config.reduced_motion {
+                    "Reduced motion ON (static frames)"
+                } else {
+                    "Reduced motion OFF (animations enabled)"
+                });
+            }
+            PaletteAction::ToggleAscii => {
+                self.config.ascii = !self.config.ascii;
+                self.notify_info(if self.config.ascii {
+                    "ASCII mode ON"
+                } else {
+                    "Unicode box-drawing ON"
+                });
+            }
+            PaletteAction::CycleColorMode => {
+                self.config.color_mode = self.config.color_mode.cycle();
+                self.notify_info(format!("Color tier: {}", self.config.color_mode.label()));
             }
             PaletteAction::ToggleMouse => {
                 self.mouse_enabled = !self.mouse_enabled;
@@ -857,9 +1126,9 @@ impl AppState {
             Ok(res) => {
                 let _ = self.recompute_collisions();
                 let _ = self.refresh_snapshot();
-                self.set_toast(format!("Rethought {} (attempt #{})", res.task_id, res.attempt_id));
+                self.notify_success(format!("Rethought {} (attempt #{})", res.task_id, res.attempt_id));
             }
-            Err(e) => self.set_toast(format!("Rethink failed: {e}")),
+            Err(e) => self.notify_error(format!("Rethink failed: {e}")),
         }
     }
 
@@ -868,9 +1137,9 @@ impl AppState {
             Ok(_) => {
                 let _ = self.recompute_collisions();
                 let _ = self.refresh_snapshot();
-                self.set_toast(format!("Merged {task_id} into main"));
+                self.notify_success(format!("Merged {task_id} into main"));
             }
-            Err(e) => self.set_toast(format!("Merge failed: {e}")),
+            Err(e) => self.notify_error(format!("Merge failed: {e}")),
         }
     }
 
@@ -884,11 +1153,26 @@ impl AppState {
             Ok(t) => {
                 let _ = self.recompute_collisions();
                 let _ = self.refresh_snapshot();
-                self.set_toast(format!("Rejected {task_id} -> {}", t.status));
+                self.notify_warn(format!("Rejected {task_id} -> {}", t.status));
             }
-            Err(e) => self.set_toast(format!("Reject failed: {e}")),
+            Err(e) => self.notify_error(format!("Reject failed: {e}")),
         }
     }
+}
+
+fn reconcile_selection(ids: &[String], current_idx: usize, tracked: &mut Option<String>) -> usize {
+    if ids.is_empty() {
+        *tracked = None;
+        return 0;
+    }
+    if let Some(target) = tracked.as_deref()
+        && let Some(pos) = ids.iter().position(|id| id == target)
+    {
+        return pos;
+    }
+    let clamped = current_idx.min(ids.len() - 1);
+    *tracked = Some(ids[clamped].clone());
+    clamped
 }
 
 /// Pure layout breakpoint: horizontal 60/40 at `width >= 80`, vertical stack below 80.

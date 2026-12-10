@@ -10,12 +10,24 @@ pub mod pulse;
 pub mod radar;
 
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Direction, Layout};
+use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Paragraph, Wrap};
 
 use crate::tui::app::{AppState, Modal, Tab};
+use crate::tui::theme;
+
+pub const MIN_WIDTH: u16 = 46;
+pub const MIN_HEIGHT: u16 = 14;
 
 pub fn draw(frame: &mut Frame, app: &AppState) {
     let size = frame.area();
+    if size.width < MIN_WIDTH || size.height < MIN_HEIGHT {
+        render_too_small(frame, size, app);
+        return;
+    }
+
     let header_height = if app.filter_active || !app.filter_text.is_empty() {
         3
     } else {
@@ -43,19 +55,55 @@ pub fn draw(frame: &mut Frame, app: &AppState) {
 
     match &app.modal {
         Modal::None => {}
-        Modal::Palette { query, selected } => palette::render(frame, size, query, *selected),
+        Modal::Palette { query, selected } => {
+            palette::render(frame, size, query, *selected, &app.config);
+        }
         Modal::ProjectSwitcher { projects, selected } => {
-            modal::render_project_switcher(frame, size, projects, *selected);
+            modal::render_project_switcher(frame, size, projects, *selected, &app.config);
         }
         Modal::ConfirmRethink { task_id } => {
-            modal::render_confirm_rethink(frame, size, task_id);
+            modal::render_confirm_rethink(frame, size, task_id, &app.config);
         }
         Modal::ConfirmMerge { task_id, branch } => {
-            modal::render_confirm_merge(frame, size, task_id, branch);
+            modal::render_confirm_merge(frame, size, task_id, branch, &app.config);
         }
         Modal::RejectNotes { task_id, input } => {
-            modal::render_reject_notes(frame, size, task_id, input);
+            modal::render_reject_notes(frame, size, task_id, input, &app.config);
         }
-        Modal::Help => help::render(frame, size),
+        Modal::Messages { scroll } => {
+            modal::render_message_log(frame, size, &app.message_log, *scroll, &app.config);
+        }
+        Modal::Help => help::render(frame, size, &app.config),
     }
+}
+
+fn render_too_small(frame: &mut Frame, size: Rect, app: &AppState) {
+    let pal = app.config.palette();
+    let msg_area = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Fill(1),
+            Constraint::Length(4.min(size.height)),
+            Constraint::Fill(1),
+        ])
+        .split(size)[1];
+    let lines = vec![
+        Line::from(Span::styled(
+            format!(
+                "Terminal too small ({}x{}): need {}x{}",
+                size.width, size.height, MIN_WIDTH, MIN_HEIGHT
+            ),
+            Style::default()
+                .fg(pal.amber)
+                .add_modifier(Modifier::BOLD),
+        )),
+        Line::from(Span::styled(
+            "Resize window, or press q to quit",
+            theme::muted_style_cfg(&app.config),
+        )),
+    ];
+    let para = Paragraph::new(lines)
+        .alignment(ratatui::layout::Alignment::Center)
+        .wrap(Wrap { trim: true });
+    frame.render_widget(para, msg_area);
 }

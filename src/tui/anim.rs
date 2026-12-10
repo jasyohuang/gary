@@ -1,10 +1,11 @@
-//! Pure animation frame helpers driven by `app.tick_count` (100ms per tick).
+//! Pure animation frame helpers driven by `app.tick_count` (100ms per tick),
+//! honoring `TuiConfig` (`reduced_motion`, `ascii`, and adaptive `Palette`).
 
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use crate::core::pet::PetState;
-use crate::tui::theme;
+use crate::core::pet::{PET_HATS, PetState};
+use crate::tui::theme::{self, TuiConfig};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PetMood {
@@ -50,6 +51,10 @@ pub fn derive_pet_mood(
     }
 }
 
+pub fn effective_tick(tick: u64, cfg: &TuiConfig) -> u64 {
+    if cfg.reduced_motion { 0 } else { tick }
+}
+
 /// Animated snail mascot in the sticky header.
 pub fn snail_header_frame(tick: u64, has_active: bool, has_collision: bool) -> &'static str {
     if has_collision {
@@ -62,6 +67,18 @@ pub fn snail_header_frame(tick: u64, has_active: bool, has_collision: bool) -> &
     }
     const IDLE_FRAMES: &[&str] = &["_@_o", "_@_o", "_@_O", "_@_o", "_@_-", "_@_o"];
     IDLE_FRAMES[((tick / 5) as usize) % IDLE_FRAMES.len()]
+}
+
+pub fn snail_header_frame_cfg(
+    tick: u64,
+    has_active: bool,
+    has_collision: bool,
+    cfg: &TuiConfig,
+) -> &'static str {
+    if cfg.reduced_motion || cfg.ascii {
+        return if has_collision { "!_@_O" } else { "_@_o" };
+    }
+    snail_header_frame(tick, has_active, has_collision)
 }
 
 /// Cute 4-line animated ASCII snail shown in `[1] Pulse` when no sessions are connected yet.
@@ -94,121 +111,171 @@ pub fn empty_pulse_snail(tick: u64) -> [&'static str; 4] {
     }
 }
 
-/// Render Gary the Snail's interactive miniature terrarium widget lines.
+/// Render Gary the Snail's interactive miniature terrarium widget lines (default config).
 pub fn pet_terrarium_lines(pet: &PetState, mood: PetMood, tick: u64) -> Vec<Line<'static>> {
-    let (_, hat_icon) = pet.current_hat();
-    // Ping-pong horizontal wander offset 0..=8
-    let phase = ((tick / 5) % 16) as usize;
-    let offset = if phase <= 8 { phase } else { 16 - phase };
+    pet_terrarium_lines_cfg(pet, mood, tick, &TuiConfig::default())
+}
+
+/// Config-aware interactive Gary the Snail terrarium (`Palette`, `reduced_motion`, `ascii`).
+pub fn pet_terrarium_lines_cfg(
+    pet: &PetState,
+    mood: PetMood,
+    tick: u64,
+    cfg: &TuiConfig,
+) -> Vec<Line<'static>> {
+    let pal = cfg.palette();
+    let t = effective_tick(tick, cfg);
+    let (hat_name, hat_icon) = PET_HATS
+        .get(pet.hat_index.min(pet.unlocked_hat_count().saturating_sub(1)))
+        .copied()
+        .unwrap_or(("none", ""));
+    let hat_display = if cfg.ascii {
+        if hat_name == "none" {
+            ""
+        } else {
+            hat_name
+        }
+    } else {
+        hat_icon
+    };
+
+    // Ping-pong horizontal wander offset 0..=8 (0 when reduced motion)
+    let offset = if cfg.reduced_motion {
+        2
+    } else {
+        let phase = ((t / 5) % 16) as usize;
+        if phase <= 8 { phase } else { 16 - phase }
+    };
     let pad = " ".repeat(offset);
 
     let (eyes, mouth, particle) = match mood {
         PetMood::Celebrating => {
-            if (tick / 2).is_multiple_of(2) {
-                ("^   ^", "\\o/", "✦ 🎉 *")
+            if cfg.ascii {
+                ("^   ^", "\\o/", "* !")
+            } else if (t / 2).is_multiple_of(2) {
+                ("^   ^", "\\o/", "✦ *")
             } else {
-                ("★   ★", "\\v/", "* ✦ ♪")
+                ("*   *", "\\v/", "* ✦")
             }
         }
         PetMood::Hyped => {
-            if (tick / 2).is_multiple_of(2) {
+            if cfg.ascii {
+                ("@   @", "\\v/", "!")
+            } else if (t / 2).is_multiple_of(2) {
                 ("@   @", "\\v/", "♪ ✦")
             } else {
                 ("O   O", "\\|/", "✦ ♪")
             }
         }
-        PetMood::Cheerful => ("@   @", "\\v/", "♪"),
+        PetMood::Cheerful => ("@   @", "\\v/", if cfg.ascii { "+" } else { "♪" }),
         PetMood::Hungry => ("o   o", "\\~/", "(leaf?)"),
         PetMood::Sleepy => {
-            if (tick / 6).is_multiple_of(2) {
+            if (t / 6).is_multiple_of(2) {
                 ("-   -", "\\_/", "zZz")
             } else {
                 ("-   -", "\\_/", " zZ")
             }
         }
         PetMood::Chill => {
-            if (tick / 8).is_multiple_of(5) {
+            if !cfg.reduced_motion && (t / 8).is_multiple_of(5) {
                 ("-   -", "\\v/", "")
             } else {
-                ("@   @", "\\v/", "·")
+                ("@   @", "\\v/", if cfg.ascii { "." } else { "·" })
             }
         }
     };
 
-    let hat_line = if hat_icon.is_empty() {
+    let hat_line = if hat_display.is_empty() {
         format!("{pad}               {particle}")
     } else {
-        format!("{pad}    {hat_icon}          {particle}")
+        format!("{pad}    {hat_display:<8}   {particle}")
     };
 
-    let ground_scroll = match (tick / 4) % 4 {
-        0 => "~~..~~..*..~~..~~..*..~~..~~",
-        1 => ".~~..~~..*..~~..~~..*..~~..~",
-        2 => "..~~..~~..*..~~..~~..*..~~..",
-        _ => "~..~~..~~..*..~~..~~..*..~~.",
+    let ground_scroll = if cfg.reduced_motion {
+        "~~..~~..*..~~..~~..*..~~..~~"
+    } else {
+        match (t / 4) % 4 {
+            0 => "~~..~~..*..~~..~~..*..~~..~~",
+            1 => ".~~..~~..*..~~..~~..*..~~..~",
+            2 => "..~~..~~..*..~~..~~..*..~~..",
+            _ => "~..~~..~~..*..~~..~~..*..~~.",
+        }
     };
 
-    let happy_bar = mini_bar(pet.happiness, 5);
-    let full_bar = mini_bar(pet.hunger, 5);
+    let next_xp = pet.xp_for_next_level();
+    let xp_bar = xp_progress_bar(pet.xp, next_xp, 8, cfg.ascii);
 
     vec![
-        Line::from(Span::styled(
-            hat_line,
-            Style::default().fg(theme::ACCENT_AMBER),
-        )),
+        Line::from(Span::styled(hat_line, Style::default().fg(pal.amber))),
         Line::from(Span::styled(
             format!("{pad}   .----.   {eyes}"),
-            Style::default()
-                .fg(theme::ACCENT_MINT)
-                .add_modifier(Modifier::BOLD),
+            Style::default().fg(pal.mint).add_modifier(Modifier::BOLD),
         )),
         Line::from(Span::styled(
             format!("{pad}  / .-\"-.`.  {mouth}"),
-            Style::default().fg(theme::ACCENT_CYAN),
+            Style::default().fg(pal.cyan),
         )),
         Line::from(Span::styled(
             format!("{pad}  | | '\\ \\ \\_/ )"),
-            Style::default().fg(theme::ACCENT_CYAN),
+            Style::default().fg(pal.cyan),
         )),
         Line::from(Span::styled(
             format!("{pad},-' `-.' /.'  /"),
-            Style::default().fg(theme::ACCENT_BLUE),
+            Style::default().fg(pal.blue),
         )),
-        Line::from(Span::styled(
-            ground_scroll,
-            Style::default().fg(theme::ACCENT_GREEN),
-        )),
+        Line::from(Span::styled(ground_scroll, Style::default().fg(pal.green))),
         Line::from(vec![
             Span::styled(
                 format!("Lv.{} ", pet.level),
                 Style::default()
-                    .fg(theme::ACCENT_MAGENTA)
+                    .fg(pal.magenta)
                     .add_modifier(Modifier::BOLD),
             ),
+            Span::styled(format!("[{xp_bar}] "), Style::default().fg(pal.cyan)),
             Span::styled(
-                format!("({}/{}) ", pet.xp, pet.xp_for_next_level()),
-                theme::muted_style(),
+                format!("{}/{} ", pet.xp, next_xp),
+                theme::muted_style_cfg(cfg),
             ),
-            Span::styled(
-                format!("[{}]", mood.label()),
-                Style::default().fg(theme::ACCENT_PINK),
-            ),
+            Span::styled(format!("[{}]", mood.label()), Style::default().fg(pal.pink)),
         ]),
         Line::from(vec![
-            Span::styled("♥ ", Style::default().fg(theme::ACCENT_RED)),
-            Span::styled(happy_bar, Style::default().fg(theme::ACCENT_PINK)),
-            Span::styled("  🌿 ", Style::default().fg(theme::ACCENT_GREEN)),
-            Span::styled(full_bar, Style::default().fg(theme::ACCENT_GREEN)),
-            Span::styled("  f:feed P:pet H:hat", theme::dim_style()),
+            Span::styled("Happy:", theme::muted_style_cfg(cfg)),
+            Span::styled(format!("{}% ", pet.happiness), Style::default().fg(pal.pink)),
+            Span::styled("Full:", theme::muted_style_cfg(cfg)),
+            Span::styled(format!("{}% ", pet.hunger), Style::default().fg(pal.green)),
+            Span::styled("f:feed P:pet H:hat", theme::muted_style_cfg(cfg)),
         ]),
     ]
 }
 
-fn mini_bar(pct: u8, width: usize) -> String {
-    let filled = (((pct as usize).min(100)) * width).div_ceil(100).min(width);
+/// Sub-cell determinate progress bar (`▏▎▍▌▋▊▉█`) with ASCII fallback (`#`).
+pub fn xp_progress_bar(xp: u64, next: u64, width: usize, ascii: bool) -> String {
+    if width == 0 {
+        return String::new();
+    }
+    let denom = next.max(1);
+    let num = xp.min(denom);
+    if ascii {
+        let filled = ((num * width as u64) / denom) as usize;
+        let mut s = String::with_capacity(width);
+        for i in 0..width {
+            s.push(if i < filled { '#' } else { ' ' });
+        }
+        return s;
+    }
+    const PARTIALS: [char; 8] = [' ', '▏', '▎', '▍', '▌', '▋', '▊', '▉'];
+    let eighths_total = ((num * (width as u64) * 8) / denom) as usize;
+    let full = eighths_total / 8;
+    let rem = eighths_total % 8;
     let mut s = String::with_capacity(width);
     for i in 0..width {
-        s.push(if i < filled { '█' } else { '░' });
+        if i < full {
+            s.push('█');
+        } else if i == full && rem > 0 {
+            s.push(PARTIALS[rem]);
+        } else {
+            s.push(' ');
+        }
     }
     s
 }
@@ -224,13 +291,41 @@ pub fn status_spinner(status: &str, tick: u64) -> &'static str {
             const BOUNCE: &[&str] = &["[=   ]", "[ =  ]", "[  = ]", "[   =]", "[  = ]", "[ =  ]"];
             BOUNCE[((tick / 2) as usize) % BOUNCE.len()]
         }
-        "idle" | "connected" => {
-            const BREATHE: &[&str] = &["●", "◉", "○", "◉"];
-            BREATHE[((tick / 4) as usize) % BREATHE.len()]
-        }
-        "disconnected" => "×",
-        _ => "·",
+        "idle" | "connected" => "◉",
+        "disconnected" => "✗",
+        _ => "◦",
     }
+}
+
+pub fn status_spinner_cfg(status: &str, tick: u64, cfg: &TuiConfig) -> &'static str {
+    if cfg.reduced_motion || cfg.ascii {
+        return match status {
+            "coding" => {
+                if cfg.ascii {
+                    "*"
+                } else {
+                    "◉"
+                }
+            }
+            "testing" => "T",
+            "idle" | "connected" => {
+                if cfg.ascii {
+                    "o"
+                } else {
+                    "◦"
+                }
+            }
+            "disconnected" => {
+                if cfg.ascii {
+                    "x"
+                } else {
+                    "✗"
+                }
+            }
+            _ => "-",
+        };
+    }
+    status_spinner(status, tick)
 }
 
 /// Compact 8-char live heartbeat waveform (`▁▂▃▄▅▆▇█`).
@@ -266,6 +361,10 @@ pub fn radar_sweep(tick: u64) -> &'static str {
 
 /// 5-cell coupling heat bar (`░`/`▓`).
 pub fn coupling_bar(total_coupling: usize) -> String {
+    coupling_bar_cfg(total_coupling, false)
+}
+
+pub fn coupling_bar_cfg(total_coupling: usize, ascii: bool) -> String {
     let filled = match total_coupling {
         0 => 0,
         1..=2 => 1,
@@ -274,9 +373,10 @@ pub fn coupling_bar(total_coupling: usize) -> String {
         10..=14 => 4,
         _ => 5,
     };
+    let (on, off) = if ascii { ('#', '.') } else { ('▓', '░') };
     let mut s = String::with_capacity(5);
     for i in 0..5 {
-        s.push(if i < filled { '▓' } else { '░' });
+        s.push(if i < filled { on } else { off });
     }
     s
 }

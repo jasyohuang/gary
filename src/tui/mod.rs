@@ -10,7 +10,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{
-    DisableMouseCapture, EnableMouseCapture, KeyCode, KeyEvent, KeyModifiers,
+    DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, KeyCode,
+    KeyEvent, KeyModifiers,
 };
 use crossterm::execute;
 use crossterm::terminal::{
@@ -22,23 +23,34 @@ use ratatui::backend::CrosstermBackend;
 use crate::store::Store;
 use crate::tui::app::{AppState, Modal, Tab};
 use crate::tui::event::{AppEvent, poll_event};
+use crate::tui::theme::TuiConfig;
 use crate::tui::ui::palette::filtered_palette_items;
 
-/// Run the passive side-pane TUI cockpit on the terminal.
+/// Run the passive side-pane TUI cockpit with environment-detected config.
 pub fn run_tui(repo: &Path) -> anyhow::Result<()> {
+    run_tui_with_config(repo, TuiConfig::from_env())
+}
+
+/// Run the passive side-pane TUI cockpit with an explicit [`TuiConfig`].
+pub fn run_tui_with_config(repo: &Path, cfg: TuiConfig) -> anyhow::Result<()> {
     let store = Store::open(repo)?;
-    let mut app = AppState::new(store)?;
+    let mut app = AppState::new_with_config(store, cfg)?;
 
     enable_raw_mode()?;
     let mut stdout = io::stdout();
-    execute!(stdout, EnterAlternateScreen)?;
+    execute!(stdout, EnterAlternateScreen, EnableBracketedPaste)?;
 
-    // Install panic hook to restore terminal state cleanly.
+    // Install panic hook to restore extra modes and terminal state cleanly.
     let prev_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let _ = disable_raw_mode();
         let mut out = io::stdout();
-        let _ = execute!(out, DisableMouseCapture, LeaveAlternateScreen);
+        let _ = execute!(
+            out,
+            DisableBracketedPaste,
+            DisableMouseCapture,
+            LeaveAlternateScreen
+        );
+        let _ = disable_raw_mode();
         prev_hook(info);
     }));
 
@@ -48,12 +60,13 @@ pub fn run_tui(repo: &Path) -> anyhow::Result<()> {
 
     let res = event_loop(&mut terminal, &mut app);
 
-    let _ = disable_raw_mode();
     let _ = execute!(
         terminal.backend_mut(),
+        DisableBracketedPaste,
         DisableMouseCapture,
         LeaveAlternateScreen
     );
+    let _ = disable_raw_mode();
     let _ = terminal.show_cursor();
 
     res
@@ -93,7 +106,7 @@ fn event_loop(
     Ok(())
 }
 
-fn handle_key(app: &mut AppState, key: KeyEvent) {
+pub fn handle_key(app: &mut AppState, key: KeyEvent) {
     if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
         app.should_quit = true;
         return;
@@ -110,22 +123,49 @@ fn handle_key(app: &mut AppState, key: KeyEvent) {
             }
             return;
         }
+        Modal::Messages { mut scroll } => {
+            match key.code {
+                KeyCode::Esc | KeyCode::Char('L') | KeyCode::Char('q') => {}
+                KeyCode::Up | KeyCode::Char('k') => {
+                    scroll = scroll.saturating_sub(1);
+                    app.modal = Modal::Messages { scroll };
+                }
+                KeyCode::Down | KeyCode::Char('j') => {
+                    scroll = scroll.saturating_add(1);
+                    app.modal = Modal::Messages { scroll };
+                }
+                KeyCode::PageUp => {
+                    scroll = scroll.saturating_sub(8);
+                    app.modal = Modal::Messages { scroll };
+                }
+                KeyCode::PageDown => {
+                    scroll = scroll.saturating_add(8);
+                    app.modal = Modal::Messages { scroll };
+                }
+                _ => app.modal = Modal::Messages { scroll },
+            }
+            return;
+        }
         Modal::ConfirmRethink { task_id } => {
             match key.code {
-                KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
+                KeyCode::Char('y') | KeyCode::Char('Y') => {
                     app.confirm_rethink(&task_id);
                 }
-                KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {}
+                KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc | KeyCode::Enter => {
+                    app.notify_info(format!("Cancelled rethink for {task_id}"));
+                }
                 _ => app.modal = Modal::ConfirmRethink { task_id },
             }
             return;
         }
         Modal::ConfirmMerge { task_id, branch } => {
             match key.code {
-                KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
+                KeyCode::Char('y') | KeyCode::Char('Y') => {
                     app.confirm_merge(&task_id);
                 }
-                KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {}
+                KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc | KeyCode::Enter => {
+                    app.notify_info(format!("Cancelled merge for {task_id}"));
+                }
                 _ => app.modal = Modal::ConfirmMerge { task_id, branch },
             }
             return;
@@ -174,13 +214,24 @@ fn handle_key(app: &mut AppState, key: KeyEvent) {
         }
         Modal::Palette { mut query, mut selected } => {
             let matches = filtered_palette_items(&query);
+            let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
             match key.code {
                 KeyCode::Esc => {}
                 KeyCode::Up => {
                     selected = selected.saturating_sub(1);
                     app.modal = Modal::Palette { query, selected };
                 }
+                KeyCode::Char('k') if ctrl => {
+                    selected = selected.saturating_sub(1);
+                    app.modal = Modal::Palette { query, selected };
+                }
                 KeyCode::Down => {
+                    if !matches.is_empty() {
+                        selected = (selected + 1).min(matches.len() - 1);
+                    }
+                    app.modal = Modal::Palette { query, selected };
+                }
+                KeyCode::Char('j') if ctrl => {
                     if !matches.is_empty() {
                         selected = (selected + 1).min(matches.len() - 1);
                     }
@@ -232,17 +283,32 @@ fn handle_key(app: &mut AppState, key: KeyEvent) {
     }
 
     // Global & view shortcuts
-    if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('p') {
-        app.modal = Modal::Palette {
-            query: String::new(),
-            selected: 0,
-        };
-        return;
+    if key.modifiers.contains(KeyModifiers::CONTROL) {
+        match key.code {
+            KeyCode::Char('p') => {
+                app.modal = Modal::Palette {
+                    query: String::new(),
+                    selected: 0,
+                };
+                return;
+            }
+            KeyCode::Char('u') => {
+                app.move_half_page(false);
+                return;
+            }
+            KeyCode::Char('d') => {
+                app.move_half_page(true);
+                return;
+            }
+            _ => {}
+        }
     }
 
     match key.code {
         KeyCode::Char('q') => app.should_quit = true,
         KeyCode::Char('?') => app.modal = Modal::Help,
+        KeyCode::Char('L') => app.modal = Modal::Messages { scroll: 0 },
+        KeyCode::Char('z') => app.toggle_pause(),
         KeyCode::Char(':') => {
             app.modal = Modal::Palette {
                 query: String::new(),
@@ -258,6 +324,8 @@ fn handle_key(app: &mut AppState, key: KeyEvent) {
             } else if !app.filter_text.is_empty() {
                 app.filter_text.clear();
                 app.clamp_selections();
+            } else {
+                app.dismiss_sticky_notice();
             }
         }
         KeyCode::Enter => {
@@ -268,24 +336,29 @@ fn handle_key(app: &mut AppState, key: KeyEvent) {
         KeyCode::Char('1') => {
             app.tab = Tab::Pulse;
             app.inspector_focused = false;
+            app.inspector_scroll = 0;
         }
         KeyCode::Char('2') => {
             app.tab = Tab::Board;
             app.inspector_focused = false;
+            app.inspector_scroll = 0;
         }
         KeyCode::Char('3') => {
             app.tab = Tab::Radar;
             app.inspector_focused = false;
+            app.inspector_scroll = 0;
             app.ensure_selected_radar_graph();
         }
         KeyCode::Char('4') => {
             app.tab = Tab::Gate;
             app.inspector_focused = false;
+            app.inspector_scroll = 0;
             app.ensure_selected_gate_diff();
         }
         KeyCode::Tab | KeyCode::Right => {
             app.tab = app.tab.next();
             app.inspector_focused = false;
+            app.inspector_scroll = 0;
             if app.tab == Tab::Gate {
                 app.ensure_selected_gate_diff();
             } else if app.tab == Tab::Radar {
@@ -295,12 +368,17 @@ fn handle_key(app: &mut AppState, key: KeyEvent) {
         KeyCode::BackTab | KeyCode::Left => {
             app.tab = app.tab.prev();
             app.inspector_focused = false;
+            app.inspector_scroll = 0;
             if app.tab == Tab::Gate {
                 app.ensure_selected_gate_diff();
             } else if app.tab == Tab::Radar {
                 app.ensure_selected_radar_graph();
             }
         }
+        KeyCode::Char('g') | KeyCode::Home => app.jump_start(),
+        KeyCode::Char('G') | KeyCode::End => app.jump_end(),
+        KeyCode::Char(']') => app.jump_gate_hunk(true),
+        KeyCode::Char('[') => app.jump_gate_hunk(false),
         KeyCode::Up | KeyCode::Char('k') => {
             if app.inspector_focused {
                 app.inspector_scroll = app.inspector_scroll.saturating_sub(1);

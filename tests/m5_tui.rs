@@ -3,6 +3,7 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::Mutex;
 
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use gary::core::sessions::{self, Role};
 use gary::core::tasks::{self, LockInput, TaskInput};
 use gary::graph::indexer::index_repo;
@@ -12,7 +13,10 @@ use gary::tui::app::{
     AppState, CollisionSeverity, Modal, Tab, compute_collisions, fuzzy_score, split_main_layout,
 };
 use gary::tui::diff::highlight_diff;
+use gary::tui::handle_key;
+use gary::tui::theme::{ColorMode, TuiConfig};
 use gary::tui::ui;
+use gary::tui::ui::footer::{fit_footer_line, footer_pairs};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::layout::Rect;
@@ -228,4 +232,226 @@ fn animations_cycle_cleanly_across_ticks() {
             assert!(lines.len() >= 7);
         }
     }
+}
+
+#[test]
+fn too_small_terminal_shows_helpful_floor_message() {
+    with_data_dir(|_| {
+        let repo = init_temp_repo();
+        let store = Store::init(repo.path(), StoreMode::Global).unwrap();
+        let app = AppState::new(store).unwrap();
+
+        let backend = TestBackend::new(38, 10);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|f| ui::draw(f, &app)).unwrap();
+
+        let buf = terminal.backend().buffer();
+        let mut text = String::new();
+        for y in 0..buf.area.height {
+            for x in 0..buf.area.width {
+                text.push_str(buf[(x, y)].symbol());
+            }
+            text.push('\n');
+        }
+        assert!(text.contains("Terminal too small"), "buf:\n{text}");
+        assert!(text.contains("46x14"), "buf:\n{text}");
+    });
+}
+
+#[test]
+fn breakpoint_and_accessibility_modes_render_cleanly() {
+    with_data_dir(|_| {
+        let repo = init_temp_repo();
+        let mut store = Store::init(repo.path(), StoreMode::Global).unwrap();
+        index_repo(&mut store, true).unwrap();
+
+        let pid = std::process::id();
+        sessions::create_session(&mut store, "mm", "claude", "1.0", pid, 1, None).unwrap();
+        sessions::register(&mut store, "mm", Role::Mastermind, "opus", false).unwrap();
+        tasks::plan_tasks(
+            &mut store,
+            "mm",
+            vec![TaskInput {
+                task_id: Some("T001".into()),
+                title: "Verify floor and accessibility modes".into(),
+                spec: "Details".into(),
+                acceptance_criteria: "Tests".into(),
+                depends_on: vec![],
+                modules: vec!["src/lib.rs".into()],
+                priority: Some(100),
+            }],
+            vec![],
+        )
+        .unwrap();
+
+        let cfg = TuiConfig {
+            color_mode: ColorMode::Mono,
+            ascii: true,
+            reduced_motion: true,
+        };
+        let mut app = AppState::new_with_config(store, cfg).unwrap();
+        app.notify_error("sample persistent error");
+
+        for (w, h) in [(130u16, 40u16), (80u16, 24u16), (60u16, 24u16)] {
+            let backend = TestBackend::new(w, h);
+            let mut terminal = Terminal::new(backend).unwrap();
+
+            for tab in [Tab::Pulse, Tab::Board, Tab::Radar, Tab::Gate] {
+                app.tab = tab;
+                if tab == Tab::Radar {
+                    app.ensure_selected_radar_graph();
+                }
+                app.inspector_focused = false;
+                app.modal = Modal::None;
+                terminal.draw(|f| ui::draw(f, &app)).unwrap();
+
+                // Exercise narrow drill-in on < 80 cols
+                app.inspector_focused = true;
+                terminal.draw(|f| ui::draw(f, &app)).unwrap();
+            }
+
+            for modal in [
+                Modal::Messages { scroll: 0 },
+                Modal::ConfirmRethink { task_id: "T001".into() },
+                Modal::ConfirmMerge {
+                    task_id: "T001".into(),
+                    branch: "gary/T001".into(),
+                },
+                Modal::RejectNotes {
+                    task_id: "T001".into(),
+                    input: "needs unit test".into(),
+                },
+            ] {
+                app.modal = modal;
+                terminal.draw(|f| ui::draw(f, &app)).unwrap();
+            }
+        }
+    });
+}
+
+#[test]
+fn stable_id_selection_survives_live_refresh() {
+    with_data_dir(|_| {
+        let repo = init_temp_repo();
+        let mut store = Store::init(repo.path(), StoreMode::Global).unwrap();
+        let pid = std::process::id();
+        sessions::create_session(&mut store, "mm", "claude", "1.0", pid, 1, None).unwrap();
+        sessions::register(&mut store, "mm", Role::Mastermind, "opus", false).unwrap();
+
+        tasks::plan_tasks(
+            &mut store,
+            "mm",
+            vec![
+                TaskInput {
+                    task_id: Some("T001".into()),
+                    title: "Medium".into(),
+                    spec: "".into(),
+                    acceptance_criteria: "".into(),
+                    depends_on: vec![],
+                    modules: vec![],
+                    priority: Some(100),
+                },
+                TaskInput {
+                    task_id: Some("T002".into()),
+                    title: "Lower".into(),
+                    spec: "".into(),
+                    acceptance_criteria: "".into(),
+                    depends_on: vec![],
+                    modules: vec![],
+                    priority: Some(50),
+                },
+            ],
+            vec![],
+        )
+        .unwrap();
+
+        let mut app = AppState::new(store).unwrap();
+        app.tab = Tab::Board;
+        app.move_selection(1);
+        assert_eq!(app.selected_task_id().as_deref(), Some("T002"));
+
+        // Insert a higher-priority task T000 that shifts T002 from index 1 -> index 2
+        tasks::plan_tasks(
+            &mut app.store,
+            "mm",
+            vec![TaskInput {
+                task_id: Some("T000".into()),
+                title: "Urgent".into(),
+                spec: "".into(),
+                acceptance_criteria: "".into(),
+                depends_on: vec![],
+                modules: vec![],
+                priority: Some(500),
+            }],
+            vec![],
+        )
+        .unwrap();
+
+        app.refresh_snapshot().unwrap();
+        assert_eq!(app.selected_board, 2);
+        assert_eq!(app.selected_task_id().as_deref(), Some("T002"));
+    });
+}
+
+#[test]
+fn confirm_modal_defaults_to_no_and_sticky_errors_log() {
+    with_data_dir(|_| {
+        let repo = init_temp_repo();
+        let mut store = Store::init(repo.path(), StoreMode::Global).unwrap();
+        let pid = std::process::id();
+        sessions::create_session(&mut store, "mm", "claude", "1.0", pid, 1, None).unwrap();
+        sessions::register(&mut store, "mm", Role::Mastermind, "opus", false).unwrap();
+        tasks::plan_tasks(
+            &mut store,
+            "mm",
+            vec![TaskInput {
+                task_id: Some("T001".into()),
+                title: "Confirm test".into(),
+                spec: "".into(),
+                acceptance_criteria: "".into(),
+                depends_on: vec![],
+                modules: vec![],
+                priority: None,
+            }],
+            vec![],
+        )
+        .unwrap();
+
+        let mut app = AppState::new(store).unwrap();
+        app.tab = Tab::Board;
+
+        // Sticky error stays until Esc and is stored in message_log
+        app.notify_error("boom");
+        assert!(app.active_notice_display().is_some());
+        assert_eq!(app.message_log.last().unwrap().text, "boom");
+
+        handle_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(app.active_notice_display().is_none());
+        assert!(!app.should_quit);
+        assert_eq!(app.message_log.last().unwrap().text, "boom");
+
+        // Pressing Enter on ConfirmRethink cancels instead of rethinking (safe default = No)
+        app.modal = Modal::ConfirmRethink {
+            task_id: "T001".into(),
+        };
+        handle_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(app.modal, Modal::None));
+        assert!(
+            app.active_toast()
+                .unwrap_or("")
+                .contains("Cancelled rethink")
+        );
+
+        // Footer keeps `? help` and fits within every target terminal width
+        for tab in [Tab::Pulse, Tab::Board, Tab::Radar, Tab::Gate] {
+            app.tab = tab;
+            let pairs = footer_pairs(&app);
+            for max_w in [46usize, 60, 80, 120] {
+                let line = fit_footer_line(&pairs, max_w, &app.config);
+                assert!(line.width() <= max_w, "tab={tab:?} max_w={max_w} w={}", line.width());
+                let flat: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+                assert!(flat.contains("help"), "missing help in footer: {flat:?}");
+            }
+        }
+    });
 }

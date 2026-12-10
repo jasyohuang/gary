@@ -1,122 +1,124 @@
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::layout::{Constraint, Direction, Layout, Margin, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap};
+use ratatui::widgets::{
+    Clear, List, ListItem, ListState, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState,
+    Wrap,
+};
 
 use crate::store::registry::RegistryEntry;
-use crate::tui::theme;
+use crate::tui::app::{Notice, NoticeKind};
+use crate::tui::theme::{self, TuiConfig};
 
 pub fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
-    let popup_layout = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Percentage((100 - percent_y) / 2),
-            Constraint::Percentage(percent_y),
-            Constraint::Percentage((100 - percent_y) / 2),
-        ])
-        .split(r);
+    let target_w = ((u32::from(r.width) * u32::from(percent_x)) / 100) as u16;
+    let clamped_w = target_w.clamp(30.min(r.width), 80.min(r.width));
+    let target_h = ((u32::from(r.height) * u32::from(percent_y)) / 100) as u16;
+    let clamped_h = target_h.clamp(5.min(r.height), r.height);
 
-    Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([
-            Constraint::Percentage((100 - percent_x) / 2),
-            Constraint::Percentage(percent_x),
-            Constraint::Percentage((100 - percent_x) / 2),
-        ])
-        .split(popup_layout[1])[1]
+    let x = r.x + r.width.saturating_sub(clamped_w) / 2;
+    // Slightly above vertical center for crisp dialog posture
+    let y_center = r.height.saturating_sub(clamped_h) / 2;
+    let y = r.y + y_center.saturating_sub(1);
+    Rect::new(x, y, clamped_w, clamped_h)
 }
 
-pub fn render_confirm_rethink(frame: &mut Frame, area: Rect, task_id: &str) {
-    let popup = centered_rect(60, 28, area);
+pub fn render_confirm_rethink(frame: &mut Frame, area: Rect, task_id: &str, cfg: &TuiConfig) {
+    let pal = cfg.palette();
+    let popup = centered_rect(70, 34, area);
     frame.render_widget(Clear, popup);
     let text = vec![
         Line::from(Span::styled(
-            format!("Rethink task {task_id}?"),
-            Style::default()
-                .fg(theme::ACCENT_AMBER)
-                .add_modifier(Modifier::BOLD),
+            format!("Rethink task {task_id}? [y/N]"),
+            Style::default().fg(pal.amber).add_modifier(Modifier::BOLD),
         )),
         Line::from(""),
         Line::from("Captures worktree diff + error log into the forensic ledger,"),
         Line::from("stashes dirty edits cleanly, and resets the task to 'ready'."),
         Line::from(""),
         Line::from(Span::styled(
-            "Press [y / Enter] to confirm, [n / Esc] to cancel.",
-            theme::muted_style(),
+            "Press y to confirm, or Enter / n / Esc to cancel.",
+            theme::muted_style_cfg(cfg),
         )),
     ];
-    let block = Block::default()
-        .title(" Confirm Rethink ")
-        .borders(Borders::ALL)
-        .border_type(theme::BORDER_TYPE)
-        .border_style(theme::border_style(true));
+    let block = theme::modal_block("Confirm Rethink", cfg);
     frame.render_widget(
         Paragraph::new(text).block(block).wrap(Wrap { trim: false }),
         popup,
     );
 }
 
-pub fn render_confirm_merge(frame: &mut Frame, area: Rect, task_id: &str, branch: &str) {
-    let popup = centered_rect(60, 26, area);
+pub fn render_confirm_merge(
+    frame: &mut Frame,
+    area: Rect,
+    task_id: &str,
+    branch: &str,
+    cfg: &TuiConfig,
+) {
+    let pal = cfg.palette();
+    let popup = centered_rect(70, 32, area);
     frame.render_widget(Clear, popup);
     let text = vec![
         Line::from(Span::styled(
-            format!("Merge {task_id} ({branch}) into main?"),
-            Style::default()
-                .fg(theme::ACCENT_GREEN)
-                .add_modifier(Modifier::BOLD),
+            format!("Merge {task_id} ({branch}) into main? [y/N]"),
+            Style::default().fg(pal.green).add_modifier(Modifier::BOLD),
         )),
         Line::from(""),
         Line::from("Runs `git merge --no-ff` in the main repo and marks task done."),
         Line::from(""),
         Line::from(Span::styled(
-            "Press [y / Enter] to merge, [n / Esc] to cancel.",
-            theme::muted_style(),
+            "Press y to merge, or Enter / n / Esc to cancel.",
+            theme::muted_style_cfg(cfg),
         )),
     ];
-    let block = Block::default()
-        .title(" Gate Merge ")
-        .borders(Borders::ALL)
-        .border_type(theme::BORDER_TYPE)
-        .border_style(theme::border_style(true));
+    let block = theme::modal_block("Gate Merge", cfg);
     frame.render_widget(
         Paragraph::new(text).block(block).wrap(Wrap { trim: false }),
         popup,
     );
 }
 
-pub fn render_reject_notes(frame: &mut Frame, area: Rect, task_id: &str, input: &str) {
-    let popup = centered_rect(65, 28, area);
+pub fn render_reject_notes(
+    frame: &mut Frame,
+    area: Rect,
+    task_id: &str,
+    input: &str,
+    cfg: &TuiConfig,
+) {
+    let pal = cfg.palette();
+    let popup = centered_rect(72, 34, area);
     frame.render_widget(Clear, popup);
+    let block = theme::modal_block("Gate Reject", cfg);
+    let inner = block.inner(popup);
     let text = vec![
         Line::from(Span::styled(
             format!("Reject task {task_id} - enter guidance notes:"),
-            Style::default()
-                .fg(theme::ACCENT_RED)
-                .add_modifier(Modifier::BOLD),
+            Style::default().fg(pal.red).add_modifier(Modifier::BOLD),
         )),
         Line::from(""),
         Line::from(vec![
-            Span::styled("> ", Style::default().fg(theme::ACCENT_CYAN)),
+            Span::styled("> ", Style::default().fg(pal.cyan)),
             Span::raw(input),
-            Span::styled("_", Style::default().fg(theme::ACCENT_CYAN)),
         ]),
         Line::from(""),
         Line::from(Span::styled(
-            "Press [Enter] to reject, [Esc] to cancel.",
-            theme::muted_style(),
+            "Press Enter to reject, Esc to cancel.",
+            theme::muted_style_cfg(cfg),
         )),
     ];
-    let block = Block::default()
-        .title(" Gate Reject ")
-        .borders(Borders::ALL)
-        .border_type(theme::BORDER_TYPE)
-        .border_style(theme::border_style(true));
     frame.render_widget(
         Paragraph::new(text).block(block).wrap(Wrap { trim: false }),
         popup,
     );
+
+    if inner.height >= 3 && inner.width >= 4 {
+        let x = inner
+            .x
+            .saturating_add(2 + theme::cell_width(input) as u16)
+            .min(inner.right().saturating_sub(1));
+        frame.set_cursor_position((x, inner.y + 2));
+    }
 }
 
 pub fn render_project_switcher(
@@ -124,51 +126,113 @@ pub fn render_project_switcher(
     area: Rect,
     projects: &[(String, RegistryEntry)],
     selected: usize,
+    cfg: &TuiConfig,
 ) {
-    let popup = centered_rect(70, 55, area);
+    let pal = cfg.palette();
+    let popup = centered_rect(76, 60, area);
     frame.render_widget(Clear, popup);
 
     let items: Vec<ListItem> = if projects.is_empty() {
         vec![ListItem::new(Line::from(Span::styled(
             "No registered repositories.",
-            theme::muted_style(),
+            theme::muted_style_cfg(cfg),
         )))]
     } else {
         projects
             .iter()
             .map(|(hash, entry)| {
+                let p_str = entry.path.display().to_string();
+                let p_short = theme::truncate_start(&p_str, 34, cfg.ascii);
                 ListItem::new(Line::from(vec![
-                    Span::styled(
-                        format!("[{}] ", entry.mode),
-                        Style::default().fg(theme::ACCENT_CYAN),
-                    ),
+                    Span::styled(format!("[{}] ", entry.mode), Style::default().fg(pal.cyan)),
                     Span::styled(
                         format!("{} ", entry.name),
                         Style::default()
-                            .fg(theme::TEXT_PRIMARY)
+                            .fg(pal.text_primary)
                             .add_modifier(Modifier::BOLD),
                     ),
                     Span::styled(
-                        format!("{} ({})", entry.path.display(), &hash[..8.min(hash.len())]),
-                        theme::muted_style(),
+                        format!("{p_short} ({})", &hash[..8.min(hash.len())]),
+                        theme::muted_style_cfg(cfg),
                     ),
                 ]))
             })
             .collect()
     };
 
-    let block = Block::default()
-        .title(" Project Switcher (Enter: switch | Esc: close) ")
-        .borders(Borders::ALL)
-        .border_type(theme::BORDER_TYPE)
-        .border_style(theme::border_style(true));
+    let block = theme::modal_block("Project Switcher (Enter to switch, Esc to close)", cfg);
     let list = List::new(items)
         .block(block)
-        .highlight_style(theme::selected_row_style());
+        .highlight_style(theme::selection_style(true, cfg));
 
     let mut state = ListState::default();
     if !projects.is_empty() {
         state.select(Some(selected.min(projects.len() - 1)));
     }
     frame.render_stateful_widget(list, popup, &mut state);
+}
+
+pub fn render_message_log(
+    frame: &mut Frame,
+    area: Rect,
+    messages: &[Notice],
+    scroll: u16,
+    cfg: &TuiConfig,
+) {
+    let pal = cfg.palette();
+    let g = cfg.glyphs();
+    let popup = centered_rect(80, 72, area);
+    frame.render_widget(Clear, popup);
+
+    let block = theme::modal_block("Session Message Log (j/k scroll, Esc to close)", cfg);
+    let lines: Vec<Line> = if messages.is_empty() {
+        vec![Line::from(Span::styled(
+            "No messages logged in this session yet.",
+            theme::muted_style_cfg(cfg),
+        ))]
+    } else {
+        messages
+            .iter()
+            .rev()
+            .map(|n| {
+                let (tag, fg) = match n.kind {
+                    NoticeKind::Success => (g.ok, pal.green),
+                    NoticeKind::Warning => (g.warn, pal.amber),
+                    NoticeKind::Error => (g.err, pal.red),
+                    NoticeKind::Info => (g.active, pal.cyan),
+                };
+                Line::from(vec![
+                    Span::styled(format!("{} ", n.timestamp), theme::muted_style_cfg(cfg)),
+                    Span::styled(
+                        format!("{tag:<3} "),
+                        Style::default().fg(fg).add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(&n.text, Style::default().fg(pal.text_primary)),
+                ])
+            })
+            .collect()
+    };
+
+    let total_lines = lines.len();
+    let inner_layout = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Min(1)])
+        .split(popup);
+    let para = Paragraph::new(lines)
+        .block(block)
+        .wrap(Wrap { trim: false })
+        .scroll((scroll, 0));
+    frame.render_widget(para, inner_layout[0]);
+
+    if total_lines > popup.height.saturating_sub(2) as usize {
+        let mut sb_state = ScrollbarState::new(total_lines).position(scroll as usize);
+        frame.render_stateful_widget(
+            Scrollbar::default().orientation(ScrollbarOrientation::VerticalRight),
+            popup.inner(Margin {
+                vertical: 1,
+                horizontal: 0,
+            }),
+            &mut sb_state,
+        );
+    }
 }

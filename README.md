@@ -230,20 +230,22 @@ gary doctor --json
 | Key | Action |
 | :--- | :--- |
 | `1`–`4` / `Tab` / `Shift+Tab` / `<-` `->` | Switch between `Pulse`, `Board`, `Radar`, and `Gate` |
-| `j` / `k` or `Up` / `Down` | Move list selection (or scroll inspector when focused) |
-| `PgUp` / `PgDn` | Scroll inspector or `Gate` diff preview |
-| `Enter` / `Esc` | Focus inspector drawer / close modal, filter, or focus |
-| `i` | Toggle inspector drawer (auto-splits `>= 80` cols, stacks `< 80`) |
+| `j` / `k` or `Up` / `Down` | Move list selection (or scroll focused inspector) |
+| `g` / `G` or `Home` / `End` | Jump to top or bottom of list/inspector |
+| `PgUp` / `PgDn` / `Ctrl+U` / `Ctrl+D` | Page or half-page scroll |
+| `Enter` / `Esc` | Focus/drill into inspector drawer / step back (never quits at root) |
+| `i` | Toggle inspector drawer (auto-splits `>= 80` cols, drill-down `< 80`) |
 | `/` | Filter current list |
-| `Ctrl+P` or `:` | Open fuzzy Command Palette |
+| `Ctrl+P` or `:` | Open fuzzy Command Palette (also toggles ASCII / motion / color mode) |
+| `z` / `L` | Freeze/resume live polling / Open session Message Log |
 | `p` | Open repository Project Switcher |
 | `s` | Copy ready-to-paste Worker **Starter Prompt** for selected task (OSC 52) |
 | `y` | Copy Markdown handoff brief for selected task |
 | `f` / `P` / `H` | Feed Gary (+XP) / Pet Gary / Cycle Gary's unlocked hats |
-| `r` | Rethink selected task |
+| `r` | Rethink selected task (`y` confirms; `Enter`/`Esc` cancels safely) |
 | `l` | Toggle human module lock in `Radar` |
 | `R` | Refresh & re-index CodeGraph |
-| `M` / `X` | In `Gate`: Merge to main / Reject review task |
+| `[` / `]` / `M` / `X` | In `Gate`: Jump diff hunks / Merge (`y` confirms) / Reject review task |
 | `m` | Toggle mouse capture (OFF by default) |
 | `?` / `q` / `Ctrl+C` | Toggle help / Quit |
 
@@ -260,7 +262,7 @@ Global flags: `--repo <PATH>` (works from repo subdirectories or linked worktree
 | `gary watch` | `--events <LIST>`, `--timeout <SECS>`, `--interval-ms <MS>`, `--json` | Zero-token SQLite WAL listener that exits when review/failure/orphan events arrive |
 | `gary setup` | `--local`, `--global`, `--remove`, `--only <LIST>`, `--dry-run` | Provision or remove MCP configs and `gary-*` skills across AI CLIs |
 | `gary install` | `--dir <PATH>`, `--add-to-path`, `--uninstall` | Install `gary` onto your machine (default `~/.local/bin`) |
-| `gary tui` | — | Launch the passive 4-tab side-pane cockpit |
+| `gary tui` | `--ascii`, `--reduced-motion`, `--no-color` | Launch the passive 4-tab side-pane cockpit |
 | `gary ask <QUERY>...` | `--copy`, `--json` | Zero-token lookup against CodeGraph, locks, and task ledger |
 | `gary rethink` | `--task <ID>`, `--note <TEXT>`, `-y` / `--yes` | Capture stalled diff/error into ledger, stash edits, reset task to `ready` |
 | `gary index` | `--full` | Incrementally (or fully) re-index CodeGraph |
@@ -334,6 +336,9 @@ stateDiagram-v2
 | `GARY_DATA_DIR` | OS app data dir (`~/Library/Application Support/gary` on macOS, `~/.local/share/gary` on Linux) | Override central registry, global stores, provisioned record, and logs |
 | `GARY_HOME_DIR` | OS home directory | Override home directory used by `gary setup`, `gary install`, and `gary doctor` |
 | `GARY_LOG` | `warn` | `tracing` `EnvFilter`; when set during `gary mcp`, also logs to `stderr` (never `stdout`) |
+| `NO_COLOR` | _(unset)_ | Disable color output in `gary tui` and rely on border weights / reverse video / symbols |
+| `GARY_ASCII` | `0` | Force ASCII borders and progress bars (`1` / `true`, auto-enabled on non-UTF-8 locales) |
+| `GARY_REDUCED_MOTION` | `0` | Disable idle animations and spinners in `gary tui` (`1` / `true`) |
 
 ### State Directory Layout
 

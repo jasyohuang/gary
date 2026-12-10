@@ -1,8 +1,10 @@
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::layout::{Constraint, Direction, Layout, Margin, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, List, ListItem, ListState, Paragraph, Wrap};
+use ratatui::widgets::{
+    List, ListItem, ListState, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap,
+};
 
 use crate::core::sessions::Role;
 use crate::tui::anim;
@@ -22,7 +24,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
 
         let left_rows = Layout::default()
             .direction(Direction::Vertical)
-            .constraints([Constraint::Percentage(54), Constraint::Percentage(46)])
+            .constraints([Constraint::Percentage(52), Constraint::Percentage(48)])
             .split(cols[0]);
         let right_rows = Layout::default()
             .direction(Direction::Vertical)
@@ -36,34 +38,41 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
     } else if area.width >= 80 {
         let left_rows = Layout::default()
             .direction(Direction::Vertical)
-            .constraints([Constraint::Percentage(55), Constraint::Percentage(45)])
+            .constraints([Constraint::Percentage(54), Constraint::Percentage(46)])
             .split(area);
         graph_view::render_atc_airspace(frame, left_rows[0], app);
         render_session_list(frame, left_rows[1], app, &sessions);
+    } else if app.inspector_focused && app.show_inspector {
+        // Single-pane drill-in on narrow terminals (<80 cols)
+        let stack = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Length(10), Constraint::Min(6)])
+            .split(area);
+        render_pet_terrarium(frame, stack[0], app);
+        render_session_inspector(frame, stack[1], app, &sessions, tasks);
     } else {
-        // Narrow pane: stack Pet + ATC Map + Session List vertically without overflowing.
-        let mut constraints = Vec::new();
-        if area.height >= 22 {
+        // Narrow primary view: compact 1-line Gary strip + optional ATC canvas + Sessions list
+        let mut constraints = vec![Constraint::Length(1)];
+        if area.height >= 24 {
             constraints.push(Constraint::Length(10));
         }
-        constraints.push(Constraint::Length(10));
         constraints.push(Constraint::Min(4));
         let stack = Layout::default()
             .direction(Direction::Vertical)
             .constraints(constraints)
             .split(area);
-        let mut idx = 0;
-        if area.height >= 22 {
-            render_pet_terrarium(frame, stack[idx], app);
+
+        render_pet_compact_strip(frame, stack[0], app);
+        let mut idx = 1;
+        if area.height >= 24 {
+            graph_view::render_atc_airspace(frame, stack[idx], app);
             idx += 1;
         }
-        graph_view::render_atc_airspace(frame, stack[idx], app);
-        idx += 1;
         render_session_list(frame, stack[idx], app, &sessions);
     }
 }
 
-fn render_pet_terrarium(frame: &mut Frame, area: Rect, app: &AppState) {
+fn pet_mood_for_app(app: &AppState) -> anim::PetMood {
     let active_workers = app
         .snapshot
         .sessions
@@ -76,22 +85,42 @@ fn render_pet_terrarium(frame: &mut Frame, area: Rect, app: &AppState) {
         .iter()
         .filter(|t| t.status == "review")
         .count();
-    let mood = anim::derive_pet_mood(
+    anim::derive_pet_mood(
         &app.snapshot.pet,
         active_workers,
         review_count,
         app.is_celebrating(),
-    );
-    let lines = anim::pet_terrarium_lines(&app.snapshot.pet, mood, app.tick_count);
+    )
+}
+
+fn render_pet_compact_strip(frame: &mut Frame, area: Rect, app: &AppState) {
+    let cfg = &app.config;
+    let pal = cfg.palette();
+    let pet = &app.snapshot.pet;
+    let mood = pet_mood_for_app(app);
+    let line = Line::from(vec![
+        Span::styled(" _@_o ", Style::default().fg(pal.mint).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            format!("{} Lv.{} ", pet.name, pet.level),
+            Style::default().fg(pal.pink).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            format!("[{}] Happy:{}% Full:{}% ", mood.label(), pet.happiness, pet.hunger),
+            theme::muted_style_cfg(cfg),
+        ),
+        Span::styled("f:feed P:pet H:hat", Style::default().fg(pal.cyan)),
+    ]);
+    frame.render_widget(Paragraph::new(line), area);
+}
+
+fn render_pet_terrarium(frame: &mut Frame, area: Rect, app: &AppState) {
+    let cfg = &app.config;
+    let mood = pet_mood_for_app(app);
+    let lines = anim::pet_terrarium_lines_cfg(&app.snapshot.pet, mood, app.tick_count, cfg);
     let (hat_name, _) = app.snapshot.pet.current_hat();
-    let title = format!(" 🐌 {}'s Terrarium (hat: {hat_name}) ", app.snapshot.pet.name);
-    let block = Block::default()
-        .title(title)
-        .borders(Borders::ALL)
-        .border_type(theme::BORDER_TYPE)
-        .border_style(theme::pet_border_style());
-    let para = Paragraph::new(lines).block(block);
-    frame.render_widget(para, area);
+    let title = format!("{}'s Terrarium ({hat_name})", app.snapshot.pet.name);
+    let block = theme::pet_block(&title, cfg);
+    frame.render_widget(Paragraph::new(lines).block(block), area);
 }
 
 fn render_session_list(
@@ -100,26 +129,31 @@ fn render_session_list(
     app: &AppState,
     sessions: &[&crate::core::sessions::SessionRecord],
 ) {
-    let list_block = Block::default()
-        .title(format!(" Live Sessions ({}) ", sessions.len()))
-        .borders(Borders::ALL)
-        .border_type(theme::BORDER_TYPE)
-        .border_style(theme::border_style(!app.inspector_focused));
+    let cfg = &app.config;
+    let pal = cfg.palette();
+    let g = cfg.glyphs();
+    let focused = !app.inspector_focused;
+    let pos_lbl = if sessions.is_empty() {
+        "0".to_string()
+    } else {
+        format!("{}/{}", app.selected_pulse + 1, sessions.len())
+    };
+    let list_block = theme::panel_block(&format!("Live Sessions ({pos_lbl})"), focused, cfg);
 
     if sessions.is_empty() {
-        let snail_lines: Vec<Line> = anim::empty_pulse_snail(app.tick_count)
+        let snail_lines: Vec<Line> = anim::empty_pulse_snail(anim::effective_tick(app.tick_count, cfg))
             .into_iter()
-            .map(|l| Line::from(Span::styled(l, Style::default().fg(theme::ACCENT_CYAN))))
+            .map(|l| Line::from(Span::styled(l, Style::default().fg(pal.cyan))))
             .collect();
-        let para = Paragraph::new(snail_lines).block(list_block);
-        frame.render_widget(para, area);
+        frame.render_widget(Paragraph::new(snail_lines).block(list_block), area);
         return;
     }
 
+    let inner_w = area.width.saturating_sub(4) as usize;
     let items: Vec<ListItem> = sessions
         .iter()
         .map(|s| {
-            let spinner = anim::status_spinner(&s.status, app.tick_count);
+            let spinner = anim::status_spinner_cfg(&s.status, app.tick_count, cfg);
             let role_tag = match s.role {
                 Role::Mastermind => "TOWER ",
                 Role::Worker => "WORKER",
@@ -127,25 +161,33 @@ fn render_session_list(
             };
             let task_lbl = s.current_task_id.as_deref().unwrap_or("-");
             let model_lbl = s.model.as_deref().unwrap_or("unknown");
+            let name_model = theme::truncate_end(
+                &format!("{} {} {}", s.client_name, g.sep.trim(), model_lbl),
+                inner_w.saturating_sub(28).max(12),
+                cfg.ascii,
+            );
             ListItem::new(Line::from(vec![
-                Span::styled(format!("{spinner} "), theme::status_pill_style(&s.status)),
-                Span::styled(format!("[{role_tag}] "), theme::role_badge_style(s.role.as_str())),
+                Span::styled(format!("{spinner} "), theme::status_pill_style_cfg(&s.status, cfg)),
                 Span::styled(
-                    format!("{} · {} ", s.client_name, model_lbl),
-                    Style::default().fg(theme::TEXT_PRIMARY),
+                    format!("{role_tag} "),
+                    theme::role_badge_style_cfg(s.role.as_str(), cfg),
                 ),
                 Span::styled(
-                    format!("({}) ", s.status.to_uppercase()),
-                    theme::status_pill_style(&s.status),
+                    format!("{name_model} "),
+                    Style::default().fg(pal.text_primary),
                 ),
-                Span::styled(format!("task:{task_lbl}"), theme::muted_style()),
+                Span::styled(
+                    format!("{} ", s.status.to_uppercase()),
+                    theme::status_pill_style_cfg(&s.status, cfg),
+                ),
+                Span::styled(format!("@{task_lbl}"), theme::muted_style_cfg(cfg)),
             ]))
         })
         .collect();
 
     let list = List::new(items)
         .block(list_block)
-        .highlight_style(theme::selected_row_style());
+        .highlight_style(theme::selection_style(focused, cfg));
     let mut state = ListState::default();
     state.select(Some(app.selected_pulse.min(sessions.len() - 1)));
     frame.render_stateful_widget(list, area, &mut state);
@@ -158,53 +200,57 @@ fn render_session_inspector(
     sessions: &[&crate::core::sessions::SessionRecord],
     tasks: &[crate::core::brief::TaskRecord],
 ) {
+    let cfg = &app.config;
+    let pal = cfg.palette();
+    let g = cfg.glyphs();
     let mut lines = Vec::new();
-    let cfg = &app.snapshot.workflow_config;
+    let wf = &app.snapshot.workflow_config;
+
     lines.push(Line::from(vec![
-        Span::styled("Workflow: ", theme::muted_style()),
-        Span::styled(&cfg.review_mode, Style::default().fg(theme::ACCENT_MINT)),
+        Span::styled("Workflow: ", theme::muted_style_cfg(cfg)),
+        Span::styled(&wf.review_mode, Style::default().fg(pal.mint)),
         Span::styled(
-            format!(" · max_parallel={} · {}", cfg.max_parallel_workers, cfg.merge_policy),
-            theme::muted_style(),
+            format!("{}max={} {}", g.sep, wf.max_parallel_workers, wf.merge_policy),
+            theme::muted_style_cfg(cfg),
         ),
     ]));
-    if !cfg.preferred_llms.is_empty() {
+    if !wf.preferred_llms.is_empty() {
         lines.push(Line::from(vec![
-            Span::styled("Agents:   ", theme::muted_style()),
-            Span::styled(cfg.preferred_llms.join(", "), Style::default().fg(theme::ACCENT_CYAN)),
+            Span::styled("Agents:   ", theme::muted_style_cfg(cfg)),
+            Span::styled(wf.preferred_llms.join(", "), Style::default().fg(pal.cyan)),
         ]));
     }
     lines.push(Line::from(""));
 
     if let Some(s) = sessions.get(app.selected_pulse) {
         lines.push(Line::from(vec![
-            Span::styled("Session:  ", theme::muted_style()),
+            Span::styled("Session:  ", theme::muted_style_cfg(cfg)),
             Span::styled(
                 &s.session_id,
                 Style::default()
-                    .fg(theme::TEXT_PRIMARY)
+                    .fg(pal.text_primary)
                     .add_modifier(Modifier::BOLD),
             ),
         ]));
         lines.push(Line::from(vec![
-            Span::styled("Client:   ", theme::muted_style()),
+            Span::styled("Client:   ", theme::muted_style_cfg(cfg)),
             Span::raw(format!("{} {}", s.client_name, s.client_version)),
         ]));
         lines.push(Line::from(vec![
-            Span::styled("PID/PPID: ", theme::muted_style()),
+            Span::styled("PID/PPID: ", theme::muted_style_cfg(cfg)),
             Span::raw(format!("{} / {}", s.pid, s.ppid)),
         ]));
         lines.push(Line::from(vec![
-            Span::styled("Task:     ", theme::muted_style()),
+            Span::styled("Task:     ", theme::muted_style_cfg(cfg)),
             Span::styled(
                 s.current_task_id.as_deref().unwrap_or("none"),
-                Style::default().fg(theme::ACCENT_CYAN),
+                Style::default().fg(pal.cyan),
             ),
         ]));
     } else {
         lines.push(Line::from(Span::styled(
             "Select a session to inspect PID, model, and active task.",
-            theme::muted_style(),
+            theme::muted_style_cfg(cfg),
         )));
     }
 
@@ -212,21 +258,31 @@ fn render_session_inspector(
     if orphan_count > 0 {
         lines.push(Line::from(""));
         lines.push(Line::from(Span::styled(
-            format!("⚠ {orphan_count} orphaned task(s) available in [2] Board (press `s` for Starter Prompt)."),
-            Style::default()
-                .fg(theme::ACCENT_RED)
-                .add_modifier(Modifier::BOLD),
+            format!(
+                "{} {orphan_count} orphaned task(s) in [2] Board (press s for Starter Prompt).",
+                g.warn
+            ),
+            Style::default().fg(pal.red).add_modifier(Modifier::BOLD),
         )));
     }
 
-    let insp_block = Block::default()
-        .title(" Session & Workflow Inspector ")
-        .borders(Borders::ALL)
-        .border_type(theme::BORDER_TYPE)
-        .border_style(theme::border_style(app.inspector_focused));
+    let total_lines = lines.len();
+    let insp_block = theme::panel_block("Session Inspector", app.inspector_focused, cfg);
     let para = Paragraph::new(lines)
         .block(insp_block)
         .wrap(Wrap { trim: false })
         .scroll((app.inspector_scroll, 0));
     frame.render_widget(para, area);
+
+    if total_lines > area.height.saturating_sub(2) as usize {
+        let mut sb_state = ScrollbarState::new(total_lines).position(app.inspector_scroll as usize);
+        frame.render_stateful_widget(
+            Scrollbar::default().orientation(ScrollbarOrientation::VerticalRight),
+            area.inner(Margin {
+                vertical: 1,
+                horizontal: 0,
+            }),
+            &mut sb_state,
+        );
+    }
 }
