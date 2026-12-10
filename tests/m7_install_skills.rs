@@ -93,6 +93,7 @@ fn embedded_skills_have_complete_contracts_and_guardrails() {
         "submit_or_review",
         "force_takeover",
         "NEVER edit or write implementation source files directly",
+        "NEVER install, download, build, or compile `gary` itself",
         "^[A-Za-z0-9_-]{1,40}$",
     ] {
         assert!(
@@ -113,6 +114,7 @@ fn embedded_skills_have_complete_contracts_and_guardrails() {
         "worktree_path",
         "NEVER bypass git hooks",
         "NEVER invent or fabricate tasks",
+        "NEVER install, download, build, or compile `gary` itself",
     ] {
         assert!(
             WORKER_SKILL_MD.contains(required),

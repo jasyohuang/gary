@@ -86,36 +86,31 @@ stateDiagram-v2
 
 ## Installation
 
-> **Note:** Prebuilt release binaries are not published yet. Build `gary` from source below.
-
 ### Prerequisites
 
-- **Rust 1.85+** (edition 2024; built and tested with Rust 1.100.1)
-- **`git`** available on `PATH`
-- **C toolchain** for compiling bundled SQLite and `tree-sitter` grammars (Xcode Command Line Tools on macOS, `build-essential` on Linux)
+- **`git`** available on `PATH` (no Python, Node, or external SQLite runtime required — everything is bundled into the single `gary` binary).
 
-### Build from Source
+### Quick Install (from GitHub Releases)
 
 ```sh
-git clone https://github.com/jasyohuang/gary.git
-cd gary
-cargo build --release
-```
-
-Install onto your `PATH` (choose one):
-
-```sh
-# Option A: one-line build + install + PATH setup (clones & installs into ~/.local/bin)
+# Installs the latest release binary into ~/.local/bin and adds it to your shell PATH
 curl -fsSL https://raw.githubusercontent.com/jasyohuang/gary/main/scripts/install.sh | sh
 
-# Option B: build from your local clone and install onto PATH
-./target/release/gary install --add-to-path
-
-# Option C: install directly with Cargo
-cargo install --path .
+# Or pin a specific release version:
+GARY_VERSION=v0.1.0 curl -fsSL https://raw.githubusercontent.com/jasyohuang/gary/main/scripts/install.sh | sh
 ```
 
-Verify the installation:
+### Manual Release Download
+
+1. Download the archive for your OS/architecture (`gary-<os>-<arch>.tar.gz`) from [GitHub Releases](https://github.com/jasyohuang/gary/releases).
+2. Extract it and run the built-in installer:
+
+```sh
+tar -xzf gary-*.tar.gz
+./gary install --add-to-path
+```
+
+Verify the installation from any directory:
 
 ```sh
 gary --version
@@ -412,7 +407,20 @@ Running `gary setup --remove` deletes the `gary` MCP entry and removes `gary-mas
 
 ## Development
 
-Run the full verification suite:
+### Building from Source
+
+Contributors modifying G.A.R.Y. itself need **Rust 1.85+** (edition 2024) and a C toolchain (Xcode Command Line Tools on macOS, `build-essential` on Linux) for bundled SQLite and `tree-sitter` grammars:
+
+```sh
+git clone https://github.com/jasyohuang/gary.git
+cd gary
+cargo build --release
+./target/release/gary install --add-to-path
+```
+
+### Verification Suite
+
+Run the full check, lint, and test suite:
 
 ```sh
 cargo check --all-targets

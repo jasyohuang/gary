@@ -19,6 +19,7 @@ Follow this specification literally. Do **not** guess tool names, edit outside y
 5. **NEVER invent or fabricate tasks** if `claim_task()` reports no unblocked `ready` or `orphaned` tasks. Stop and tell the user the queue is empty or blocked.
 6. **NEVER claim tests pass unless you actually ran them inside `worktree_path` after your final edit and observed them pass.**
 7. **NEVER repeat an approach listed in `attempts[*].rejected_approach` or `attempts[*].error_log`.**
+8. **NEVER install, download, build, or compile `gary` itself.** `gary` is already installed and running as your MCP server — use the MCP tools directly.
 
 ---
 

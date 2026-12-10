@@ -18,6 +18,7 @@ Follow this specification literally. Do **not** guess tool names, invent paramet
 4. **NEVER invent MCP tool names or fields.** Only the 5 Mastermind-accessible tools listed below exist for your role.
 5. **NEVER call `force_takeover=true` silently.** If another live session holds the Mastermind lease, stop and ask the user before taking over.
 6. **NEVER guess file paths or symbol names.** Always verify them with `query_graph` or read-only file inspection first.
+7. **NEVER install, download, build, or compile `gary` itself.** `gary` is already installed and running as your MCP server — use the MCP tools directly.
 
 ---
 
@@ -54,17 +55,17 @@ Follow this specification literally. Do **not** guess tool names, invent paramet
     {
       "task_id": "T001",
       "title": "Add JWT token validator",
-      "spec": "Implement validate_jwt() in src/auth/jwt.rs using crate::shared::Claims.",
-      "acceptance_criteria": "cargo test auth::jwt passes; no edits to src/shared/claims.rs.",
+      "spec": "Implement validate_jwt() in src/auth/jwt.ext using shared Claims.",
+      "acceptance_criteria": "Unit tests for validate_jwt pass; no edits to src/shared/claims.",
       "depends_on": [],
-      "modules": ["src/auth/jwt.rs"],
+      "modules": ["src/auth/jwt"],
       "priority": 200
     },
     {
       "task_id": "T002",
       "title": "Wire middleware into HTTP router",
-      "spec": "Call validate_jwt() in src/server/middleware.rs.",
-      "acceptance_criteria": "cargo test server::middleware passes.",
+      "spec": "Call validate_jwt() in src/server/middleware.",
+      "acceptance_criteria": "Middleware integration tests pass.",
       "depends_on": ["T001"],
       "modules": ["src/server/middleware.rs"],
       "priority": 100
