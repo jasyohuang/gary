@@ -432,3 +432,167 @@ fn mcp_stdio_smoke_test_zero_stdout_pollution() {
         assert!(status.success(), "gary mcp exited with {status:?}");
     });
 }
+
+#[test]
+fn mcp_register_session_binds_via_repo_path_from_non_git_cwd() {
+    with_data_dir(|data_dir| {
+        let non_git_cwd = tempfile::tempdir().expect("non-git cwd");
+        let repo = init_temp_repo();
+
+        let mut child = Command::new(env!("CARGO_BIN_EXE_gary"))
+            .current_dir(non_git_cwd.path())
+            .env("GARY_DATA_DIR", data_dir)
+            .arg("mcp")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn gary mcp");
+
+        let mut stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let mut reader = BufReader::new(stdout);
+
+        let mut send = |val: serde_json::Value| {
+            let line = serde_json::to_string(&val).unwrap();
+            writeln!(stdin, "{line}").unwrap();
+            stdin.flush().unwrap();
+        };
+        let mut read_json_line = || -> serde_json::Value {
+            let mut line = String::new();
+            let n = reader.read_line(&mut line).expect("read stdout");
+            assert!(n > 0);
+            let parsed: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
+            assert_eq!(parsed["jsonrpc"], "2.0");
+            parsed
+        };
+
+        send(serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": { "name": "antigravity-test", "version": "1.0" }
+            }
+        }));
+        let _ = read_json_line();
+        send(serde_json::json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
+
+        send(serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "register_session",
+                "arguments": {
+                    "role": "mastermind",
+                    "model": "claude-opus-4",
+                    "repo_path": repo.path().to_str().unwrap()
+                }
+            }
+        }));
+        let reg = read_json_line();
+        assert_ne!(reg["result"]["isError"], true, "reg={reg}");
+
+        send(serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "sync_state",
+                "arguments": {}
+            }
+        }));
+        let sync = read_json_line();
+        assert_ne!(sync["result"]["isError"], true, "sync={sync}");
+
+        drop(stdin);
+        let status = child.wait().unwrap();
+        assert!(status.success());
+    });
+}
+
+#[test]
+fn mcp_lazy_resolves_after_late_git_init() {
+    with_data_dir(|data_dir| {
+        let project_dir = tempfile::tempdir().expect("empty dir");
+
+        let mut child = Command::new(env!("CARGO_BIN_EXE_gary"))
+            .current_dir(project_dir.path())
+            .env("GARY_DATA_DIR", data_dir)
+            .arg("mcp")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn gary mcp");
+
+        let mut stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let mut reader = BufReader::new(stdout);
+
+        let mut send = |val: serde_json::Value| {
+            let line = serde_json::to_string(&val).unwrap();
+            writeln!(stdin, "{line}").unwrap();
+            stdin.flush().unwrap();
+        };
+        let mut read_json_line = || -> serde_json::Value {
+            let mut line = String::new();
+            let n = reader.read_line(&mut line).expect("read stdout");
+            assert!(n > 0);
+            let parsed: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
+            assert_eq!(parsed["jsonrpc"], "2.0");
+            parsed
+        };
+
+        send(serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": { "name": "late-git-client", "version": "1.0" }
+            }
+        }));
+        let _ = read_json_line();
+        send(serde_json::json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
+
+        // Initialize git AFTER `gary mcp` already started
+        let run_git = |args: &[&str]| {
+            let out = Command::new("git")
+                .current_dir(project_dir.path())
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success());
+        };
+        run_git(&["init"]);
+        run_git(&["config", "user.name", "Gary Test"]);
+        run_git(&["config", "user.email", "gary@example.com"]);
+        run_git(&["config", "commit.gpgsign", "false"]);
+        run_git(&["commit", "--allow-empty", "-m", "init"]);
+
+        // Now register_session without repo_path resolves lazily!
+        send(serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "register_session",
+                "arguments": {
+                    "role": "mastermind",
+                    "model": "claude-opus-4"
+                }
+            }
+        }));
+        let reg = read_json_line();
+        assert_ne!(reg["result"]["isError"], true, "late git init reg={reg}");
+
+        drop(stdin);
+        let status = child.wait().unwrap();
+        assert!(status.success());
+    });
+}

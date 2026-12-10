@@ -27,7 +27,7 @@ Follow this specification literally. Do **not** guess tool names, edit outside y
 
 | Tool | Exact Arguments | Purpose & Constraints |
 | :--- | :--- | :--- |
-| `register_session` | `role`: `"worker"` (required)<br>`model`: exact model string (required) | Registers this session as a worker with your model name. Call first. |
+| `register_session` | `role`: `"worker"` (required)<br>`model`: exact model string (required)<br>`repo_path`: absolute workspace path (recommended; always pass!) | Registers this session as a worker with your model name and binds to `repo_path`. Call first. |
 | `claim_task` | `task_id`: string (optional) | Claims the requested task or highest-priority unblocked `ready`/`orphaned` task, provisions `worktree_path` on branch `gary/<task_id>`, and returns `task`, `graph_slices`, `locks`, and full `attempts` history. Idempotent if you already hold an `in_progress` task. |
 | `query_graph` | `target`: file path, suffix, or symbol name (required)<br>`depth`: `1` (default) or `2` | Queries callers, callees, imports, coupling, and active locks around any symbol or file before/during edits. |
 | `log_checkpoint` | `task_id`: string (required)<br>`outcome`: `"checkpoint"`, `"failed"`, or `"abandoned"` (required)<br>`summary`: string (required)<br>`error_log`: string (optional)<br>`rejected_approach`: string (optional) | Records progress, test failures, or dead ends into the forensic ledger. `"abandoned"` resets the task to `ready` while preserving the worktree for the next model. |
@@ -38,7 +38,7 @@ Follow this specification literally. Do **not** guess tool names, edit outside y
 ## 3. Mandatory 5-Phase Operating Loop
 
 ### Phase 1: Register & Claim
-1. Immediately call `register_session(role="worker", model="<your-actual-model-id>")`.
+1. Immediately call `register_session(role="worker", model="<your-actual-model-id>", repo_path="<workspace-absolute-path>")`. Always pass `repo_path` so global IDE MCP servers bind to the exact workspace.
 2. Call `claim_task()` (pass `task_id` only if the user explicitly asked for a specific task).
 3. If `claim_task()` returns an error saying no unblocked ready/orphaned tasks are available, **stop** and report that to the user.
 

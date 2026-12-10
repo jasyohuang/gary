@@ -26,7 +26,7 @@ Follow this specification literally. Do **not** guess tool names, invent paramet
 
 | Tool | Exact Arguments | Purpose & Constraints |
 | :--- | :--- | :--- |
-| `register_session` | `role`: `"mastermind"` (required)<br>`model`: exact model string (required)<br>`force_takeover`: `bool` (optional, default `false`) | Acquires the single live Mastermind lease for this repo. Call first. |
+| `register_session` | `role`: `"mastermind"` (required)<br>`model`: exact model string (required)<br>`force_takeover`: `bool` (optional, default `false`)<br>`repo_path`: absolute workspace path (recommended; always pass!) | Acquires the single live Mastermind lease for this repo and binds this MCP session to `repo_path`. Call first. |
 | `query_graph` | `target`: file path, suffix, or symbol name (required)<br>`depth`: `1` (default) or `2` | Returns `matches`, `callers`, `callees`, `imports`, `imported_by`, `hop2` (if `depth=2`), active `locks`, and `coupling` (`fan_in`/`fan_out`). |
 | `sync_state` | `{}` (no arguments) | Returns compressed delta since your last sync: `tasks_changed`, `failures`, `orphaned`, `review_queue`, `dirty_modules`, `active_locks`, `sessions`, `counts`. |
 | `plan_tasks` | `tasks`: array of `TaskInput` (required)<br>`locks`: array of `LockInput` (optional) | Upserts DAG tasks and acquires `mastermind` locks. Rejects unknown dependencies and dependency cycles atomically. |
@@ -85,8 +85,9 @@ Follow this specification literally. Do **not** guess tool names, invent paramet
 ## 3. Mandatory 4-Phase Operating Loop
 
 ### Phase 1: Register & Baseline Sync
-1. Immediately call `register_session(role="mastermind", model="<your-actual-model-id>")`.
-2. Immediately call `sync_state()` to inspect any existing tasks, locks, orphaned work, or active sessions before making assumptions.
+1. If the target workspace is a brand-new folder with no `.git` directory yet (or no commits yet), first run `git init && git commit --allow-empty -m "init"` so linked git worktrees have a `HEAD` commit.
+2. Immediately call `register_session(role="mastermind", model="<your-actual-model-id>", repo_path="<workspace-absolute-path>")`. Always pass `repo_path` so global IDE MCP servers bind to the exact workspace.
+3. Immediately call `sync_state()` to inspect any existing tasks, locks, orphaned work, or active sessions before making assumptions.
 
 ### Phase 2: CodeGraph Partitioning (Before Planning)
 1. Call `query_graph(target=..., depth=2)` on the modules/symbols relevant to the user's request.
@@ -115,6 +116,7 @@ Follow this specification literally. Do **not** guess tool names, invent paramet
 | Situation | Exact Action |
 | :--- | :--- |
 | `register_session` fails with `"mastermind lease held by session ..."` | **STOP.** Tell the user which client/PID holds the lease and ask whether to retry with `force_takeover=true`. |
+| `register_session` fails with `"could not resolve git repository ..."` | Ensure the workspace has `.git` and at least one commit (`git init && git commit --allow-empty -m "init"`), then retry `register_session(..., repo_path="<workspace-absolute-path>")`. |
 | `submit_or_review(action="approve")` fails with merge conflict | Do **not** resolve conflicts in main yourself. Reject the task with `submit_or_review(action="reject", notes="Rebase/resolve conflict with main on <files>")` so a worker fixes it in the preserved worktree. |
 | Task reaches `blocked` (3 rejections) | Inspect the 3 `rejected_approach` entries, split or clarify the task via `plan_tasks`, or ask the user how to proceed. |
 | Task is `orphaned` | Leave as `orphaned` for the next worker to `claim_task()`, or suggest `gary rethink --task <id>` if its worktree is broken. |

@@ -45,6 +45,8 @@ pub struct RegisterSessionParams {
     pub model: String,
     /// Force-claim the single Mastermind lease if another live session holds it
     pub force_takeover: Option<bool>,
+    /// Optional absolute path to the target git repository/workspace (binds or switches this MCP session to that project)
+    pub repo_path: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -141,11 +143,34 @@ impl GaryServer {
     {
         let store_arc = Arc::clone(&self.ctx.store);
         let sid = self.ctx.session_id.clone();
+        let initial_repo = self.ctx.initial_repo.clone();
+        let pid = self.ctx.pid;
+        let ppid = self.ctx.ppid;
+        let proc_start_time = self.ctx.proc_start_time;
+        let (client_name, client_version) = self
+            .ctx
+            .client_info
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_else(|_| ("unknown".to_string(), "0".to_string()));
 
         let res = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<String>> {
             let mut guard = store_arc
                 .lock()
                 .map_err(|_| anyhow::anyhow!("store mutex poisoned"))?;
+            if guard.is_none()
+                && let Ok(s) = open_and_create_session(
+                    &initial_repo,
+                    &sid,
+                    &client_name,
+                    &client_version,
+                    pid,
+                    ppid,
+                    proc_start_time,
+                )
+            {
+                *guard = Some(s);
+            }
             let Some(store) = guard.as_mut() else {
                 return Ok(None);
             };
@@ -160,29 +185,99 @@ impl GaryServer {
         match res {
             Ok(Some(json)) => Ok(CallToolResult::success(vec![ContentBlock::text(json)])),
             Ok(None) => Ok(CallToolResult::error(vec![ContentBlock::text(
-                "no project resolved; run inside a git repository or provide MCP workspace roots",
+                "no project resolved; pass repo_path=\"/absolute/path/to/repo\" to register_session, or start gary mcp inside a git repository",
             )])),
             Err(e) => Ok(CallToolResult::error(vec![ContentBlock::text(format!("{e:#}"))])),
         }
     }
 
-    #[tool(description = "Register this MCP session as mastermind (acquires exclusive lease) or worker and record its model.")]
+    #[tool(description = "Register this MCP session as mastermind (acquires exclusive lease) or worker, record its model, and optionally bind/switch to repo_path.")]
     async fn register_session(
         &self,
         Parameters(p): Parameters<RegisterSessionParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.run_with_store(move |store, sid| {
+        let store_arc = Arc::clone(&self.ctx.store);
+        let sid = self.ctx.session_id.clone();
+        let initial_repo = self.ctx.initial_repo.clone();
+        let pid = self.ctx.pid;
+        let ppid = self.ctx.ppid;
+        let proc_start_time = self.ctx.proc_start_time;
+        let (client_name, client_version) = self
+            .ctx
+            .client_info
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_else(|_| ("unknown".to_string(), "0".to_string()));
+
+        let res = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<String>> {
+            let mut guard = store_arc
+                .lock()
+                .map_err(|_| anyhow::anyhow!("store mutex poisoned"))?;
+
+            if let Some(rp) = p.repo_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                let target_root = paths::resolve_repo_root(Path::new(rp)).map_err(|_| {
+                    anyhow::anyhow!(
+                        "could not resolve git repository at '{rp}'; ensure the directory is a git repo (run `git init`)"
+                    )
+                })?;
+
+                let need_replace = match guard.as_ref() {
+                    Some(existing) => existing.paths.root != target_root,
+                    None => true,
+                };
+                if need_replace {
+                    if let Some(old_store) = guard.as_mut() {
+                        let _ = sessions::disconnect(old_store, &sid);
+                    }
+                    let new_store = open_and_create_session(
+                        &target_root,
+                        &sid,
+                        &client_name,
+                        &client_version,
+                        pid,
+                        ppid,
+                        proc_start_time,
+                    )?;
+                    *guard = Some(new_store);
+                }
+            } else if guard.is_none()
+                && let Ok(s) = open_and_create_session(
+                    &initial_repo,
+                    &sid,
+                    &client_name,
+                    &client_version,
+                    pid,
+                    ppid,
+                    proc_start_time,
+                )
+            {
+                *guard = Some(s);
+            }
+
+            let Some(store) = guard.as_mut() else {
+                return Ok(None);
+            };
             let role: Role = p.role.parse()?;
             let rec = sessions::register(
                 store,
-                sid,
+                &sid,
                 role,
                 &p.model,
                 p.force_takeover.unwrap_or(false),
             )?;
-            Ok(rec)
+            let json = serde_json::to_string(&rec)?;
+            Ok(Some(json))
         })
         .await
+        .map_err(|e| McpError::internal_error(format!("worker join error: {e}"), None))?;
+
+        match res {
+            Ok(Some(json)) => Ok(CallToolResult::success(vec![ContentBlock::text(json)])),
+            Ok(None) => Ok(CallToolResult::error(vec![ContentBlock::text(
+                "no project resolved; pass repo_path=\"/absolute/path/to/repo\" to register_session, or start gary mcp inside a git repository",
+            )])),
+            Err(e) => Ok(CallToolResult::error(vec![ContentBlock::text(format!("{e:#}"))])),
+        }
     }
 
     #[tool(description = "Query 1-2 hop callers, callees, imports, coupling, and active locks around a file or symbol.")]
@@ -397,32 +492,22 @@ impl ServerHandler for GaryServer {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn init_store_and_session(
+fn open_and_create_session(
     start: &Path,
-    store_arc: &Arc<Mutex<Option<Store>>>,
     session_id: &str,
     client_name: &str,
     client_version: &str,
     pid: u32,
     ppid: u32,
     proc_start_time: Option<u64>,
-) -> bool {
+) -> anyhow::Result<Store> {
     let mut store = match Store::open(start) {
         Ok(s) => s,
         Err(_) => {
-            if paths::resolve_repo_root(start).is_err() {
-                return false;
-            }
-            match Store::init(start, StoreMode::Global) {
-                Ok(mut s) => {
-                    let _ = graph::indexer::index_repo(&mut s, true);
-                    s
-                }
-                Err(e) => {
-                    tracing::warn!("auto-init failed for {}: {e:#}", start.display());
-                    return false;
-                }
-            }
+            paths::resolve_repo_root(start)?;
+            let mut s = Store::init(start, StoreMode::Global)?;
+            let _ = graph::indexer::index_repo(&mut s, true);
+            s
         }
     };
 
@@ -438,11 +523,41 @@ fn init_store_and_session(
         tracing::warn!("failed to create session row: {e:#}");
     }
 
-    if let Ok(mut guard) = store_arc.lock() {
-        *guard = Some(store);
-        true
-    } else {
-        false
+    Ok(store)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn init_store_and_session(
+    start: &Path,
+    store_arc: &Arc<Mutex<Option<Store>>>,
+    session_id: &str,
+    client_name: &str,
+    client_version: &str,
+    pid: u32,
+    ppid: u32,
+    proc_start_time: Option<u64>,
+) -> bool {
+    match open_and_create_session(
+        start,
+        session_id,
+        client_name,
+        client_version,
+        pid,
+        ppid,
+        proc_start_time,
+    ) {
+        Ok(store) => {
+            if let Ok(mut guard) = store_arc.lock() {
+                *guard = Some(store);
+                true
+            } else {
+                false
+            }
+        }
+        Err(e) => {
+            tracing::debug!("init_store_and_session skipped for {}: {e:#}", start.display());
+            false
+        }
     }
 }
 

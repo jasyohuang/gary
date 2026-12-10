@@ -291,7 +291,7 @@ stateDiagram-v2
 
 | Tool | Role | Key Arguments | Purpose |
 | :--- | :--- | :--- | :--- |
-| `register_session` | Both | `role`, `model`, `force_takeover?` | Claims Mastermind lease or registers Worker with model ID |
+| `register_session` | Both | `role`, `model`, `force_takeover?`, `repo_path?` | Claims Mastermind lease or registers Worker (and binds/switches workspace via `repo_path`) |
 | `query_graph` | Both | `target`, `depth?` (`1` or `2`) | 1–2 hop callers, callees, imports, coupling, active locks |
 | `sync_state` | Mastermind | _(none)_ | Delta of task changes, failures, orphans, review queue, dirty files, locks |
 | `plan_tasks` | Mastermind | `tasks`, `locks?` | Upserts acyclic task DAG and acquires module locks |
