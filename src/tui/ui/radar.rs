@@ -4,6 +4,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, List, ListItem, ListState, Paragraph, Wrap};
 
+use crate::tui::anim;
 use crate::tui::app::{AppState, CollisionSeverity, split_main_layout};
 use crate::tui::theme;
 
@@ -50,9 +51,14 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
                     None => Span::raw(""),
                 };
 
+                let heat = anim::coupling_bar(r.coupling.fan_in + r.coupling.fan_out);
                 ListItem::new(Line::from(vec![
                     lock_span,
                     col_span,
+                    Span::styled(
+                        format!("{heat} "),
+                        Style::default().fg(theme::ACCENT_BLUE),
+                    ),
                     Span::styled(
                         format!("{} ", r.coupling.file_path),
                         Style::default().fg(theme::TEXT_PRIMARY),
@@ -72,9 +78,10 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
             .collect()
     };
 
+    let sweep = anim::radar_sweep(app.tick_count);
     let list_block = Block::default()
         .title(format!(
-            " CodeGraph Radar ({} modules, {} collisions) ",
+            " {sweep} CodeGraph Radar ({} modules, {} collisions) ",
             rows.len(),
             app.snapshot.collisions.len()
         ))

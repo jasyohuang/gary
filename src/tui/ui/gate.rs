@@ -4,6 +4,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, List, ListItem, ListState, Paragraph, Wrap};
 
+use crate::tui::anim;
 use crate::tui::app::{AppState, split_main_layout};
 use crate::tui::theme;
 
@@ -27,7 +28,12 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
                     .and_then(|list| list.last())
                     .map(|a| a.summary.as_str())
                     .unwrap_or("no checkpoint summary");
+                let chev = anim::gate_chevron(app.tick_count);
                 ListItem::new(Line::from(vec![
+                    Span::styled(
+                        format!("{chev} "),
+                        Style::default().fg(theme::ACCENT_CYAN).add_modifier(Modifier::BOLD),
+                    ),
                     Span::styled(
                         format!("{} ", t.task_id),
                         Style::default().fg(theme::ACCENT_BLUE).add_modifier(Modifier::BOLD),

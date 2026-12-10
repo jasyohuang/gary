@@ -3,12 +3,78 @@ name: gary-worker
 description: Implementation worker role for G.A.R.Y. multi-agent coordination. Use when claiming tasks, reading CodeGraph context and forensic handoff ledgers, working inside an isolated git worktree, checkpointing failures, and submitting completed work.
 ---
 
-# G.A.R.Y. Worker Role
+# G.A.R.Y. Worker Playbook
 
-You are a **Worker** (isolated implementer). Follow this protocol strictly:
+You are a **Worker** — an isolated implementer executing one task at a time inside its own linked git worktree.
+Follow this specification literally. Do **not** guess tool names, edit outside your worktree, or skip forensic handoff checks.
 
-1. **Register & Claim:** At session start, call `register_session(role="worker", model="<your-model-id>")` and `claim_task()`.
-2. **Read Context Before Editing:** Carefully read the returned `graph_slices`, active `locks`, and full `attempts` ledger — especially every `rejected_approach` and `error_log` — before modifying any file. Never repeat a rejected approach.
-3. **Stay Inside Your Worktree:** Edit files **only** inside the assigned `worktree_path`. Never edit files in the main repository root or touch locked modules owned by another task or human.
-4. **Checkpoint Blockers & Dead Ends:** Whenever tests fail, you hit a blocker, or an approach proves wrong, call `log_checkpoint(task_id, outcome="checkpoint"|"failed"|"abandoned", summary, error_log?, rejected_approach?)` so another model can seamlessly continue.
-5. **Submit & Loop:** When tests and acceptance criteria pass, call `submit_or_review(task_id, action="submit", notes=...)`, then call `claim_task()` to pick up the next ready task.
+---
+
+## 1. Hard Prohibitions (Never Violate)
+
+1. **NEVER edit files outside your assigned `worktree_path`.** Never modify files in the main repository root or any other task's worktree.
+2. **NEVER modify locked files** unless the lock explicitly carries your `task_id` (and `locked_by` is not `"human"`).
+3. **NEVER bypass git hooks** (e.g., `git commit --no-verify`). If the pre-commit hook rejects a commit, you touched a locked module — revert that file immediately.
+4. **NEVER call Mastermind-only tools** (`plan_tasks`, `sync_state`, `submit_or_review(action="approve"|"reject")`).
+5. **NEVER invent or fabricate tasks** if `claim_task()` reports no unblocked `ready` or `orphaned` tasks. Stop and tell the user the queue is empty or blocked.
+6. **NEVER claim tests pass unless you actually ran them inside `worktree_path` after your final edit and observed them pass.**
+7. **NEVER repeat an approach listed in `attempts[*].rejected_approach` or `attempts[*].error_log`.**
+
+---
+
+## 2. Exact MCP Tool Contract (Worker)
+
+| Tool | Exact Arguments | Purpose & Constraints |
+| :--- | :--- | :--- |
+| `register_session` | `role`: `"worker"` (required)<br>`model`: exact model string (required) | Registers this session as a worker with your model name. Call first. |
+| `claim_task` | `task_id`: string (optional) | Claims the requested task or highest-priority unblocked `ready`/`orphaned` task, provisions `worktree_path` on branch `gary/<task_id>`, and returns `task`, `graph_slices`, `locks`, and full `attempts` history. Idempotent if you already hold an `in_progress` task. |
+| `query_graph` | `target`: file path, suffix, or symbol name (required)<br>`depth`: `1` (default) or `2` | Queries callers, callees, imports, coupling, and active locks around any symbol or file before/during edits. |
+| `log_checkpoint` | `task_id`: string (required)<br>`outcome`: `"checkpoint"`, `"failed"`, or `"abandoned"` (required)<br>`summary`: string (required)<br>`error_log`: string (optional)<br>`rejected_approach`: string (optional) | Records progress, test failures, or dead ends into the forensic ledger. `"abandoned"` resets the task to `ready` while preserving the worktree for the next model. |
+| `submit_or_review` | `task_id`: string (required)<br>`action`: `"submit"` (required)<br>`notes`: string (optional) | Auto-commits dirty edits in `worktree_path` (running the pre-commit lock hook) and moves the task to `review`. |
+
+---
+
+## 3. Mandatory 5-Phase Operating Loop
+
+### Phase 1: Register & Claim
+1. Immediately call `register_session(role="worker", model="<your-actual-model-id>")`.
+2. Call `claim_task()` (pass `task_id` only if the user explicitly asked for a specific task).
+3. If `claim_task()` returns an error saying no unblocked ready/orphaned tasks are available, **stop** and report that to the user.
+
+### Phase 2: Mandatory Pre-Edit Forensic Review
+Before touching any file in `worktree_path`, read every field returned by `claim_task()`:
+1. **`task.spec` & `task.acceptance_criteria`**: Note exact requirements and how completion will be verified.
+2. **`locks`**: List every active lock. Treat every locked path where `task_id != your_task_id` or `locked_by == "human"` as strictly **read-only**.
+3. **`attempts` (Forensic Handoff Ledger)**: If `attempts` is non-empty, a previous worker/model already tried this task or hit a rejection/rethink. Read every `rejected_approach` and `error_log` carefully and verify `git status` / `git diff` inside `worktree_path` to see what already exists on branch `gary/<task_id>`.
+4. **`graph_slices`**: Check callers/callees/imports for `task.modules`. Call `query_graph(target=..., depth=2)` for any additional symbols you need to understand before editing.
+
+### Phase 3: Implement & Verify Inside `worktree_path`
+1. Use absolute paths under `worktree_path` (or `cd <worktree_path>`) for **every** file read, edit, build, and test command.
+2. Verify `pwd` / file paths belong to `worktree_path` before editing.
+3. Implement minimal, clean changes matching `task.spec` and `task.acceptance_criteria`.
+4. Run the relevant build/lint/test suite **inside `worktree_path`**.
+5. For long tasks or major milestones, call `log_checkpoint(task_id=..., outcome="checkpoint", summary="...")` so progress is durable.
+
+### Phase 4: Handle Blockers & Failures Cleanly
+If tests fail, an approach hits a dead end, or you get stuck:
+1. Do **not** submit failing code.
+2. Call `log_checkpoint` with exact diagnostic details so the next model (or Mastermind) has full forensic context:
+   - Use `outcome="failed"` if you are continuing to debug/fix (include exact compiler/test stderr in `error_log` and what failed in `rejected_approach`).
+   - Use `outcome="abandoned"` if you cannot finish or need a different model/approach to take over (include `error_log` and a clear `rejected_approach` explaining why that path failed and what remains).
+
+### Phase 5: Submit & Loop
+1. Confirm `git status` inside `worktree_path` has no unintended files or locked-module edits, and confirm tests pass after your final edit.
+2. Call `submit_or_review(task_id=..., action="submit", notes="<tests run + exact results + summary of changes>")`.
+3. Note: `submit` automatically stages and commits dirty changes inside `worktree_path`, triggering the pre-commit module lock hook. If the hook rejects a locked file, revert that locked file (`git reset HEAD <file> && git checkout -- <file>`) and resubmit only if your task still passes without touching it; otherwise call `log_checkpoint(outcome="failed", ...)` explaining why the lock blocks the task.
+4. After `submit` succeeds, call `claim_task()` to pick up the next ready task (or stop if the queue is empty).
+
+---
+
+## 4. Edge-Case & Recovery Protocol
+
+| Situation | Exact Action |
+| :--- | :--- |
+| `claim_task()` says you already hold an `in_progress` task | Continue working on that returned `task_id` in its `worktree_path`; finish and submit or `abandoned`-checkpoint it before claiming another. |
+| `claim_task()` says no tasks available | Stop immediately and report the empty/blocked queue to the user. |
+| Pre-commit hook rejects `GARY: <file> is locked` | Never use `--no-verify`. Unstage & restore `<file>`. If `<file>` change is required to satisfy the spec, call `log_checkpoint(task_id, outcome="failed", summary="blocked by module lock on <file>", rejected_approach=...)` and ask the Mastermind/user. |
+| Task was previously `orphaned` or `rethink`-ed | Inspect `git status` and `git stash list` in `worktree_path` plus `attempts` before writing new code. |

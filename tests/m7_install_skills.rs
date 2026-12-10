@@ -1,0 +1,122 @@
+use std::process::Command;
+use std::sync::Mutex;
+
+use gary::provision::{MASTERMIND_SKILL_MD, WORKER_SKILL_MD};
+
+static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+#[test]
+fn gary_install_add_to_path_and_uninstall() {
+    let _guard = ENV_LOCK.lock().expect("env lock");
+    let home = tempfile::tempdir().expect("home tempdir");
+    let data = tempfile::tempdir().expect("data tempdir");
+    let bin_dir = home.path().join("custom_bin");
+    let gary_bin = env!("CARGO_BIN_EXE_gary");
+
+    // Pre-create a .zshrc with existing user config
+    std::fs::write(home.path().join(".zshrc"), "# existing zsh config\n").unwrap();
+
+    // 1. Install into custom dir with --add-to-path
+    let out1 = Command::new(gary_bin)
+        .env("GARY_HOME_DIR", home.path())
+        .env("GARY_DATA_DIR", data.path())
+        .env("SHELL", "/bin/zsh")
+        .args([
+            "install",
+            "--dir",
+            bin_dir.to_str().unwrap(),
+            "--add-to-path",
+        ])
+        .output()
+        .expect("gary install");
+    assert!(
+        out1.status.success(),
+        "install failed: {}",
+        String::from_utf8_lossy(&out1.stderr)
+    );
+
+    let installed = bin_dir.join(if cfg!(windows) { "gary.exe" } else { "gary" });
+    assert!(installed.exists(), "installed binary missing at {}", installed.display());
+
+    // Run installed binary from a neutral directory
+    let ver = Command::new(&installed)
+        .current_dir(home.path())
+        .arg("--version")
+        .output()
+        .expect("run installed gary --version");
+    assert!(ver.status.success());
+    assert!(String::from_utf8_lossy(&ver.stdout).contains("gary"));
+
+    // Verify .zshrc backup & PATH marker
+    assert!(home.path().join(".zshrc.gary.bak").exists());
+    let zshrc1 = std::fs::read_to_string(home.path().join(".zshrc")).unwrap();
+    assert!(zshrc1.contains("# existing zsh config"));
+    assert!(zshrc1.contains("# added by gary install"));
+    assert!(zshrc1.contains(&bin_dir.canonicalize().unwrap().display().to_string()));
+
+    // 2. Run install --add-to-path again -> idempotent (no duplicate block)
+    let out2 = Command::new(gary_bin)
+        .env("GARY_HOME_DIR", home.path())
+        .env("GARY_DATA_DIR", data.path())
+        .env("SHELL", "/bin/zsh")
+        .args([
+            "install",
+            "--dir",
+            bin_dir.to_str().unwrap(),
+            "--add-to-path",
+        ])
+        .output()
+        .expect("gary install 2");
+    assert!(out2.status.success());
+    let zshrc2 = std::fs::read_to_string(home.path().join(".zshrc")).unwrap();
+    assert_eq!(zshrc1, zshrc2, "second install should not duplicate PATH lines");
+
+    // 3. Uninstall removes the binary
+    let un = Command::new(gary_bin)
+        .env("GARY_HOME_DIR", home.path())
+        .env("GARY_DATA_DIR", data.path())
+        .args(["install", "--dir", bin_dir.to_str().unwrap(), "--uninstall"])
+        .output()
+        .expect("gary install --uninstall");
+    assert!(un.status.success());
+    assert!(!installed.exists());
+}
+
+#[test]
+fn embedded_skills_have_complete_contracts_and_guardrails() {
+    assert!(MASTERMIND_SKILL_MD.starts_with("---\nname: gary-mastermind\n"));
+    for required in [
+        "register_session",
+        "query_graph",
+        "plan_tasks",
+        "sync_state",
+        "submit_or_review",
+        "force_takeover",
+        "NEVER edit or write implementation source files directly",
+        "^[A-Za-z0-9_-]{1,40}$",
+    ] {
+        assert!(
+            MASTERMIND_SKILL_MD.contains(required),
+            "mastermind skill missing '{required}'"
+        );
+    }
+
+    assert!(WORKER_SKILL_MD.starts_with("---\nname: gary-worker\n"));
+    for required in [
+        "register_session",
+        "claim_task",
+        "query_graph",
+        "log_checkpoint",
+        "submit_or_review",
+        "rejected_approach",
+        "error_log",
+        "worktree_path",
+        "NEVER bypass git hooks",
+        "NEVER invent or fabricate tasks",
+    ] {
+        assert!(
+            WORKER_SKILL_MD.contains(required),
+            "worker skill missing '{required}'"
+        );
+    }
+}

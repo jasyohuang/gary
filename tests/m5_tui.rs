@@ -7,6 +7,7 @@ use gary::core::sessions::{self, Role};
 use gary::core::tasks::{self, LockInput, TaskInput};
 use gary::graph::indexer::index_repo;
 use gary::store::{Store, StoreMode};
+use gary::tui::anim;
 use gary::tui::app::{
     AppState, CollisionSeverity, Modal, Tab, compute_collisions, fuzzy_score, split_main_layout,
 };
@@ -177,6 +178,35 @@ fn test_backend_renders_all_views_at_wide_and_narrow() {
 
             app.modal = Modal::Help;
             terminal.draw(|f| ui::draw(f, &app)).unwrap();
+
+            // Render empty Pulse snail animation across multiple ticks
+            app.snapshot.sessions.clear();
+            app.tab = Tab::Pulse;
+            app.modal = Modal::None;
+            for tick in [0u64, 5, 10, 15] {
+                app.tick_count = tick;
+                terminal.draw(|f| ui::draw(f, &app)).unwrap();
+            }
         }
     });
+}
+
+#[test]
+fn animations_cycle_cleanly_across_ticks() {
+    for tick in 0..64u64 {
+        assert!(!anim::snail_header_frame(tick, false, false).is_empty());
+        assert!(!anim::snail_header_frame(tick, true, false).is_empty());
+        assert!(!anim::snail_header_frame(tick, true, true).is_empty());
+        assert_eq!(anim::empty_pulse_snail(tick).len(), 4);
+        for st in ["coding", "testing", "idle", "connected", "disconnected"] {
+            assert!(!anim::status_spinner(st, tick).is_empty());
+        }
+        assert_eq!(anim::heartbeat_wave(tick, 0).chars().count(), 8);
+        assert_eq!(anim::heartbeat_wave(tick, 2).chars().count(), 8);
+        assert!(!anim::radar_sweep(tick).is_empty());
+        assert!(!anim::toast_sparkle(tick).is_empty());
+        assert!(!anim::gate_chevron(tick).is_empty());
+    }
+    assert_eq!(anim::coupling_bar(0), "░░░░░");
+    assert_eq!(anim::coupling_bar(20), "▓▓▓▓▓");
 }

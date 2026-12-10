@@ -1,3 +1,4 @@
+pub mod anim;
 pub mod app;
 pub mod diff;
 pub mod event;
@@ -6,7 +7,7 @@ pub mod ui;
 
 use std::io;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossterm::event::{
     DisableMouseCapture, EnableMouseCapture, KeyCode, KeyEvent, KeyModifiers,
@@ -62,10 +63,12 @@ fn event_loop(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     app: &mut AppState,
 ) -> anyhow::Result<()> {
+    let mut last_tick = Instant::now();
     while !app.should_quit {
         terminal.draw(|frame| ui::draw(frame, app))?;
 
-        match poll_event(Duration::from_millis(100))? {
+        let timeout = Duration::from_millis(100).saturating_sub(last_tick.elapsed());
+        match poll_event(timeout)? {
             AppEvent::Key(key) => {
                 let prev_mouse = app.mouse_enabled;
                 handle_key(app, key);
@@ -79,7 +82,12 @@ fn event_loop(
             }
             AppEvent::Mouse(_) => {}
             AppEvent::Resize(_, _) => {}
-            AppEvent::Tick => app.on_tick(),
+            AppEvent::Tick => {}
+        }
+
+        if last_tick.elapsed() >= Duration::from_millis(100) {
+            app.on_tick();
+            last_tick = Instant::now();
         }
     }
     Ok(())

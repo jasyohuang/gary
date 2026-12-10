@@ -4,6 +4,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
 
+use crate::tui::anim;
 use crate::tui::app::{AppState, CollisionSeverity, Tab};
 use crate::tui::theme;
 
@@ -16,8 +17,21 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
         .and_then(|s| s.to_str())
         .unwrap_or("repo");
 
+    let active_workers = app
+        .snapshot
+        .sessions
+        .iter()
+        .filter(|s| matches!(s.status.as_str(), "coding" | "testing"))
+        .count();
+    let collision_count = app.snapshot.collisions.len();
+    let snail = anim::snail_header_frame(app.tick_count, active_workers > 0, collision_count > 0);
+    let wave = anim::heartbeat_wave(app.tick_count, active_workers);
+
     let mut spans = vec![
-        Span::styled("@/", Style::default().fg(theme::ACCENT_CYAN).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            snail,
+            Style::default().fg(theme::ACCENT_CYAN).add_modifier(Modifier::BOLD),
+        ),
         Span::styled(
             " G.A.R.Y. ",
             Style::default().fg(theme::TEXT_PRIMARY).add_modifier(Modifier::BOLD),
@@ -48,7 +62,16 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
         }
     }
 
-    let collision_count = app.snapshot.collisions.len();
+    spans.push(Span::raw("  "));
+    spans.push(Span::styled(
+        wave,
+        Style::default().fg(if active_workers > 0 {
+            theme::ACCENT_GREEN
+        } else {
+            theme::TEXT_DIM
+        }),
+    ));
+
     if collision_count > 0 {
         let has_red = app
             .snapshot

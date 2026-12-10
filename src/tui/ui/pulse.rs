@@ -4,6 +4,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, List, ListItem, ListState, Paragraph, Wrap};
 
+use crate::tui::anim;
 use crate::tui::app::{AppState, split_main_layout};
 use crate::tui::theme;
 
@@ -25,10 +26,15 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
     };
 
     let items: Vec<ListItem> = if sessions.is_empty() {
-        vec![ListItem::new(Line::from(Span::styled(
-            "No MCP sessions recorded yet. Start an AI CLI with gary MCP configured.",
-            theme::muted_style(),
-        )))]
+        anim::empty_pulse_snail(app.tick_count)
+            .into_iter()
+            .map(|line| {
+                ListItem::new(Line::from(Span::styled(
+                    line,
+                    Style::default().fg(theme::ACCENT_CYAN),
+                )))
+            })
+            .collect()
     } else {
         sessions
             .iter()
@@ -41,8 +47,13 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
                 let model_str = s.model.as_deref().unwrap_or("-");
                 let task_str = s.current_task_id.as_deref().unwrap_or("-");
                 let status_up = s.status.to_ascii_uppercase();
+                let spinner = anim::status_spinner(&s.status, app.tick_count);
 
                 let mut spans = vec![
+                    Span::styled(
+                        format!("{spinner:<6} "),
+                        theme::status_pill_style(&s.status),
+                    ),
                     Span::styled(
                         format!("[{role_label}] "),
                         theme::role_badge_style(s.role.as_str()),

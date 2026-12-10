@@ -3,6 +3,7 @@ pub mod doctor;
 pub mod hook;
 pub mod index;
 pub mod init;
+pub mod install;
 pub mod mcp;
 pub mod rethink;
 pub mod setup;
@@ -61,6 +62,8 @@ pub enum Command {
     Rethink(rethink::RethinkArgs),
     /// Provision MCP configs and embedded skills across AI coding CLIs
     Setup(setup::SetupArgs),
+    /// Install the `gary` binary onto your machine so it can be run from anywhere
+    Install(install::InstallArgs),
     /// Verify git, SQLite WAL health, worktrees, hooks, and provisioned configs
     Doctor(doctor::DoctorArgs),
     /// Launch the passive side-pane TUI cockpit
@@ -129,6 +132,7 @@ pub fn run() -> ExitCode {
         Command::Ask(a) => ask::run(&cli.repo, a),
         Command::Rethink(a) => rethink::run(&cli.repo, a),
         Command::Setup(a) => setup::run(&cli.repo, a),
+        Command::Install(a) => install::run(a),
         Command::Doctor(a) => doctor::run(&cli.repo, a),
         Command::Tui(a) => tui::run(&cli.repo, a),
         Command::Mcp(a) => mcp::run(&cli.repo, a),

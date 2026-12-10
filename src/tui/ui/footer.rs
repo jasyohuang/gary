@@ -4,14 +4,16 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
+use crate::tui::anim;
 use crate::tui::app::{AppState, Tab};
 use crate::tui::theme;
 
 pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
     if let Some(toast) = app.active_toast() {
+        let sparkle = anim::toast_sparkle(app.tick_count);
         let line = Line::from(vec![
             Span::styled(
-                " * ",
+                format!(" {sparkle} "),
                 Style::default()
                     .fg(theme::ACCENT_GREEN)
                     .add_modifier(Modifier::BOLD),

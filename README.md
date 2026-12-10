@@ -105,11 +105,14 @@ cargo build --release
 Install onto your `PATH` (choose one):
 
 ```sh
-# Option A: install directly with Cargo
-cargo install --path .
+# Option A: one-line build + install + PATH setup (clones & installs into ~/.local/bin)
+curl -fsSL https://raw.githubusercontent.com/jasyohuang/gary/main/scripts/install.sh | sh
 
-# Option B: copy the compiled ~19 MB release binary
-cp target/release/gary /usr/local/bin/gary
+# Option B: build from your local clone and install onto PATH
+./target/release/gary install --add-to-path
+
+# Option C: install directly with Cargo
+cargo install --path .
 ```
 
 Verify the installation:
@@ -247,6 +250,16 @@ gary setup --dry-run                       # preview changes
 gary setup --global --only claude,codex    # provision specific CLIs globally
 gary setup --local                         # write repo-local configs & skills
 gary setup --global --remove               # cleanly remove gary entries and skills
+```
+
+#### `gary install [--dir <PATH>] [--add-to-path] [--uninstall]`
+
+Installs the `gary` executable onto your machine (default `~/.local/bin/gary`) so you can run `gary` from any directory. With `--add-to-path`, idempotently appends a `# added by gary install` entry to your detected shell profile (`~/.zshrc`, `~/.bashrc`, `~/.config/fish/config.fish`, or `~/.profile`, saving a `.gary.bak` backup).
+
+```sh
+gary install --add-to-path                 # install to ~/.local/bin and configure PATH
+gary install --dir /usr/local/bin          # install to a custom directory
+gary install --uninstall                   # remove the installed binary
 ```
 
 #### `gary doctor [--json]`
