@@ -31,6 +31,9 @@ enum AskRoute {
     Deps(String),
     Locks(Option<String>),
     Tasks,
+    Waves,
+    Prompts,
+    Prompt(String),
     Task(String),
     Brief(String),
     Fts(String),
@@ -93,6 +96,26 @@ fn run_inner(repo: &Path, args: AskArgs) -> anyhow::Result<()> {
                 format_tasks(&tasks),
                 serde_json::to_string_pretty(&tasks)?,
             )
+        }
+        AskRoute::Waves => {
+            let tasks = brief::list_tasks(&store.conn)?;
+            let cfg = crate::core::config::load_workflow_config(&store.conn);
+            let waves = brief::compute_execution_waves(&tasks, cfg.max_parallel_workers);
+            (
+                format_waves(&waves, &tasks),
+                serde_json::to_string_pretty(&waves)?,
+            )
+        }
+        AskRoute::Prompts => {
+            let prompts = brief::build_all_starter_prompts(&store)?;
+            (
+                format_prompts(&prompts),
+                serde_json::to_string_pretty(&prompts)?,
+            )
+        }
+        AskRoute::Prompt(id) => {
+            let sp = brief::build_starter_prompt(&store, &id)?;
+            (sp.prompt_text.clone(), serde_json::to_string_pretty(&sp)?)
         }
         AskRoute::Task(id) => {
             let task = brief::get_task(&store.conn, &id)?
@@ -170,6 +193,15 @@ fn route_query(raw: &str) -> AskRoute {
     }
     if lower == "tasks" || lower == "status" {
         return AskRoute::Tasks;
+    }
+    if lower == "waves" {
+        return AskRoute::Waves;
+    }
+    if lower == "prompts" {
+        return AskRoute::Prompts;
+    }
+    if let Some(rest) = strip_prefix_ci(trimmed, &lower, "prompt ") {
+        return AskRoute::Prompt(rest);
     }
     if let Some(rest) = strip_prefix_ci(trimmed, &lower, "task ") {
         return AskRoute::Task(rest);
@@ -304,6 +336,57 @@ fn format_tasks(tasks: &[TaskRecord]) -> String {
         out.push_str(&format!(
             "  {} [{}] (p={}) {}\n",
             t.task_id, t.status, t.priority, t.title
+        ));
+    }
+    out
+}
+
+fn format_waves(waves: &[brief::ExecutionWave], tasks: &[TaskRecord]) -> String {
+    if waves.is_empty() {
+        return "No tasks planned.\n".to_string();
+    }
+    let mut out = String::from("Execution Waves:\n");
+    for w in waves {
+        let blocked = if w.blocked_by_waves.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " (after Wave {})",
+                w.blocked_by_waves
+                    .iter()
+                    .map(|n| n.to_string())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            )
+        };
+        out.push_str(&format!(
+            "\nWave {} [{}]{}:\n",
+            w.wave_number,
+            w.mode.to_ascii_uppercase(),
+            blocked
+        ));
+        for tid in &w.task_ids {
+            if let Some(t) = tasks.iter().find(|t| &t.task_id == tid) {
+                out.push_str(&format!("  - {} [{}] {}\n", t.task_id, t.status, t.title));
+            }
+        }
+    }
+    out
+}
+
+fn format_prompts(prompts: &[brief::StarterPrompt]) -> String {
+    if prompts.is_empty() {
+        return "No open tasks for starter prompts.\n".to_string();
+    }
+    let mut out = String::new();
+    for sp in prompts {
+        out.push_str(&format!(
+            "=== Wave {} [{}] · {} ({}) ===\n{}\n",
+            sp.wave,
+            sp.execution_mode.to_ascii_uppercase(),
+            sp.task_id,
+            if sp.can_start_now { "READY NOW" } else { "WAIT FOR DEPS" },
+            sp.prompt_text
         ));
     }
     out

@@ -1,4 +1,5 @@
 pub mod ask;
+pub mod config;
 pub mod doctor;
 pub mod hook;
 pub mod index;
@@ -8,6 +9,7 @@ pub mod mcp;
 pub mod rethink;
 pub mod setup;
 pub mod tui;
+pub mod watch;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -66,6 +68,10 @@ pub enum Command {
     Install(install::InstallArgs),
     /// Verify git, SQLite WAL health, worktrees, hooks, and provisioned configs
     Doctor(doctor::DoctorArgs),
+    /// View or edit project workflow preferences (parallelism, LLMs, review cadence)
+    Config(config::ConfigArgs),
+    /// Zero-token listener waiting for worker submissions, failures, or orphans
+    Watch(watch::WatchArgs),
     /// Launch the passive side-pane TUI cockpit
     Tui(tui::TuiArgs),
     /// Run the stdio JSON-RPC MCP server
@@ -134,6 +140,8 @@ pub fn run() -> ExitCode {
         Command::Setup(a) => setup::run(&cli.repo, a),
         Command::Install(a) => install::run(a),
         Command::Doctor(a) => doctor::run(&cli.repo, a),
+        Command::Config(a) => config::run(&cli.repo, a),
+        Command::Watch(a) => watch::run(&cli.repo, a),
         Command::Tui(a) => tui::run(&cli.repo, a),
         Command::Mcp(a) => mcp::run(&cli.repo, a),
         Command::Hook(a) => hook::run(&cli.repo, a),

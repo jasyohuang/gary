@@ -1,7 +1,10 @@
+use std::io::IsTerminal;
 use std::path::Path;
 
 use clap::Args;
 
+use crate::cli::config::{prompt_line, run_interactive_wizard};
+use crate::core::config::{load_workflow_config, save_workflow_config};
 use crate::graph::indexer::index_repo;
 use crate::store::{Store, StoreMode};
 use crate::worktree;
@@ -19,13 +22,33 @@ pub struct InitArgs {
     /// Skip running the initial CodeGraph index
     #[arg(long)]
     pub no_index: bool,
+
+    /// Skip interactive workflow onboarding prompts
+    #[arg(long, short = 'y', conflicts_with = "interactive")]
+    pub yes: bool,
+
+    /// Force interactive workflow onboarding prompts
+    #[arg(long, conflicts_with = "yes")]
+    pub interactive: bool,
 }
 
 pub fn run(repo: &Path, args: InitArgs) -> anyhow::Result<()> {
+    let interactive = args.interactive || (std::io::stdin().is_terminal() && !args.yes);
+
     let mode = if args.local {
         StoreMode::Local
-    } else {
+    } else if args.global || !interactive {
         StoreMode::Global
+    } else {
+        println!("Where should G.A.R.Y. store state for this repository?");
+        println!("  [1] Global app data (default — zero untracked files in repo)");
+        println!("  [2] Local ./.gary/ (team-shared, adds /.gary/ to .gitignore)");
+        let ans = prompt_line("  Choice [1]: ")?;
+        if ans == "2" || ans.eq_ignore_ascii_case("local") {
+            StoreMode::Local
+        } else {
+            StoreMode::Global
+        }
     };
 
     let mut store = Store::init(repo, mode)?;
@@ -45,5 +68,13 @@ pub fn run(repo: &Path, args: InitArgs) -> anyhow::Result<()> {
             stats.files_scanned, stats.nodes, stats.edges, stats.ms
         );
     }
+
+    if interactive {
+        let cur = load_workflow_config(&store.conn);
+        let updated = run_interactive_wizard(cur)?;
+        save_workflow_config(&store, &updated)?;
+        println!("  workflow preferences saved (change anytime with `gary config --edit`).");
+    }
+
     Ok(())
 }

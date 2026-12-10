@@ -1,6 +1,7 @@
 pub mod board;
 pub mod footer;
 pub mod gate;
+pub mod graph_view;
 pub mod header;
 pub mod help;
 pub mod modal;

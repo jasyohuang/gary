@@ -160,15 +160,25 @@ fn test_backend_renders_all_views_at_wide_and_narrow() {
 
         let mut app = AppState::new(store).unwrap();
 
-        for (w, h) in [(120u16, 40u16), (70u16, 30u16)] {
+        for (w, h) in [(120u16, 40u16), (100u16, 32u16), (70u16, 28u16)] {
             let backend = TestBackend::new(w, h);
             let mut terminal = Terminal::new(backend).unwrap();
 
             for tab in [Tab::Pulse, Tab::Board, Tab::Radar, Tab::Gate] {
                 app.tab = tab;
+                if tab == Tab::Radar {
+                    app.ensure_selected_radar_graph();
+                }
                 app.modal = Modal::None;
                 terminal.draw(|f| ui::draw(f, &app)).unwrap();
             }
+
+            app.feed_gary();
+            app.pat_gary();
+            app.cycle_gary_hat();
+            app.tab = Tab::Pulse;
+            app.modal = Modal::None;
+            terminal.draw(|f| ui::draw(f, &app)).unwrap();
 
             app.modal = Modal::Palette {
                 query: "gate".into(),
@@ -209,4 +219,13 @@ fn animations_cycle_cleanly_across_ticks() {
     }
     assert_eq!(anim::coupling_bar(0), "░░░░░");
     assert_eq!(anim::coupling_bar(20), "▓▓▓▓▓");
+
+    let pet = gary::core::pet::PetState::default();
+    for (active, rev, cel) in [(0usize, 0usize, false), (1, 0, false), (2, 1, false), (0, 0, true)] {
+        let mood = anim::derive_pet_mood(&pet, active, rev, cel);
+        for tick in [0u64, 5, 10, 20] {
+            let lines = anim::pet_terrarium_lines(&pet, mood, tick);
+            assert!(lines.len() >= 7);
+        }
+    }
 }

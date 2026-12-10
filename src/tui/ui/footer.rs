@@ -15,7 +15,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
             Span::styled(
                 format!(" {sparkle} "),
                 Style::default()
-                    .fg(theme::ACCENT_GREEN)
+                    .fg(theme::ACCENT_MINT)
                     .add_modifier(Modifier::BOLD),
             ),
             Span::styled(toast, Style::default().fg(theme::TEXT_PRIMARY)),
@@ -24,16 +24,23 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
         return;
     }
 
-    let tab_hints = match app.tab {
-        Tab::Pulse => "p:projects  y:copy brief  r:rethink",
-        Tab::Board => "y:copy brief  r:rethink  Enter:inspect",
-        Tab::Radar => "l:lock/unlock  R:reindex  /:filter",
-        Tab::Gate => "M:merge  X:reject  PgUp/Dn:scroll diff",
+    let extra = match app.tab {
+        Tab::Pulse => "f:feed  P:pet  H:hat  p:project  ",
+        Tab::Board => "s:starter-prompt  y:brief  r:rethink  ",
+        Tab::Radar => "l:lock  R:reindex  ",
+        Tab::Gate => "M:merge  X:reject  ",
     };
-    let mouse_label = if app.mouse_enabled { "m:mouse(on)" } else { "m:mouse(off)" };
-    let text = format!(
-        "1-4/Tab:tabs  j/k:move  /:filter  Ctrl+P:palette  {tab_hints}  {mouse_label}  ?:help  q:quit"
-    );
-    let line = Line::from(Span::styled(text, theme::muted_style()));
+
+    let line = Line::from(vec![
+        Span::styled(
+            " 1-4",
+            Style::default()
+                .fg(theme::ACCENT_CYAN)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(":tabs  ", theme::muted_style()),
+        Span::styled(extra, Style::default().fg(theme::ACCENT_MINT)),
+        Span::styled("Ctrl+P:cmd  /:filter  ?:help  q:quit", theme::dim_style()),
+    ]);
     frame.render_widget(Paragraph::new(line), area);
 }

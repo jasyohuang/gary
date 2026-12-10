@@ -276,6 +276,7 @@ fn handle_key(app: &mut AppState, key: KeyEvent) {
         KeyCode::Char('3') => {
             app.tab = Tab::Radar;
             app.inspector_focused = false;
+            app.ensure_selected_radar_graph();
         }
         KeyCode::Char('4') => {
             app.tab = Tab::Gate;
@@ -287,6 +288,8 @@ fn handle_key(app: &mut AppState, key: KeyEvent) {
             app.inspector_focused = false;
             if app.tab == Tab::Gate {
                 app.ensure_selected_gate_diff();
+            } else if app.tab == Tab::Radar {
+                app.ensure_selected_radar_graph();
             }
         }
         KeyCode::BackTab | KeyCode::Left => {
@@ -294,6 +297,8 @@ fn handle_key(app: &mut AppState, key: KeyEvent) {
             app.inspector_focused = false;
             if app.tab == Tab::Gate {
                 app.ensure_selected_gate_diff();
+            } else if app.tab == Tab::Radar {
+                app.ensure_selected_radar_graph();
             }
         }
         KeyCode::Up | KeyCode::Char('k') => {
@@ -332,6 +337,10 @@ fn handle_key(app: &mut AppState, key: KeyEvent) {
         }
         KeyCode::Char('p') => app.open_project_switcher(),
         KeyCode::Char('y') => app.copy_selected_brief(),
+        KeyCode::Char('s') => app.copy_selected_starter_prompt(),
+        KeyCode::Char('f') => app.feed_gary(),
+        KeyCode::Char('P') => app.pat_gary(),
+        KeyCode::Char('H') => app.cycle_gary_hat(),
         KeyCode::Char('r') => {
             if let Some(tid) = app.selected_task_id() {
                 app.modal = Modal::ConfirmRethink { task_id: tid };

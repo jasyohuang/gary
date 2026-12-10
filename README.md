@@ -94,6 +94,7 @@ cd /path/to/your/repo
 gary init
 ```
 
+- When run interactively, `gary init` walks you through a quick **Workflow Wizard** (storage mode, review mode: `human_triggered` vs `auto_watch`, max parallel workers, preferred LLM CLIs, and test command). Pass `--yes` to accept defaults non-interactively, or update preferences later via `gary config --edit`.
 - **Global mode (default):** Stores `state.db` and isolated worker worktrees under your OS app data directory — **`git status` stays 100% clean**.
 - **Local mode (`gary init --local`):** Stores state in `./.gary/` and adds `/.gary/` to `.gitignore` if you want to share task state with teammates.
 
@@ -131,15 +132,21 @@ interfaces, and coordinate workers.
 
 What happens automatically:
 - `gary mcp` detects the CLI client & parent PID (`ppid`) on connect, so `[1] Pulse` shows it immediately.
-- The Mastermind claims the **single-Mastermind lease**, queries `query_graph` (1–2 hop callers, callees, coupling), and calls `plan_tasks` to create a dependency DAG and lock shared files.
+- If workflow preferences or requirements aren't fully specified yet, the Mastermind runs an interactive discovery Q&A before planning.
+- The Mastermind claims the **single-Mastermind lease**, queries `query_graph` (1–2 hop callers, callees, coupling), and calls `plan_tasks` to build a dependency DAG, lock shared interfaces, and group tasks into **Execution Waves** (`parallel` vs `serial`).
+- Rather than spawning hidden sub-threads by default, G.A.R.Y. generates a ready-to-paste **Starter Prompt** for each task so you can launch each session in your preferred LLM CLI!
 
-### 3.4 Start One or More Worker Sessions
+### 3.4 Launch Parallel or Serial Worker Sessions via Starter Prompts
 
-In Panes 2, 3, etc., start your worker CLIs (can even be different models!) and prompt:
+Pick any unblocked task from Wave 1 (or grab its prompt from `[2] Board` with **`s`**, or run `gary ask "prompts"` / `gary ask "prompt T001" --copy`). Paste that Starter Prompt into Panes 2, 3, etc. (using Claude Code, Codex, OpenCode, Antigravity — mix and match models anytime!):
 
-```text
-Use the gary-worker skill to claim and implement the next task.
+```sh
+gary ask "waves"              # See which tasks can run in parallel vs serially
+gary ask "prompt T001" --copy # Copy a ready-to-paste Starter Prompt for Wave 1
 ```
+
+- **Human-in-the-Loop Validation (Default):** Workers notify you when their task enters `review`, and Mastermind validates only when you ask it to check (`sync_state` -> `submit_or_review`) or when you merge/reject in `[4] Gate`.
+- **Optional Zero-Token Listener (`auto_watch`):** If you want Mastermind to wake automatically when workers submit/fail/orphan, configure `review_mode = "auto_watch"` (`gary config --review-mode auto_watch`) and Mastermind can run `gary watch --events review,failed,orphaned --json` between steps with zero LLM tokens spent polling.
 
 What happens automatically:
 - Each worker calls `claim_task()`, receives an **isolated linked git worktree** (`<state>/worktrees/<task_id>` on branch `gary/<task_id>`), the CodeGraph slice, active locks, and any prior failure/handoff history.
@@ -151,9 +158,9 @@ What happens automatically:
 
 Switch between the 4 views with `1`–`4` or `Tab`:
 
-1. **`[1] Pulse`:** Live MCP sessions (`client · model`), `MASTERMIND`/`WORKER` badges, animated status (`CODING` when worktree files changed in the last 60s, `TESTING` when a test runner child process is active, `IDLE`, `DISCONNECTED`), owned locks, and orphan alerts.
-2. **`[2] Board`:** Tasks grouped by `Ready`, `In Progress`, `Blocked / Orphaned`, `Review`, and `Done`. The inspector displays specs, dependencies, and **Rejected Approaches / Error Logs**.
-3. **`[3] Radar`:** CodeGraph modules sorted by active worker touches and coupling (`fan_in + fan_out`), `[L]` lock markers, and flashing amber (`2-hop`) / red (`1-hop` or shared file) collision alerts.
+1. **`[1] Pulse`:** Live **ATC Airspace Node Map** (Tower -> Worker pods -> Gate Runway with animated telemetry pulses), **Gary the Snail's interactive Terrarium** (evolves/celebrates on task completions; feed `f`, pet `P`, cycle unlocked hats `H`), session roster (`client · model`), workflow config summary, and orphan alerts.
+2. **`[2] Board`:** Tasks tagged with Wave & parallelism (`W1∥` parallel vs `W2→` serial), grouped by `Ready`, `In Progress`, `Blocked / Orphaned`, `Review`, and `Done`. Inspector previews **Starter Prompts** (`s` to copy), specs, dependencies, and **Rejected Approaches / Error Logs**.
+3. **`[3] Radar`:** CodeGraph modules sorted by active touches and coupling (`fan_in + fan_out`), paired with a graphical **1-Hop CodeGraph Node Map** (callers -> module hub -> callees), `[L]` lock markers, and flashing amber/red collision beams.
 4. **`[4] Gate`:** Review queue with `syntect`-highlighted diffs against merge-base. Press **`M`** to merge a verified branch into `main` (`git merge --no-ff` + cleanup) or **`X`** to reject with feedback notes (3 rejections automatically mark a task `blocked`).
 
 ---
@@ -198,6 +205,7 @@ gary ask "brief T001" --copy
 | `locks` / `locks on <X>` | Active module locks |
 | `tasks` / `status` | All tasks and statuses |
 | `task <ID>` / `brief <ID>` / `handoff <ID>` | Task summary or full Markdown handoff brief |
+| `waves` / `prompts` / `prompt <ID>` | Topological parallel/serial execution waves and worker Starter Prompts |
 | `<anything else>` | FTS5 prefix search across symbols and paths |
 
 ### Switch Repositories (`p`)
@@ -229,7 +237,9 @@ gary doctor --json
 | `/` | Filter current list |
 | `Ctrl+P` or `:` | Open fuzzy Command Palette |
 | `p` | Open repository Project Switcher |
+| `s` | Copy ready-to-paste Worker **Starter Prompt** for selected task (OSC 52) |
 | `y` | Copy Markdown handoff brief for selected task |
+| `f` / `P` / `H` | Feed Gary (+XP) / Pet Gary / Cycle Gary's unlocked hats |
 | `r` | Rethink selected task |
 | `l` | Toggle human module lock in `Radar` |
 | `R` | Refresh & re-index CodeGraph |
@@ -245,7 +255,9 @@ Global flags: `--repo <PATH>` (works from repo subdirectories or linked worktree
 
 | Command | Flags | Description |
 | :--- | :--- | :--- |
-| `gary init` | `--local`, `--global`, `--no-index` | Initialize SQLite WAL store, pre-commit lock hook, and CodeGraph (`--global` default) |
+| `gary init` | `--local`, `--global`, `--no-index`, `--yes`, `--interactive` | Initialize SQLite WAL store, hook, CodeGraph, and optional workflow wizard |
+| `gary config` | `--edit`, `--json`, `--review-mode`, `--merge-policy`, `--max-workers`, `--llms`, `--test-cmd` | View or update human-in-the-loop / parallel / LLM workflow preferences |
+| `gary watch` | `--events <LIST>`, `--timeout <SECS>`, `--interval-ms <MS>`, `--json` | Zero-token SQLite WAL listener that exits when review/failure/orphan events arrive |
 | `gary setup` | `--local`, `--global`, `--remove`, `--only <LIST>`, `--dry-run` | Provision or remove MCP configs and `gary-*` skills across AI CLIs |
 | `gary install` | `--dir <PATH>`, `--add-to-path`, `--uninstall` | Install `gary` onto your machine (default `~/.local/bin`) |
 | `gary tui` | — | Launch the passive 4-tab side-pane cockpit |
@@ -351,7 +363,7 @@ cargo build --release
 ./target/release/gary install --add-to-path
 ```
 
-- **Codebase layout:** `src/{cli,core,graph,mcp,provision,store,tui,util,worktree}`, `assets/{hooks,skills}`, `scripts/install.sh`, `tests/{m1..m5,m7,e2e}.rs`.
+- **Codebase layout:** `src/{cli,core,graph,mcp,provision,store,tui,util,worktree}`, `assets/{hooks,skills}`, `scripts/install.sh`, `tests/{m1..m5,m7,m8,e2e}.rs`.
 - **Stdout safety invariant:** `#![deny(clippy::print_stdout, clippy::print_stderr)]` is enforced across `core`, `store`, `graph`, `worktree`, and `mcp`.
 - **Contributing:** Fork, branch (`git checkout -b feat/my-change`), keep `clippy -- -D warnings` clean, isolate filesystem tests with `GARY_DATA_DIR`/`GARY_HOME_DIR` temp dirs, and open a PR.
 

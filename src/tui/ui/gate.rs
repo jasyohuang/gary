@@ -10,43 +10,36 @@ use crate::tui::theme;
 
 pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
     let (list_area, insp_area) = split_main_layout(area, app.show_inspector);
-    let review_tasks = app.filtered_gate_tasks();
+    let tasks = app.filtered_gate_tasks();
+    let chev = anim::gate_chevron(app.tick_count);
 
-    let items: Vec<ListItem> = if review_tasks.is_empty() {
+    let items: Vec<ListItem> = if tasks.is_empty() {
         vec![ListItem::new(Line::from(Span::styled(
-            "No tasks currently in 'review'.",
+            "No tasks awaiting review. Workers submit via submit_or_review(submit).",
             theme::muted_style(),
         )))]
     } else {
-        review_tasks
+        tasks
             .iter()
             .map(|t| {
-                let test_hint = app
-                    .snapshot
-                    .attempts_by_task
-                    .get(&t.task_id)
-                    .and_then(|list| list.last())
-                    .map(|a| a.summary.as_str())
-                    .unwrap_or("no checkpoint summary");
-                let chev = anim::gate_chevron(app.tick_count);
+                let branch = t.branch_name.as_deref().unwrap_or("-");
                 ListItem::new(Line::from(vec![
+                    Span::styled(format!("{chev} "), Style::default().fg(theme::ACCENT_MINT)),
                     Span::styled(
-                        format!("{chev} "),
-                        Style::default().fg(theme::ACCENT_CYAN).add_modifier(Modifier::BOLD),
-                    ),
-                    Span::styled(
-                        format!("{} ", t.task_id),
-                        Style::default().fg(theme::ACCENT_BLUE).add_modifier(Modifier::BOLD),
+                        format!("{:<6} ", t.task_id),
+                        Style::default()
+                            .fg(theme::ACCENT_BLUE)
+                            .add_modifier(Modifier::BOLD),
                     ),
                     Span::styled(format!("{} ", t.title), Style::default().fg(theme::TEXT_PRIMARY)),
-                    Span::styled(format!("- {test_hint}"), theme::muted_style()),
+                    Span::styled(format!("({branch})"), theme::muted_style()),
                 ]))
             })
             .collect()
     };
 
     let list_block = Block::default()
-        .title(format!(" Review Gate ({}) [M: merge | X: reject] ", review_tasks.len()))
+        .title(format!(" Gate Review Queue ({}) ", tasks.len()))
         .borders(Borders::ALL)
         .border_type(theme::BORDER_TYPE)
         .border_style(theme::border_style(!app.inspector_focused));
@@ -55,54 +48,61 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
         .highlight_style(theme::selected_row_style());
 
     let mut state = ListState::default();
-    if !review_tasks.is_empty() {
-        state.select(Some(app.selected_gate.min(review_tasks.len() - 1)));
+    if !tasks.is_empty() {
+        state.select(Some(app.selected_gate.min(tasks.len() - 1)));
     }
     frame.render_stateful_widget(list, list_area, &mut state);
 
     if let Some(insp) = insp_area {
         let mut lines = Vec::new();
-        if let Some(t) = review_tasks.get(app.selected_gate) {
+        if let Some(t) = tasks.get(app.selected_gate) {
             lines.push(Line::from(vec![
+                Span::styled("Review: ", theme::muted_style()),
                 Span::styled(
-                    format!("{} ", t.task_id),
-                    Style::default().fg(theme::ACCENT_CYAN).add_modifier(Modifier::BOLD),
+                    format!("{} — {}", t.task_id, t.title),
+                    Style::default()
+                        .fg(theme::ACCENT_CYAN)
+                        .add_modifier(Modifier::BOLD),
                 ),
-                Span::raw(&t.title),
+            ]));
+            lines.push(Line::from(vec![
+                Span::styled("Actions: ", theme::muted_style()),
+                Span::styled("M", Style::default().fg(theme::ACCENT_GREEN).add_modifier(Modifier::BOLD)),
+                Span::styled(" merge to main   ", theme::muted_style()),
+                Span::styled("X", Style::default().fg(theme::ACCENT_RED).add_modifier(Modifier::BOLD)),
+                Span::styled(" reject with notes", theme::muted_style()),
             ]));
             if let Some(note) = app.snapshot.review_notes.get(&t.task_id) {
                 lines.push(Line::from(vec![
-                    Span::styled("Mastermind Note: ", Style::default().fg(theme::ACCENT_MAGENTA)),
-                    Span::raw(note),
+                    Span::styled("Last Note: ", theme::muted_style()),
+                    Span::styled(note, Style::default().fg(theme::ACCENT_AMBER)),
                 ]));
-            }
-            if let Some(attempts) = app.snapshot.attempts_by_task.get(&t.task_id)
-                && let Some(last) = attempts.iter().rev().find(|a| a.outcome == "submitted")
-            {
-                lines.push(Line::from(vec![
-                    Span::styled("Submitted Notes: ", Style::default().fg(theme::ACCENT_GREEN)),
-                    Span::raw(&last.summary),
-                ]));
-                if let Some(stat) = &last.diff_summary {
-                    lines.push(Line::from(Span::styled(stat, theme::muted_style())));
-                }
             }
             lines.push(Line::from(""));
-
             if let Some(cached) = app.diff_cache.get(&t.task_id) {
-                lines.extend(cached.lines.iter().cloned());
+                if cached.lines.is_empty() {
+                    lines.push(Line::from(Span::styled(
+                        "(No diff changes between main and branch yet)",
+                        theme::muted_style(),
+                    )));
+                } else {
+                    lines.extend(cached.lines.iter().cloned());
+                }
             } else {
                 lines.push(Line::from(Span::styled(
-                    "Loading diff...",
+                    "Loading syntax-highlighted diff...",
                     theme::muted_style(),
                 )));
             }
         } else {
-            lines.push(Line::from(Span::styled("No review task selected.", theme::muted_style())));
+            lines.push(Line::from(Span::styled(
+                "No review task selected.",
+                theme::muted_style(),
+            )));
         }
 
         let insp_block = Block::default()
-            .title(" Diff Preview (PgUp/PgDn) ")
+            .title(" Diff & Approval Gate ")
             .borders(Borders::ALL)
             .border_type(theme::BORDER_TYPE)
             .border_style(theme::border_style(app.inspector_focused));

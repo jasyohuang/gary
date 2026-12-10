@@ -37,10 +37,11 @@ Follow this specification literally. Do **not** guess tool names, edit outside y
 
 ## 3. Mandatory 5-Phase Operating Loop
 
-### Phase 1: Register & Claim
-1. Immediately call `register_session(role="worker", model="<your-actual-model-id>", repo_path="<workspace-absolute-path>")`. Always pass `repo_path` so global IDE MCP servers bind to the exact workspace.
-2. Call `claim_task()` (pass `task_id` only if the user explicitly asked for a specific task).
-3. If `claim_task()` returns an error saying no unblocked ready/orphaned tasks are available, **stop** and report that to the user.
+### Phase 1: Register & Claim (Starter Prompt Flow)
+1. If the user pasted a **Starter Prompt**, read its `repo_path`, `task_id`, verification command, and locked modules carefully.
+2. Immediately call `register_session(role="worker", model="<your-actual-model-id>", repo_path="<workspace-absolute-path>")`. Always pass `repo_path` so global IDE MCP servers bind to the exact workspace.
+3. Call `claim_task(task_id="<id>")` if a specific `task_id` was given in the Starter Prompt, or `claim_task()` to claim the highest-priority unblocked ready/orphaned task.
+4. If `claim_task()` returns an error saying no unblocked ready/orphaned tasks are available (or dependencies are not `done` yet), **stop** and report that to the user.
 
 ### Phase 2: Mandatory Pre-Edit Forensic Review
 Before touching any file in `worktree_path`, read every field returned by `claim_task()`:
@@ -67,7 +68,7 @@ If tests fail, an approach hits a dead end, or you get stuck:
 1. Confirm `git status` inside `worktree_path` has no unintended files or locked-module edits, and confirm tests pass after your final edit.
 2. Call `submit_or_review(task_id=..., action="submit", notes="<tests run + exact results + summary of changes>")`.
 3. Note: `submit` automatically stages and commits dirty changes inside `worktree_path`, triggering the pre-commit module lock hook. If the hook rejects a locked file, revert that locked file (`git reset HEAD <file> && git checkout -- <file>`) and resubmit only if your task still passes without touching it; otherwise call `log_checkpoint(outcome="failed", ...)` explaining why the lock blocks the task.
-4. After `submit` succeeds, call `claim_task()` to pick up the next ready task (or stop if the queue is empty).
+4. Once `submit` succeeds, clearly report the completed `task_id`, `branch`, and exact test results so the user can review/merge in `gary tui` Gate or ask the Mastermind to validate. Claim the next ready task only if the user asked you to continue looping.
 
 ---
 

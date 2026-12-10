@@ -1,7 +1,10 @@
+use std::collections::{BTreeMap, HashMap, HashSet};
+
 use anyhow::bail;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
+use crate::core::config::load_workflow_config;
 use crate::graph::query::{ActiveLockInfo, GraphSlice, query_graph};
 use crate::store::Store;
 use crate::util::now_ms;
@@ -259,6 +262,271 @@ pub fn handoff_brief(store: &Store, task_id: &str) -> anyhow::Result<HandoffBrie
         locks,
         graph_slices,
     })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExecutionWave {
+    pub wave_number: usize,
+    pub mode: String,
+    pub task_ids: Vec<String>,
+    pub blocked_by_waves: Vec<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StarterPrompt {
+    pub task_id: String,
+    pub title: String,
+    pub wave: usize,
+    pub execution_mode: String,
+    pub can_start_now: bool,
+    pub depends_on: Vec<String>,
+    pub prompt_text: String,
+}
+
+/// Compute 1-based topological wave numbers for every task in `tasks`.
+pub fn task_wave_map(tasks: &[TaskRecord]) -> HashMap<String, usize> {
+    let by_id: HashMap<&str, &TaskRecord> =
+        tasks.iter().map(|t| (t.task_id.as_str(), t)).collect();
+    let mut memo: HashMap<String, usize> = HashMap::new();
+
+    fn depth<'a>(
+        id: &'a str,
+        by_id: &HashMap<&'a str, &'a TaskRecord>,
+        memo: &mut HashMap<String, usize>,
+        visiting: &mut HashSet<&'a str>,
+    ) -> usize {
+        if let Some(&w) = memo.get(id) {
+            return w;
+        }
+        if !visiting.insert(id) {
+            return 1;
+        }
+        let max_dep = by_id
+            .get(id)
+            .map(|t| {
+                t.depends_on
+                    .iter()
+                    .map(|d| depth(d.as_str(), by_id, memo, visiting))
+                    .max()
+                    .unwrap_or(0)
+            })
+            .unwrap_or(0);
+        visiting.remove(id);
+        let w = max_dep + 1;
+        memo.insert(id.to_string(), w);
+        w
+    }
+
+    let mut visiting = HashSet::new();
+    for t in tasks {
+        depth(t.task_id.as_str(), &by_id, &mut memo, &mut visiting);
+    }
+    memo
+}
+
+/// Group tasks into topological execution waves with parallel/serial guidance.
+pub fn compute_execution_waves(
+    tasks: &[TaskRecord],
+    max_parallel_workers: usize,
+) -> Vec<ExecutionWave> {
+    let wave_of = task_wave_map(tasks);
+    let mut grouped: BTreeMap<usize, Vec<&TaskRecord>> = BTreeMap::new();
+    for t in tasks {
+        let w = wave_of.get(&t.task_id).copied().unwrap_or(1);
+        grouped.entry(w).or_default().push(t);
+    }
+
+    grouped
+        .into_iter()
+        .map(|(wave_number, mut list)| {
+            list.sort_by(|a, b| {
+                b.priority
+                    .cmp(&a.priority)
+                    .then_with(|| a.created_at.cmp(&b.created_at))
+                    .then_with(|| a.task_id.cmp(&b.task_id))
+            });
+            let mut dep_waves: Vec<usize> = list
+                .iter()
+                .flat_map(|t| t.depends_on.iter())
+                .filter_map(|d| wave_of.get(d).copied())
+                .filter(|&w| w < wave_number)
+                .collect();
+            dep_waves.sort_unstable();
+            dep_waves.dedup();
+
+            let active_count = list.iter().filter(|t| t.status != "done").count();
+            let mode = if active_count > 1 && max_parallel_workers > 1 {
+                "parallel".to_string()
+            } else {
+                "serial".to_string()
+            };
+            let task_ids = list.into_iter().map(|t| t.task_id.clone()).collect();
+            ExecutionWave {
+                wave_number,
+                mode,
+                task_ids,
+                blocked_by_waves: dep_waves,
+            }
+        })
+        .collect()
+}
+
+/// Generate a copy-paste-ready Starter Prompt for launching a worker LLM session on `task_id`.
+pub fn build_starter_prompt(store: &Store, task_id: &str) -> anyhow::Result<StarterPrompt> {
+    let all_tasks = list_tasks(&store.conn)?;
+    let Some(task) = all_tasks.iter().find(|t| t.task_id == task_id).cloned() else {
+        bail!("task '{task_id}' not found");
+    };
+    let cfg = load_workflow_config(&store.conn);
+    let waves = compute_execution_waves(&all_tasks, cfg.max_parallel_workers);
+    let wave_map = task_wave_map(&all_tasks);
+    let wave = wave_map.get(&task.task_id).copied().unwrap_or(1);
+
+    let wave_info = waves.iter().find(|w| w.wave_number == wave);
+    let execution_mode = wave_info
+        .map(|w| w.mode.clone())
+        .unwrap_or_else(|| "serial".to_string());
+    let parallel_peers: Vec<String> = wave_info
+        .map(|w| {
+            w.task_ids
+                .iter()
+                .filter(|id| *id != &task.task_id)
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let status_map: HashMap<&str, &str> = all_tasks
+        .iter()
+        .map(|t| (t.task_id.as_str(), t.status.as_str()))
+        .collect();
+    let can_start_now = matches!(task.status.as_str(), "ready" | "orphaned")
+        && task
+            .depends_on
+            .iter()
+            .all(|d| status_map.get(d.as_str()).copied() == Some("done"));
+
+    let locks = list_active_locks(&store.conn, None)?;
+    let other_locks: Vec<&ActiveLockInfo> = locks
+        .iter()
+        .filter(|l| l.locked_by == "human" || l.task_id.as_deref() != Some(task.task_id.as_str()))
+        .collect();
+
+    let attempts = list_attempts(&store.conn, &task.task_id)?;
+    let repo_str = store.paths.root.display().to_string();
+
+    let mut p = String::new();
+    p.push_str(&format!(
+        "Use the `gary-worker` skill for repository `{repo_str}`.\n\n"
+    ));
+    p.push_str(&format!(
+        "1. Call `register_session(role=\"worker\", model=\"<your-model-id>\", repo_path=\"{repo_str}\")`.\n"
+    ));
+    p.push_str(&format!(
+        "2. Call `claim_task(task_id=\"{}\")`.\n\n",
+        task.task_id
+    ));
+    p.push_str(&format!("## Task {}: {}\n", task.task_id, task.title));
+
+    if execution_mode == "parallel" && !parallel_peers.is_empty() {
+        p.push_str(&format!(
+            "- **Schedule:** Wave {wave} (**PARALLEL** — safe to run concurrently alongside {})\n",
+            parallel_peers.join(", ")
+        ));
+    } else if !task.depends_on.is_empty() {
+        p.push_str(&format!(
+            "- **Schedule:** Wave {wave} (**SERIAL** — depends on: {}; start only after upstream merges)\n",
+            task.depends_on.join(", ")
+        ));
+    } else {
+        p.push_str(&format!("- **Schedule:** Wave {wave} (standalone)\n"));
+    }
+
+    if !task.modules.is_empty() {
+        p.push_str(&format!("- **Target Modules:** {}\n", task.modules.join(", ")));
+    }
+    if !task.spec.is_empty() {
+        p.push_str(&format!("\n### Specification\n{}\n", task.spec));
+    }
+    if !task.acceptance_criteria.is_empty() {
+        p.push_str(&format!(
+            "\n### Acceptance Criteria\n{}\n",
+            task.acceptance_criteria
+        ));
+    }
+    if !cfg.test_command.trim().is_empty() {
+        p.push_str(&format!(
+            "\n### Verification Command\nRun `{}` inside your assigned `worktree_path` before submitting.\n",
+            cfg.test_command.trim()
+        ));
+    }
+    if !cfg.project_notes.trim().is_empty() {
+        p.push_str(&format!(
+            "\n### Project Notes\n{}\n",
+            cfg.project_notes.trim()
+        ));
+    }
+    if !other_locks.is_empty() {
+        p.push_str("\n### Locked Modules (DO NOT MODIFY)\n");
+        for l in other_locks {
+            p.push_str(&format!("- `{}` ({})\n", l.module_path, l.reason));
+        }
+    }
+
+    let prior_warnings: Vec<&AttemptRecord> = attempts
+        .iter()
+        .filter(|a| {
+            a.rejected_approach
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+                || a.error_log
+                    .as_deref()
+                    .is_some_and(|s| !s.trim().is_empty())
+        })
+        .collect();
+    if !prior_warnings.is_empty() {
+        p.push_str("\n### Prior Dead Ends / Errors (DO NOT REPEAT)\n");
+        for a in prior_warnings {
+            if let Some(rej) = &a.rejected_approach
+                && !rej.trim().is_empty()
+            {
+                p.push_str(&format!("- Attempt #{} rejected: {}\n", a.attempt_id, rej.trim()));
+            }
+            if let Some(err) = &a.error_log
+                && !err.trim().is_empty()
+            {
+                p.push_str(&format!("- Attempt #{} error: {}\n", a.attempt_id, err.trim()));
+            }
+        }
+    }
+
+    p.push_str(&format!(
+        "\nWhen tests pass, call `submit_or_review(task_id=\"{}\", action=\"submit\", notes=\"...\")` and report your summary to the user.\n",
+        task.task_id
+    ));
+
+    Ok(StarterPrompt {
+        task_id: task.task_id,
+        title: task.title,
+        wave,
+        execution_mode,
+        can_start_now,
+        depends_on: task.depends_on,
+        prompt_text: p,
+    })
+}
+
+/// Build Starter Prompts for all non-done tasks, ordered by wave and priority.
+pub fn build_all_starter_prompts(store: &Store) -> anyhow::Result<Vec<StarterPrompt>> {
+    let tasks = list_tasks(&store.conn)?;
+    let mut prompts = Vec::new();
+    for t in &tasks {
+        if t.status != "done" {
+            prompts.push(build_starter_prompt(store, &t.task_id)?);
+        }
+    }
+    prompts.sort_by_key(|sp| (sp.wave, !sp.can_start_now));
+    Ok(prompts)
 }
 
 fn map_task_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRecord> {

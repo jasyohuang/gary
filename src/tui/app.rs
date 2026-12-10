@@ -1,17 +1,24 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::text::Line;
 
-use crate::core::brief::{self, AttemptRecord, TaskRecord};
+use crate::core::brief::{
+    self, AttemptRecord, ExecutionWave, StarterPrompt, TaskRecord, build_starter_prompt,
+    compute_execution_waves, task_wave_map,
+};
+use crate::core::config::{self, WorkflowConfig};
 use crate::core::liveness;
 use crate::core::locks::{self, LockRecord};
+use crate::core::pet::{self, PET_HATS, PetState};
 use crate::core::sessions::{self, SessionRecord};
 use crate::core::tasks;
 use crate::graph;
-use crate::graph::query::{ModuleCouplingRow, file_neighbors, module_coupling_table};
+use crate::graph::query::{
+    GraphSlice, ModuleCouplingRow, file_neighbors, module_coupling_table, query_graph,
+};
 use crate::store::Store;
 use crate::store::paths::{ProjectPaths, gary_data_dir};
 use crate::store::registry::{self, RegistryEntry};
@@ -118,6 +125,10 @@ pub enum PaletteAction {
     StartFilter,
     ProjectSwitcher,
     CopyBrief,
+    CopyStarterPrompt,
+    FeedGary,
+    PatGary,
+    CycleGaryHat,
     RethinkTask,
     ToggleHumanLock,
     ReindexGraph,
@@ -143,6 +154,10 @@ pub const PALETTE_ITEMS: &[PaletteItem] = &[
     PaletteItem { label: "Filter current list", shortcut: "/", action: PaletteAction::StartFilter },
     PaletteItem { label: "Switch repository (Project Switcher)", shortcut: "p", action: PaletteAction::ProjectSwitcher },
     PaletteItem { label: "Copy handoff brief (OSC 52)", shortcut: "y", action: PaletteAction::CopyBrief },
+    PaletteItem { label: "Copy Starter Prompt for worker LLM", shortcut: "s", action: PaletteAction::CopyStarterPrompt },
+    PaletteItem { label: "Feed Gary the Snail (+XP/hunger)", shortcut: "f", action: PaletteAction::FeedGary },
+    PaletteItem { label: "Pat Gary the Snail (+happiness)", shortcut: "P", action: PaletteAction::PatGary },
+    PaletteItem { label: "Cycle Gary's hat", shortcut: "H", action: PaletteAction::CycleGaryHat },
     PaletteItem { label: "Rethink selected task", shortcut: "r", action: PaletteAction::RethinkTask },
     PaletteItem { label: "Toggle human lock on module", shortcut: "l", action: PaletteAction::ToggleHumanLock },
     PaletteItem { label: "Refresh & re-index CodeGraph", shortcut: "R", action: PaletteAction::ReindexGraph },
@@ -170,6 +185,12 @@ pub struct TuiSnapshot {
     pub collisions: Vec<CollisionAlert>,
     pub collision_by_file: HashMap<String, CollisionSeverity>,
     pub radar_rows: Vec<RadarRow>,
+    pub pet: PetState,
+    pub workflow_config: WorkflowConfig,
+    pub waves: Vec<ExecutionWave>,
+    pub task_wave: HashMap<String, usize>,
+    pub starter_prompts: HashMap<String, StarterPrompt>,
+    pub selected_module_graph: Option<GraphSlice>,
 }
 
 pub struct AppState {
@@ -188,6 +209,7 @@ pub struct AppState {
     pub selected_gate: usize,
     pub modal: Modal,
     pub toast: Option<(String, Instant)>,
+    pub celebrate_until: Option<Instant>,
     pub diff_cache: HashMap<String, CachedDiff>,
     pub tick_count: u64,
     pub should_quit: bool,
@@ -217,6 +239,7 @@ impl AppState {
             selected_gate: 0,
             modal: Modal::None,
             toast: None,
+            celebrate_until: None,
             diff_cache: HashMap::new(),
             tick_count: 0,
             should_quit: false,
@@ -276,11 +299,58 @@ impl AppState {
         let prev_cols = std::mem::take(&mut self.snapshot.collisions);
         let prev_col_map = std::mem::take(&mut self.snapshot.collision_by_file);
         self.snapshot = load_snapshot(&mut self.store, &prev_dirty, &prev_cols, &prev_col_map)?;
+        let done_count = self
+            .snapshot
+            .tasks
+            .iter()
+            .filter(|t| t.status == "done")
+            .count() as u64;
+        if let Ok(Some((new_pet, leveled))) = pet::sync_pet_with_tasks(&self.store, done_count) {
+            self.snapshot.pet = new_pet.clone();
+            self.celebrate_until = Some(Instant::now() + Duration::from_secs(5));
+            if leveled {
+                self.set_toast(format!(
+                    "Gary leveled up to Lv.{}! New accessories may be unlocked (H).",
+                    new_pet.level
+                ));
+            } else {
+                self.set_toast("Gary celebrates a completed task! (+25 XP)");
+            }
+        }
         self.clamp_selections();
         if self.tab == Tab::Gate {
             self.ensure_selected_gate_diff();
         }
+        if self.tab == Tab::Radar {
+            self.ensure_selected_radar_graph();
+        }
         Ok(())
+    }
+
+    pub fn is_celebrating(&self) -> bool {
+        self.celebrate_until
+            .map(|until| Instant::now() < until)
+            .unwrap_or(false)
+    }
+
+    pub fn ensure_selected_radar_graph(&mut self) {
+        let target = self
+            .filtered_radar_rows()
+            .get(self.selected_radar)
+            .map(|r| r.coupling.file_path.clone());
+        let Some(path) = target else {
+            self.snapshot.selected_module_graph = None;
+            return;
+        };
+        if self
+            .snapshot
+            .selected_module_graph
+            .as_ref()
+            .is_some_and(|g| g.target == path)
+        {
+            return;
+        }
+        self.snapshot.selected_module_graph = query_graph(&self.store.conn, &path, 1).ok();
     }
 
     pub fn recompute_collisions(&mut self) -> anyhow::Result<()> {
@@ -515,6 +585,8 @@ impl AppState {
         self.inspector_scroll = 0;
         if self.tab == Tab::Gate {
             self.ensure_selected_gate_diff();
+        } else if self.tab == Tab::Radar {
+            self.ensure_selected_radar_graph();
         }
     }
 
@@ -592,6 +664,72 @@ impl AppState {
         }
     }
 
+    pub fn copy_selected_starter_prompt(&mut self) {
+        let Some(tid) = self.selected_task_id() else {
+            self.set_toast("No task selected");
+            return;
+        };
+        let prompt_res = if let Some(sp) = self.snapshot.starter_prompts.get(&tid) {
+            Ok(sp.clone())
+        } else {
+            build_starter_prompt(&self.store, &tid)
+        };
+        match prompt_res {
+            Ok(sp) => match clipboard::copy(&sp.prompt_text) {
+                Ok(via) => self.set_toast(format!(
+                    "Copied Wave {} ({}) Starter Prompt for {tid} via {via}",
+                    sp.wave, sp.execution_mode
+                )),
+                Err(e) => self.set_toast(format!("Copy failed: {e}")),
+            },
+            Err(e) => self.set_toast(format!("Starter prompt error: {e}")),
+        }
+    }
+
+    pub fn feed_gary(&mut self) {
+        match pet::feed_pet(&self.store) {
+            Ok((p, leveled)) => {
+                self.snapshot.pet = p.clone();
+                if leveled {
+                    self.celebrate_until = Some(Instant::now() + Duration::from_secs(4));
+                    self.set_toast(format!("Yum! Gary leveled up to Lv.{}!", p.level));
+                } else {
+                    self.set_toast(format!(
+                        "Fed Gary! Hunger {}% · Happiness {}% (+10 XP)",
+                        p.hunger, p.happiness
+                    ));
+                }
+            }
+            Err(e) => self.set_toast(format!("Could not feed Gary: {e}")),
+        }
+    }
+
+    pub fn pat_gary(&mut self) {
+        match pet::pat_pet(&self.store) {
+            Ok((p, leveled)) => {
+                self.snapshot.pet = p.clone();
+                if leveled {
+                    self.celebrate_until = Some(Instant::now() + Duration::from_secs(4));
+                    self.set_toast(format!("Gary loves pats! Lv.{} reached!", p.level));
+                } else {
+                    self.set_toast(format!("Patted Gary! Happiness {}% (+5 XP)", p.happiness));
+                }
+            }
+            Err(e) => self.set_toast(format!("Could not pat Gary: {e}")),
+        }
+    }
+
+    pub fn cycle_gary_hat(&mut self) {
+        match pet::cycle_hat(&self.store) {
+            Ok(p) => {
+                let (name, glyph) = PET_HATS.get(p.hat_index).copied().unwrap_or(("none", ""));
+                self.snapshot.pet = p;
+                self.set_toast(format!("Gary's hat: {name} {glyph}"));
+            }
+            Err(e) => self.set_toast(format!("Could not switch hat: {e}")),
+        }
+    }
+
     pub fn toggle_selected_lock(&mut self) {
         if self.tab != Tab::Radar {
             self.set_toast("Switch to [3 Radar] to toggle a module lock");
@@ -632,6 +770,7 @@ impl AppState {
             PaletteAction::TabRadar => {
                 self.tab = Tab::Radar;
                 self.inspector_focused = false;
+                self.ensure_selected_radar_graph();
             }
             PaletteAction::TabGate => {
                 self.tab = Tab::Gate;
@@ -657,6 +796,10 @@ impl AppState {
             }
             PaletteAction::ProjectSwitcher => self.open_project_switcher(),
             PaletteAction::CopyBrief => self.copy_selected_brief(),
+            PaletteAction::CopyStarterPrompt => self.copy_selected_starter_prompt(),
+            PaletteAction::FeedGary => self.feed_gary(),
+            PaletteAction::PatGary => self.pat_gary(),
+            PaletteAction::CycleGaryHat => self.cycle_gary_hat(),
             PaletteAction::RethinkTask => {
                 if let Some(tid) = self.selected_task_id() {
                     self.modal = Modal::ConfirmRethink { task_id: tid };
@@ -922,6 +1065,18 @@ pub fn load_snapshot(
     }
 
     let radar_rows = build_radar_rows(&coupling, &locks, dirty_by_task, collision_by_file);
+    let workflow_config = config::load_workflow_config(&conn);
+    let pet = pet::load_pet(&conn);
+    let task_wave = task_wave_map(&tasks);
+    let waves = compute_execution_waves(&tasks, workflow_config.max_parallel_workers);
+    let mut starter_prompts = HashMap::new();
+    for t in &tasks {
+        if t.status != "done"
+            && let Ok(sp) = build_starter_prompt(store, &t.task_id)
+        {
+            starter_prompts.insert(t.task_id.clone(), sp);
+        }
+    }
 
     Ok(TuiSnapshot {
         sessions,
@@ -934,5 +1089,11 @@ pub fn load_snapshot(
         collisions: collisions.to_vec(),
         collision_by_file: collision_by_file.clone(),
         radar_rows,
+        pet,
+        workflow_config,
+        waves,
+        task_wave,
+        starter_prompts,
+        selected_module_graph: None,
     })
 }

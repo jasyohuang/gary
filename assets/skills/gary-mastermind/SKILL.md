@@ -28,8 +28,8 @@ Follow this specification literally. Do **not** guess tool names, invent paramet
 | :--- | :--- | :--- |
 | `register_session` | `role`: `"mastermind"` (required)<br>`model`: exact model string (required)<br>`force_takeover`: `bool` (optional, default `false`)<br>`repo_path`: absolute workspace path (recommended; always pass!) | Acquires the single live Mastermind lease for this repo and binds this MCP session to `repo_path`. Call first. |
 | `query_graph` | `target`: file path, suffix, or symbol name (required)<br>`depth`: `1` (default) or `2` | Returns `matches`, `callers`, `callees`, `imports`, `imported_by`, `hop2` (if `depth=2`), active `locks`, and `coupling` (`fan_in`/`fan_out`). |
-| `sync_state` | `{}` (no arguments) | Returns compressed delta since your last sync: `tasks_changed`, `failures`, `orphaned`, `review_queue`, `dirty_modules`, `active_locks`, `sessions`, `counts`. |
-| `plan_tasks` | `tasks`: array of `TaskInput` (required)<br>`locks`: array of `LockInput` (optional) | Upserts DAG tasks and acquires `mastermind` locks. Rejects unknown dependencies and dependency cycles atomically. |
+| `sync_state` | `{}` (no arguments) | Returns compressed delta since your last sync: `tasks_changed`, `failures`, `orphaned`, `review_queue`, `dirty_modules`, `active_locks`, `sessions`, `counts`, `workflow_config`, and `waves`. |
+| `plan_tasks` | `tasks`: array of `TaskInput` (required)<br>`locks`: array of `LockInput` (optional) | Upserts DAG tasks and acquires `mastermind` locks, returning `task_ids`, `lock_ids`, topological `waves` (`parallel`/`serial`), and ready-to-paste `starter_prompts`. |
 | `submit_or_review` | `task_id`: string (required)<br>`action`: `"approve"` or `"reject"` (required)<br>`notes`: string (optional; required in practice on `"reject"`) | `"approve"` runs `git merge --no-ff` into main, removes the worktree, and releases task locks. `"reject"` logs `rejected_approach` and sets task to `ready` (or `blocked` after 3 rejections). |
 
 ### `plan_tasks` Field Rules
@@ -82,32 +82,47 @@ Follow this specification literally. Do **not** guess tool names, invent paramet
 
 ---
 
-## 3. Mandatory 4-Phase Operating Loop
+## 3. Mandatory Operating Loop (Human-in-the-Loop & Starter Prompts)
 
 ### Phase 1: Register & Baseline Sync
 1. If the target workspace is a brand-new folder with no `.git` directory yet (or no commits yet), first run `git init && git commit --allow-empty -m "init"` so linked git worktrees have a `HEAD` commit.
 2. Immediately call `register_session(role="mastermind", model="<your-actual-model-id>", repo_path="<workspace-absolute-path>")`. Always pass `repo_path` so global IDE MCP servers bind to the exact workspace.
-3. Immediately call `sync_state()` to inspect any existing tasks, locks, orphaned work, or active sessions before making assumptions.
+3. Immediately call `sync_state()` to inspect existing tasks, locks, orphaned work, active sessions, `workflow_config`, and `waves`.
+
+### Phase 1.5: Interactive Discovery (Ask Before Planning When Needed)
+1. Inspect `workflow_config` returned by `sync_state()` (`review_mode`, `merge_policy`, `max_parallel_workers`, `preferred_llms`, `test_command`, `project_notes`).
+2. Before calling `plan_tasks` for a new feature or project, **ask the user** concisely for any missing required information:
+   - **Scope & constraints:** Target language/stack, key behaviors, non-goals, and acceptance tests.
+   - **Worker distribution:** Which LLM coder tools/models they plan to open (e.g., Claude Code, Codex, OpenCode, Antigravity) and how many workers can run in parallel (`max_parallel_workers`).
+   - **Validation cadence:** Confirm whether to stay in **human-triggered mode (DEFAULT)** — you wait until the user asks you to check/validate — or start a background **`gary watch` listener** to auto-trigger validation when a worker submits or fails.
+   - **Merge preference:** Human merges via `gary tui` Gate (`tui_gate`, default) or Mastermind approves & merges (`mastermind_approve`).
+3. If the user already answered these in their prompt or `workflow_config` is already populated for this project, proceed directly to Phase 2 without asking redundant questions.
 
 ### Phase 2: CodeGraph Partitioning (Before Planning)
-1. Call `query_graph(target=..., depth=2)` on the modules/symbols relevant to the user's request.
+1. Call `query_graph(target=..., depth=2)` on the modules/symbols relevant to the user's request (skip if the repo has no source files yet).
 2. Check `coupling` (`fan_in`, `fan_out`), `callers`, `callees`, `imported_by`, and existing `locks`.
-3. Partition work along **low-coupling seams** so parallel tasks do not modify the same file or 1-hop coupled interfaces simultaneously.
+3. Partition work along **low-coupling seams** so parallel tasks in the same Wave do not modify the same file or 1-hop coupled interfaces simultaneously.
 4. For any shared type, trait, schema, or config file that multiple tasks read, plan a lock (`task_id: null`) so workers cannot accidentally mutate it.
 
-### Phase 3: Plan & Lock
+### Phase 3: Plan, Lock & Present Starter Prompts (Default Flow)
 1. Call `plan_tasks(tasks, locks)` with self-contained `spec` and `acceptance_criteria` for every task.
-2. Inform the user which tasks were queued (IDs, titles, dependencies, locks) so workers can be started or notified.
+2. Read `waves` and `starter_prompts` returned by `plan_tasks`:
+   - Present the **Execution Plan by Wave**, clearly stating which tasks can run **IN PARALLEL** across separate LLM coder sessions (e.g. `Wave 1 [PARALLEL]: T001, T002`) and which tasks must wait and run **SERIALLY** after upstream merges (e.g. `Wave 2 [SERIAL after Wave 1]: T003`).
+   - Output a **ready-to-copy Starter Prompt block** (`starter_prompts[*].prompt_text`) for each task in the active wave so the user can paste each prompt straight into a separate AI coder session (without spawning sub-threads unless the user explicitly asked for subagents).
+3. **Human-in-the-loop default (`review_mode == "human_triggered"`):** After presenting the wave plan and Starter Prompts, **STOP and wait for the user** to launch workers and trigger validation (or run `gary tui` to monitor & merge). Do **NOT** poll `sync_state()` in a loop.
+4. **Optional listener mode (`review_mode == "auto_watch"` or user explicitly asks to auto-watch):** Start a zero-token listener command `gary watch --json --repo <workspace-absolute-path>` in the background (waiting for its notification instead of polling), and re-run Phase 4 validation when `gary watch` reports `review`, `failed`, or `orphaned` events.
 
-### Phase 4: Sync & Architectural Gatekeeper Loop
-1. Call `sync_state()` periodically (or whenever the user asks for status/review).
+### Phase 4: Validation & Architectural Gatekeeper (On User Trigger or Watch Event)
+1. Call `sync_state()`.
 2. Watch every section of `sync_state()`:
-   - `review_queue`: For each task in `review`, inspect its branch read-only in the repo (`git log -n 3 gary/<task_id>` and `git diff HEAD...gary/<task_id>`), verify acceptance criteria, and check `dirty_modules`.
-     - If satisfied: call `submit_or_review(task_id="<id>", action="approve", notes="...")`.
-     - If flawed: call `submit_or_review(task_id="<id>", action="reject", notes="<specific bug/missing test + what NOT to repeat>")`.
-   - `failures`: Read `error_log` and `rejected_approach`. If the spec or module lock is blocking progress, update the task via `plan_tasks` or advise the user to run `gary rethink --task <id>`.
-   - `orphaned`: Note crashed worker tasks; another worker's `claim_task()` will automatically reclaim `orphaned` tasks.
-   - `dirty_modules`: Check if two `in_progress` tasks are drifting into overlapping modules; warn or add locks if needed.
+   - `review_queue`: For each task in `review`, inspect its branch read-only in the repo (`git log -n 3 gary/<task_id>` and `git diff HEAD...gary/<task_id>`), verify acceptance criteria and tests.
+     - If `workflow_config.merge_policy == "tui_gate"` (default): summarize your verification findings for the user so they can press `M` in `gary tui` Gate (or ask if they want you to call `approve`).
+     - If `workflow_config.merge_policy == "mastermind_approve"` or the user asks you to approve: call `submit_or_review(task_id="<id>", action="approve", notes="...")`.
+     - If flawed: call `submit_or_review(task_id="<id>", action="reject", notes="<specific bug/missing test + what NOT to repeat>")` and provide an updated Starter Prompt for a fresh worker.
+   - `failures`: Read `error_log` and `rejected_approach`. Advise the user on `gary rethink --task <id>` or update the task via `plan_tasks`.
+   - `orphaned`: Note crashed worker tasks; share the task's Starter Prompt so another worker can reclaim it via `claim_task(task_id="<id>")`.
+   - `dirty_modules`: Warn if two `in_progress` tasks drift into overlapping files.
+3. Whenever a Wave finishes merging, look at `waves` and present the **next Wave's Starter Prompts** so the user can launch the serial follow-up session(s)!
 
 ---
 

@@ -5,7 +5,10 @@ use anyhow::bail;
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
-use crate::core::brief::{self, AttemptRecord, TaskRecord};
+use crate::core::brief::{
+    self, AttemptRecord, ExecutionWave, StarterPrompt, TaskRecord,
+};
+use crate::core::config::{self, WorkflowConfig};
 use crate::core::locks;
 use crate::core::sessions::{self, Role, SessionRecord};
 use crate::graph::query::{ActiveLockInfo, GraphSlice, query_graph};
@@ -40,6 +43,8 @@ pub struct LockInput {
 pub struct PlanResult {
     pub task_ids: Vec<String>,
     pub lock_ids: Vec<i64>,
+    pub waves: Vec<ExecutionWave>,
+    pub starter_prompts: Vec<StarterPrompt>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -92,6 +97,8 @@ pub struct SyncStateResult {
     pub active_locks: Vec<ActiveLockInfo>,
     pub sessions: Vec<SessionRecord>,
     pub counts: BTreeMap<String, usize>,
+    pub workflow_config: WorkflowConfig,
+    pub waves: Vec<ExecutionWave>,
 }
 
 /// Create/update DAG tasks and optional module locks (`Mastermind` only).
@@ -104,7 +111,7 @@ pub fn plan_tasks(
     sessions::require_role(&store.conn, session_id, Role::Mastermind, "plan_tasks")?;
     let now = now_ms();
 
-    store.tx(|tx| {
+    let (assigned_ids, lock_ids) = store.tx(|tx| {
         // Determine next T-number for auto-generated task IDs.
         let mut next_num = next_task_number(tx)?;
         let mut assigned_ids = Vec::with_capacity(tasks.len());
@@ -227,10 +234,24 @@ pub fn plan_tasks(
             lock_ids.push(lid);
         }
 
-        Ok(PlanResult {
-            task_ids: assigned_ids,
-            lock_ids,
-        })
+        Ok((assigned_ids, lock_ids))
+    })?;
+
+    let all_tasks = brief::list_tasks(&store.conn)?;
+    let cfg = config::load_workflow_config(&store.conn);
+    let waves = brief::compute_execution_waves(&all_tasks, cfg.max_parallel_workers);
+    let mut starter_prompts = Vec::new();
+    for tid in &assigned_ids {
+        if let Ok(sp) = brief::build_starter_prompt(store, tid) {
+            starter_prompts.push(sp);
+        }
+    }
+
+    Ok(PlanResult {
+        task_ids: assigned_ids,
+        lock_ids,
+        waves,
+        starter_prompts,
     })
 }
 
@@ -900,6 +921,9 @@ pub fn sync_state(store: &mut Store, session_id: &str) -> anyhow::Result<SyncSta
         .filter(|s| s.status != "disconnected")
         .collect();
 
+    let workflow_config = config::load_workflow_config(&store.conn);
+    let waves = brief::compute_execution_waves(&all_tasks, workflow_config.max_parallel_workers);
+
     store.set_meta(&meta_key, &now.to_string())?;
 
     Ok(SyncStateResult {
@@ -913,6 +937,8 @@ pub fn sync_state(store: &mut Store, session_id: &str) -> anyhow::Result<SyncSta
         active_locks,
         sessions,
         counts,
+        workflow_config,
+        waves,
     })
 }
 
