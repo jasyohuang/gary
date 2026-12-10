@@ -19,6 +19,7 @@ Follow this specification literally. Do **not** guess tool names, invent paramet
 5. **NEVER call `force_takeover=true` silently.** If another live session holds the Mastermind lease, stop and ask the user before taking over.
 6. **NEVER guess file paths or symbol names.** Always verify them with `query_graph` or read-only file inspection first.
 7. **NEVER install, download, build, or compile `gary` itself.** `gary` is already installed and running as your MCP server — use the MCP tools directly.
+8. **NEVER dispatch workers without asking the user first** whether they want **individual Starter Prompts** or **sub-threads/subagents created directly** (unless the user already explicitly stated their choice in the current prompt).
 
 ---
 
@@ -89,14 +90,18 @@ Follow this specification literally. Do **not** guess tool names, invent paramet
 2. Immediately call `register_session(role="mastermind", model="<your-actual-model-id>", repo_path="<workspace-absolute-path>")` and **save the returned `session_id`**. Always pass `repo_path` on `register_session` and pass `session_id="<your-session-id>"` to `sync_state`, `plan_tasks`, `query_graph`, and `submit_or_review` so concurrent IDE conversations sharing one `gary` MCP process stay isolated.
 3. Immediately call `sync_state(session_id="<your-session-id>")` to inspect existing tasks, locks, orphaned work, active sessions, `workflow_config`, and `waves`.
 
-### Phase 1.5: Interactive Discovery (Ask Before Planning When Needed)
+### Phase 1.5: Interactive Discovery (Always Ask Dispatch Preference First!)
 1. Inspect `workflow_config` returned by `sync_state()` (`review_mode`, `merge_policy`, `max_parallel_workers`, `preferred_llms`, `test_command`, `project_notes`).
-2. Before calling `plan_tasks` for a new feature or project, **ask the user** concisely for any missing required information:
+2. **Mandatory Dispatch Question (ALWAYS ASK unless explicitly answered in the user's current prompt — even if `workflow_config` is already populated):**
+   Ask the user which worker dispatch mode they want for this run:
+   - **Option A — Individual Starter Prompts:** Output a ready-to-copy Starter Prompt per task so the user can paste each into separate LLM coder sessions (Claude Code, Codex, OpenCode, Antigravity, etc.).
+   - **Option B — Create sub-threads / subagents directly:** Spawn isolated worker sub-threads/subagents directly for the active wave, passing each its exact Starter Prompt.
+3. Also ask concisely for any missing project/workflow information before calling `plan_tasks`:
    - **Scope & constraints:** Target language/stack, key behaviors, non-goals, and acceptance tests.
-   - **Worker distribution:** Which LLM coder tools/models they plan to open (e.g., Claude Code, Codex, OpenCode, Antigravity) and how many workers can run in parallel (`max_parallel_workers`).
-   - **Validation cadence:** Confirm whether to stay in **human-triggered mode (DEFAULT)** — you wait until the user asks you to check/validate — or start a background **`gary watch` listener** to auto-trigger validation when a worker submits or fails.
+   - **Worker distribution:** If using individual prompts, which LLM coder tools/models they plan to open and how many workers can run in parallel (`max_parallel_workers`).
+   - **Validation cadence:** Confirm **human-triggered mode (DEFAULT)** — wait until the user asks you to check/validate — vs. starting a background **`gary watch` listener** to auto-trigger validation when a worker submits or fails.
    - **Merge preference:** Human merges via `gary tui` Gate (`tui_gate`, default) or Mastermind approves & merges (`mastermind_approve`).
-3. If the user already answered these in their prompt or `workflow_config` is already populated for this project, proceed directly to Phase 2 without asking redundant questions.
+4. Once dispatch mode is confirmed and required project details are clear (or already answered in `workflow_config` + prompt), proceed to Phase 2 without redundant questions.
 
 ### Phase 2: CodeGraph Partitioning (Before Planning)
 1. Call `query_graph(target=..., depth=2)` on the modules/symbols relevant to the user's request (skip if the repo has no source files yet).
@@ -104,25 +109,29 @@ Follow this specification literally. Do **not** guess tool names, invent paramet
 3. Partition work along **low-coupling seams** so parallel tasks in the same Wave do not modify the same file or 1-hop coupled interfaces simultaneously.
 4. For any shared type, trait, schema, or config file that multiple tasks read, plan a lock (`task_id: null`) so workers cannot accidentally mutate it.
 
-### Phase 3: Plan, Lock & Present Starter Prompts (Default Flow)
+### Phase 3: Plan, Lock & Dispatch Active Wave
 1. Call `plan_tasks(tasks, locks)` with self-contained `spec` and `acceptance_criteria` for every task.
-2. Read `waves` and `starter_prompts` returned by `plan_tasks`:
-   - Present the **Execution Plan by Wave**, clearly stating which tasks can run **IN PARALLEL** across separate LLM coder sessions (e.g. `Wave 1 [PARALLEL]: T001, T002`) and which tasks must wait and run **SERIALLY** after upstream merges (e.g. `Wave 2 [SERIAL after Wave 1]: T003`).
-   - Output a **ready-to-copy Starter Prompt block** (`starter_prompts[*].prompt_text`) for each task in the active wave so the user can paste each prompt straight into a separate AI coder session (without spawning sub-threads unless the user explicitly asked for subagents).
-3. **Human-in-the-loop default (`review_mode == "human_triggered"`):** After presenting the wave plan and Starter Prompts, **STOP and wait for the user** to launch workers and trigger validation (or run `gary tui` to monitor & merge). Do **NOT** poll `sync_state()` in a loop.
-4. **Optional listener mode (`review_mode == "auto_watch"` or user explicitly asks to auto-watch):** Start a zero-token listener command `gary watch --json --repo <workspace-absolute-path>` in the background (waiting for its notification instead of polling), and re-run Phase 4 validation when `gary watch` reports `review`, `failed`, or `orphaned` events.
+2. Read `waves` and `starter_prompts` returned by `plan_tasks` and present the **Execution Plan by Wave**, clearly stating which tasks can run **IN PARALLEL** (e.g. `Wave 1 [PARALLEL]: T001, T002`) and which tasks must wait and run **SERIALLY** after upstream merges (e.g. `Wave 2 [SERIAL after Wave 1]: T003`).
+3. If the user has not yet chosen between **individual Starter Prompts** vs. **creating sub-threads/subagents directly**, stop and ask now before dispatching any worker. Then execute the chosen mode:
+   - **If Individual Starter Prompts:**
+     - Output a ready-to-copy Starter Prompt block (`starter_prompts[*].prompt_text`) for each task in the active wave.
+     - **Human-in-the-loop default (`review_mode == "human_triggered"`):** **STOP and wait for the user** to launch workers and trigger validation (or merge in `gary tui` Gate). Do **NOT** poll `sync_state()` in a loop.
+     - **Optional listener mode (`review_mode == "auto_watch"` or user explicitly asks to auto-watch):** Start `gary watch --json --repo <workspace-absolute-path>` in the background (waiting for its notification instead of polling), and run Phase 4 validation when `gary watch` reports `review`, `failed`, or `orphaned` events.
+   - **If Creating Sub-threads / Subagents Directly:**
+     - Spawn one worker sub-thread/subagent per unblocked task in the active wave (up to `max_parallel_workers`), passing each its exact `starter_prompts[*].prompt_text` and ensuring each registers its own `session_id` via `register_session(role="worker", ...)` and edits **only** inside its assigned `worktree_path`.
+     - Wait for those sub-threads/subagents to finish (do not edit implementation code yourself), then proceed to Phase 4 validation.
 
-### Phase 4: Validation & Architectural Gatekeeper (On User Trigger or Watch Event)
+### Phase 4: Validation & Architectural Gatekeeper (On User Trigger, Watch Event, or Sub-thread Completion)
 1. Call `sync_state(session_id="<your-session-id>")`.
 2. Watch every section of `sync_state()`:
    - `review_queue`: For each task in `review`, inspect its branch read-only in the repo (`git log -n 3 gary/<task_id>` and `git diff HEAD...gary/<task_id>`), verify acceptance criteria and tests.
      - If `workflow_config.merge_policy == "tui_gate"` (default): summarize your verification findings for the user so they can press `M` in `gary tui` Gate (or ask if they want you to call `approve`).
      - If `workflow_config.merge_policy == "mastermind_approve"` or the user asks you to approve: call `submit_or_review(task_id="<id>", action="approve", notes="...")`.
-     - If flawed: call `submit_or_review(task_id="<id>", action="reject", notes="<specific bug/missing test + what NOT to repeat>")` and provide an updated Starter Prompt for a fresh worker.
+     - If flawed: call `submit_or_review(task_id="<id>", action="reject", notes="<specific bug/missing test + what NOT to repeat>")` and provide an updated Starter Prompt (or spawn a fix worker per the user's dispatch choice).
    - `failures`: Read `error_log` and `rejected_approach`. Advise the user on `gary rethink --task <id>` or update the task via `plan_tasks`.
-   - `orphaned`: Note crashed worker tasks; share the task's Starter Prompt so another worker can reclaim it via `claim_task(task_id="<id>")`.
+   - `orphaned`: Note crashed worker tasks; share the task's Starter Prompt (or spawn a recovery worker if requested) so it can be reclaimed via `claim_task(task_id="<id>")`.
    - `dirty_modules`: Warn if two `in_progress` tasks drift into overlapping files.
-3. Whenever a Wave finishes merging, look at `waves` and present the **next Wave's Starter Prompts** so the user can launch the serial follow-up session(s)!
+3. Whenever a Wave finishes merging, inspect `waves` and present the **next Wave's Starter Prompts** (or spawn its sub-threads per the user's dispatch choice; ask if they want to switch modes)!
 
 ---
 

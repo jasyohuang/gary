@@ -94,6 +94,9 @@ fn embedded_skills_have_complete_contracts_and_guardrails() {
         "force_takeover",
         "NEVER edit or write implementation source files directly",
         "NEVER install, download, build, or compile `gary` itself",
+        "NEVER dispatch workers without asking the user first",
+        "Individual Starter Prompts",
+        "Create sub-threads / subagents directly",
         "^[A-Za-z0-9_-]{1,40}$",
     ] {
         assert!(

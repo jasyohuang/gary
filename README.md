@@ -134,7 +134,7 @@ What happens automatically:
 - `gary mcp` detects the CLI client & parent PID (`ppid`) on connect, so `[1] Pulse` shows it immediately.
 - If workflow preferences or requirements aren't fully specified yet, the Mastermind runs an interactive discovery Q&A before planning.
 - The Mastermind claims the **single-Mastermind lease**, queries `query_graph` (1–2 hop callers, callees, coupling), and calls `plan_tasks` to build a dependency DAG, lock shared interfaces, and group tasks into **Execution Waves** (`parallel` vs `serial`).
-- Rather than spawning hidden sub-threads by default, G.A.R.Y. generates a ready-to-paste **Starter Prompt** for each task so you can launch each session in your preferred LLM CLI!
+- The Mastermind **always asks** whether you want **individual Starter Prompts** (to paste into separate LLM coder sessions) or **worker sub-threads/subagents spawned directly**.
 
 ### 3.4 Launch Parallel or Serial Worker Sessions via Starter Prompts
 
