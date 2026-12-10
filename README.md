@@ -158,9 +158,9 @@ What happens automatically:
 
 Switch between the 4 views with `1`–`4` or `Tab`:
 
-1. **`[1] Pulse`:** Live **ATC Airspace Node Map** (Tower -> Worker pods -> Gate Runway with animated telemetry pulses), **Gary the Snail's interactive Terrarium** (evolves/celebrates on task completions; feed `f`, pet `P`, cycle unlocked hats `H`), session roster (`client · model`), workflow config summary, and orphan alerts.
+1. **`[1] Pulse`:** Box-drawn **ATC Topology** (`TOWER -> WORKERS -> GATE` status cards), **Gary the Snail's interactive Terrarium** (evolves/celebrates on task completions; feed `f`, pat `P`, cycle unlocked hats `H`), session roster (`client · model`), workflow config summary, and orphan alerts.
 2. **`[2] Board`:** Tasks tagged with Wave & parallelism (`W1∥` parallel vs `W2→` serial), grouped by `Ready`, `In Progress`, `Blocked / Orphaned`, `Review`, and `Done`. Inspector previews **Starter Prompts** (`s` to copy), specs, dependencies, and **Rejected Approaches / Error Logs**.
-3. **`[3] Radar`:** CodeGraph modules sorted by active touches and coupling (`fan_in + fan_out`), paired with a graphical **1-Hop CodeGraph Node Map** (callers -> module hub -> callees), `[L]` lock markers, and flashing amber/red collision beams.
+3. **`[3] Radar`:** Collapsible **Code Tree** (folders roll up locks `L`, active worker tasks `@T001`, and collisions `!`) paired with a box-drawn **Dependency Flow** (`CALLERS -> Selected Module -> CALLEES`) showing symbol-level coupling and collision alerts.
 4. **`[4] Gate`:** Review queue with `syntect`-highlighted diffs against merge-base. Press **`M`** to merge a verified branch into `main` (`git merge --no-ff` + cleanup) or **`X`** to reject with feedback notes (3 rejections automatically mark a task `blocked`).
 
 ---
@@ -243,7 +243,7 @@ gary doctor --json
 | `y` | Copy Markdown handoff brief for selected task |
 | `f` / `P` / `H` | Feed Gary (+XP) / Pet Gary / Cycle Gary's unlocked hats |
 | `r` | Rethink selected task (`y` confirms; `Enter`/`Esc` cancels safely) |
-| `l` | Toggle human module lock in `Radar` |
+| `l` / `Space` / `h` | In `Radar`: Toggle human lock / fold folder / jump to parent directory |
 | `R` | Refresh & re-index CodeGraph |
 | `[` / `]` / `M` / `X` | In `Gate`: Jump diff hunks / Merge (`y` confirms) / Reject review task |
 | `m` | Toggle mouse capture (OFF by default) |

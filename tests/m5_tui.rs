@@ -455,3 +455,99 @@ fn confirm_modal_defaults_to_no_and_sticky_errors_log() {
         }
     });
 }
+
+#[test]
+fn radar_file_tree_expand_collapse_and_rollup() {
+    with_data_dir(|_| {
+        let repo = init_temp_repo();
+        std::fs::create_dir_all(repo.path().join("src/core")).unwrap();
+        std::fs::create_dir_all(repo.path().join("src/cli")).unwrap();
+        std::fs::write(
+            repo.path().join("src/core/locks.rs"),
+            "pub fn check_lock() {}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            repo.path().join("src/core/tasks.rs"),
+            "use super::locks::check_lock;\npub fn run() { check_lock(); }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            repo.path().join("src/cli/main.rs"),
+            "pub fn main() {}\n",
+        )
+        .unwrap();
+        let add = Command::new("git")
+            .current_dir(repo.path())
+            .args(["add", "-A"])
+            .output()
+            .unwrap();
+        assert!(add.status.success());
+        let com = Command::new("git")
+            .current_dir(repo.path())
+            .args(["commit", "-m", "nested files"])
+            .output()
+            .unwrap();
+        assert!(com.status.success());
+
+        let mut store = Store::init(repo.path(), StoreMode::Global).unwrap();
+        index_repo(&mut store, true).unwrap();
+        gary::core::locks::toggle_human_lock(&mut store, "src/core/locks.rs", "test lock").unwrap();
+
+        let mut app = AppState::new(store).unwrap();
+        app.tab = Tab::Radar;
+
+        let entries = app.radar_tree_entries();
+        // Top level has `src/` dir, and nested `core/` rolls up lock + 2 files
+        let core_pos = entries
+            .iter()
+            .position(|e| e.key == "dir:src/core")
+            .expect("dir:src/core present");
+        let core_dir = &entries[core_pos];
+        assert!(core_dir.is_dir);
+        assert!(core_dir.has_lock, "expected lock rollup on dir:src/core");
+        assert_eq!(core_dir.file_count, 2);
+
+        // Select child file under `dir:src/core` and press `h` -> moves up to `dir:src/core`
+        let child_pos = entries
+            .iter()
+            .position(|e| e.key == "src/core/locks.rs")
+            .expect("locks.rs present");
+        app.selected_radar = child_pos;
+        app.sync_tracked_selections();
+        app.ensure_selected_radar_graph();
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
+        assert_eq!(app.radar_selected_entry().unwrap().key, "dir:src/core");
+
+        // Render wide Radar with file tree + Dependency Flow
+        let backend = TestBackend::new(120, 36);
+        let mut terminal = Terminal::new(backend).unwrap();
+        app.selected_radar = child_pos;
+        app.ensure_selected_radar_graph();
+        terminal.draw(|f| ui::draw(f, &app)).unwrap();
+
+        // Collapse `dir:src/core` -> hides `locks.rs` & `tasks.rs`
+        app.selected_radar = core_pos;
+        app.sync_tracked_selections();
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        let collapsed = app.radar_tree_entries();
+        assert!(!collapsed.iter().any(|e| e.key == "src/core/locks.rs"));
+
+        // Filtering auto-expands ancestors of matches
+        app.filter_text = "locks".into();
+        let filtered = app.radar_tree_entries();
+        assert!(filtered.iter().any(|e| e.key == "src/core/locks.rs"));
+
+        // Clearing filter restores collapsed state; toggling again expands
+        app.filter_text.clear();
+        let pos_after = app
+            .radar_tree_entries()
+            .iter()
+            .position(|e| e.key == "dir:src/core")
+            .unwrap();
+        app.selected_radar = pos_after;
+        app.sync_tracked_selections();
+        handle_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(app.radar_tree_entries().iter().any(|e| e.key == "src/core/locks.rs"));
+    });
+}

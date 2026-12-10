@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -88,6 +88,22 @@ pub struct RadarRow {
     pub locked: Option<LockRecord>,
     pub collision: Option<CollisionSeverity>,
     pub touching_tasks: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct RadarTreeEntry {
+    pub key: String,
+    pub name: String,
+    pub depth: usize,
+    pub is_dir: bool,
+    pub collapsed: bool,
+    pub is_last: bool,
+    pub guides: Vec<bool>,
+    pub has_lock: bool,
+    pub collision: Option<CollisionSeverity>,
+    pub touching_tasks: Vec<String>,
+    pub file_row: Option<RadarRow>,
+    pub file_count: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -240,6 +256,7 @@ pub struct AppState {
     pub selected_board: usize,
     pub selected_radar: usize,
     pub selected_gate: usize,
+    pub collapsed_radar_dirs: HashSet<String>,
     tracked_pulse_id: Option<String>,
     tracked_board_id: Option<String>,
     tracked_radar_path: Option<String>,
@@ -282,6 +299,7 @@ impl AppState {
             selected_board: 0,
             selected_radar: 0,
             selected_gate: 0,
+            collapsed_radar_dirs: HashSet::new(),
             tracked_pulse_id: None,
             tracked_board_id: None,
             tracked_radar_path: None,
@@ -461,9 +479,8 @@ impl AppState {
 
     pub fn ensure_selected_radar_graph(&mut self) {
         let target = self
-            .filtered_radar_rows()
-            .get(self.selected_radar)
-            .map(|r| r.coupling.file_path.clone());
+            .radar_selected_entry()
+            .and_then(|e| e.file_row.map(|r| r.coupling.file_path));
         let Some(path) = target else {
             self.snapshot.selected_module_graph = None;
             return;
@@ -604,6 +621,61 @@ impl AppState {
             .collect()
     }
 
+    pub fn radar_tree_entries(&self) -> Vec<RadarTreeEntry> {
+        let rows = self.filtered_radar_rows();
+        let force_expand = !self.filter_text.trim().is_empty();
+        build_radar_tree(&rows, &self.collapsed_radar_dirs, force_expand)
+    }
+
+    pub fn radar_selected_entry(&self) -> Option<RadarTreeEntry> {
+        let entries = self.radar_tree_entries();
+        entries.get(self.selected_radar).cloned()
+    }
+
+    /// Toggle collapse/expand if the selected Radar row is a directory.
+    /// Returns `true` when a directory was toggled.
+    pub fn radar_toggle_selected_dir(&mut self) -> bool {
+        let Some(entry) = self.radar_selected_entry() else {
+            return false;
+        };
+        if !entry.is_dir {
+            return false;
+        }
+        if !self.collapsed_radar_dirs.remove(&entry.key) {
+            self.collapsed_radar_dirs.insert(entry.key);
+        }
+        self.clamp_selections();
+        self.ensure_selected_radar_graph();
+        true
+    }
+
+    /// Collapse an expanded folder, or jump selection up to the enclosing parent directory.
+    pub fn radar_collapse_or_parent(&mut self) {
+        let entries = self.radar_tree_entries();
+        let Some(cur) = entries.get(self.selected_radar) else {
+            return;
+        };
+        if cur.is_dir && !cur.collapsed {
+            self.collapsed_radar_dirs.insert(cur.key.clone());
+            self.clamp_selections();
+            self.ensure_selected_radar_graph();
+            return;
+        }
+        if cur.depth == 0 {
+            return;
+        }
+        let target_depth = cur.depth - 1;
+        for idx in (0..self.selected_radar).rev() {
+            if entries[idx].is_dir && entries[idx].depth == target_depth {
+                self.selected_radar = idx;
+                self.sync_tracked_selections();
+                self.inspector_scroll = 0;
+                self.ensure_selected_radar_graph();
+                break;
+            }
+        }
+    }
+
     pub fn filtered_gate_tasks(&self) -> Vec<&TaskRecord> {
         let q = self.filter_text.trim().to_ascii_lowercase();
         self.snapshot
@@ -635,9 +707,8 @@ impl AppState {
                 .get(self.selected_gate)
                 .map(|t| t.task_id.clone()),
             Tab::Radar => self
-                .filtered_radar_rows()
-                .get(self.selected_radar)
-                .and_then(|r| r.touching_tasks.first().cloned()),
+                .radar_selected_entry()
+                .and_then(|e| e.touching_tasks.first().cloned()),
         }
     }
 
@@ -685,7 +756,7 @@ impl AppState {
         match self.tab {
             Tab::Pulse => self.filtered_sessions().len(),
             Tab::Board => self.ordered_board_tasks().len(),
-            Tab::Radar => self.filtered_radar_rows().len(),
+            Tab::Radar => self.radar_tree_entries().len(),
             Tab::Gate => self.filtered_gate_tasks().len(),
         }
     }
@@ -814,9 +885,8 @@ impl AppState {
             .get(self.selected_board)
             .map(|t| t.task_id.clone());
         self.tracked_radar_path = self
-            .filtered_radar_rows()
-            .get(self.selected_radar)
-            .map(|r| r.coupling.file_path.clone());
+            .radar_selected_entry()
+            .map(|e| e.key);
         self.tracked_gate_id = self
             .filtered_gate_tasks()
             .get(self.selected_gate)
@@ -841,9 +911,9 @@ impl AppState {
             reconcile_selection(&b_ids, self.selected_board, &mut self.tracked_board_id);
 
         let r_ids: Vec<String> = self
-            .filtered_radar_rows()
-            .iter()
-            .map(|r| r.coupling.file_path.clone())
+            .radar_tree_entries()
+            .into_iter()
+            .map(|e| e.key)
             .collect();
         self.selected_radar =
             reconcile_selection(&r_ids, self.selected_radar, &mut self.tracked_radar_path);
@@ -867,6 +937,7 @@ impl AppState {
         self.selected_board = 0;
         self.selected_radar = 0;
         self.selected_gate = 0;
+        self.collapsed_radar_dirs.clear();
         self.recompute_collisions()?;
         self.refresh_snapshot()?;
         self.set_toast(format!("Switched to {}", entry.name));
@@ -980,21 +1051,29 @@ impl AppState {
             self.notify_warn("Switch to [3 Radar] to toggle a module lock");
             return;
         }
-        let Some(file_path) = self
-            .filtered_radar_rows()
-            .get(self.selected_radar)
-            .map(|r| r.coupling.file_path.clone())
-        else {
-            self.notify_warn("No module selected");
+        let Some(entry) = self.radar_selected_entry() else {
+            self.notify_warn("No module or folder selected");
             return;
         };
-        match locks::toggle_human_lock(&mut self.store, &file_path, "locked by human in TUI") {
+        let target_path = if entry.is_dir {
+            entry
+                .key
+                .strip_prefix("dir:")
+                .unwrap_or(&entry.key)
+                .to_string()
+        } else {
+            entry
+                .file_row
+                .map(|r| r.coupling.file_path)
+                .unwrap_or(entry.key)
+        };
+        match locks::toggle_human_lock(&mut self.store, &target_path, "locked by human in TUI") {
             Ok(locked) => {
                 let _ = self.refresh_snapshot();
                 self.notify_success(if locked {
-                    format!("Locked {file_path}")
+                    format!("Locked {target_path}")
                 } else {
-                    format!("Unlocked {file_path}")
+                    format!("Unlocked {target_path}")
                 });
             }
             Err(e) => self.notify_error(format!("Lock error: {e}")),
@@ -1173,6 +1252,165 @@ fn reconcile_selection(ids: &[String], current_idx: usize, tracked: &mut Option<
     let clamped = current_idx.min(ids.len() - 1);
     *tracked = Some(ids[clamped].clone());
     clamped
+}
+
+#[derive(Default)]
+struct DirNode<'a> {
+    dirs: BTreeMap<String, DirNode<'a>>,
+    files: Vec<(String, &'a RadarRow)>,
+    has_lock: bool,
+    collision: Option<CollisionSeverity>,
+    touching_tasks: Vec<String>,
+    file_count: usize,
+}
+
+fn merge_collision(
+    a: Option<CollisionSeverity>,
+    b: Option<CollisionSeverity>,
+) -> Option<CollisionSeverity> {
+    match (a, b) {
+        (Some(CollisionSeverity::Red), _) | (_, Some(CollisionSeverity::Red)) => {
+            Some(CollisionSeverity::Red)
+        }
+        (Some(CollisionSeverity::Amber), _) | (_, Some(CollisionSeverity::Amber)) => {
+            Some(CollisionSeverity::Amber)
+        }
+        (None, None) => None,
+    }
+}
+
+fn finalize_dir_node(node: &mut DirNode<'_>) {
+    let mut tasks_set = BTreeSet::new();
+    let mut count = 0usize;
+    let mut locked = false;
+    let mut col = None;
+
+    for child in node.dirs.values_mut() {
+        finalize_dir_node(child);
+        count += child.file_count;
+        locked |= child.has_lock;
+        col = merge_collision(col, child.collision);
+        for t in &child.touching_tasks {
+            tasks_set.insert(t.clone());
+        }
+    }
+
+    node.files.sort_by(|a, b| a.0.cmp(&b.0));
+    for (_, row) in &node.files {
+        count += 1;
+        locked |= row.locked.is_some();
+        col = merge_collision(col, row.collision);
+        for t in &row.touching_tasks {
+            tasks_set.insert(t.clone());
+        }
+    }
+
+    node.file_count = count;
+    node.has_lock = locked;
+    node.collision = col;
+    node.touching_tasks = tasks_set.into_iter().collect();
+}
+
+fn flatten_dir_node(
+    node: &DirNode<'_>,
+    parent_path: &str,
+    depth: usize,
+    guides: &[bool],
+    collapsed_dirs: &HashSet<String>,
+    force_expand: bool,
+    out: &mut Vec<RadarTreeEntry>,
+) {
+    let total = node.dirs.len() + node.files.len();
+    let mut idx = 0usize;
+
+    for (dname, dnode) in &node.dirs {
+        let is_last = idx + 1 == total;
+        idx += 1;
+        let dir_path = if parent_path.is_empty() {
+            dname.clone()
+        } else {
+            format!("{parent_path}/{dname}")
+        };
+        let key = format!("dir:{dir_path}");
+        let collapsed = !force_expand && collapsed_dirs.contains(&key);
+
+        out.push(RadarTreeEntry {
+            key,
+            name: dname.clone(),
+            depth,
+            is_dir: true,
+            collapsed,
+            is_last,
+            guides: guides.to_vec(),
+            has_lock: dnode.has_lock,
+            collision: dnode.collision,
+            touching_tasks: dnode.touching_tasks.clone(),
+            file_row: None,
+            file_count: dnode.file_count,
+        });
+
+        if !collapsed {
+            let mut next_guides = guides.to_vec();
+            next_guides.push(!is_last);
+            flatten_dir_node(
+                dnode,
+                &dir_path,
+                depth + 1,
+                &next_guides,
+                collapsed_dirs,
+                force_expand,
+                out,
+            );
+        }
+    }
+
+    for (fname, row) in &node.files {
+        let is_last = idx + 1 == total;
+        idx += 1;
+        out.push(RadarTreeEntry {
+            key: row.coupling.file_path.clone(),
+            name: fname.clone(),
+            depth,
+            is_dir: false,
+            collapsed: false,
+            is_last,
+            guides: guides.to_vec(),
+            has_lock: row.locked.is_some(),
+            collision: row.collision,
+            touching_tasks: row.touching_tasks.clone(),
+            file_row: Some((*row).clone()),
+            file_count: 1,
+        });
+    }
+}
+
+pub fn build_radar_tree(
+    rows: &[&RadarRow],
+    collapsed_dirs: &HashSet<String>,
+    force_expand: bool,
+) -> Vec<RadarTreeEntry> {
+    let mut root = DirNode::default();
+    for row in rows {
+        let parts: Vec<&str> = row
+            .coupling
+            .file_path
+            .split('/')
+            .filter(|s| !s.is_empty())
+            .collect();
+        if parts.is_empty() {
+            continue;
+        }
+        let mut cur = &mut root;
+        for &dir in &parts[..parts.len() - 1] {
+            cur = cur.dirs.entry(dir.to_string()).or_default();
+        }
+        let fname = parts[parts.len() - 1].to_string();
+        cur.files.push((fname, *row));
+    }
+    finalize_dir_node(&mut root);
+    let mut out = Vec::new();
+    flatten_dir_node(&root, "", 0, &[], collapsed_dirs, force_expand, &mut out);
+    out
 }
 
 /// Pure layout breakpoint: horizontal 60/40 at `width >= 80`, vertical stack below 80.

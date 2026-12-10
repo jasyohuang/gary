@@ -329,9 +329,18 @@ pub fn handle_key(app: &mut AppState, key: KeyEvent) {
             }
         }
         KeyCode::Enter => {
+            if app.tab == Tab::Radar && !app.inspector_focused && app.radar_toggle_selected_dir() {
+                return;
+            }
             if app.show_inspector {
                 app.inspector_focused = !app.inspector_focused;
             }
+        }
+        KeyCode::Char(' ') if app.tab == Tab::Radar && !app.inspector_focused => {
+            app.radar_toggle_selected_dir();
+        }
+        KeyCode::Char('h') if app.tab == Tab::Radar && !app.inspector_focused => {
+            app.radar_collapse_or_parent();
         }
         KeyCode::Char('1') => {
             app.tab = Tab::Pulse;

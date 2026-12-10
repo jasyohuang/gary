@@ -65,9 +65,10 @@ pub fn footer_pairs(app: &AppState) -> Vec<(&'static str, &'static str)> {
                 pairs.push(("Enter", "inspect"));
             }
             Tab::Radar => {
+                pairs.push(("Space/h", "fold"));
                 pairs.push(("l", "lock"));
                 pairs.push(("R", "reindex"));
-                pairs.push(("Enter", "graph"));
+                pairs.push(("Enter", "open"));
             }
             Tab::Gate => {
                 pairs.push(("M", "merge"));
