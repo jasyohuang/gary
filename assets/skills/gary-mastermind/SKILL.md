@@ -26,11 +26,11 @@ Follow this specification literally. Do **not** guess tool names, invent paramet
 
 | Tool | Exact Arguments | Purpose & Constraints |
 | :--- | :--- | :--- |
-| `register_session` | `role`: `"mastermind"` (required)<br>`model`: exact model string (required)<br>`force_takeover`: `bool` (optional, default `false`)<br>`repo_path`: absolute workspace path (recommended; always pass!) | Acquires the single live Mastermind lease for this repo and binds this MCP session to `repo_path`. Call first. |
-| `query_graph` | `target`: file path, suffix, or symbol name (required)<br>`depth`: `1` (default) or `2` | Returns `matches`, `callers`, `callees`, `imports`, `imported_by`, `hop2` (if `depth=2`), active `locks`, and `coupling` (`fan_in`/`fan_out`). |
-| `sync_state` | `{}` (no arguments) | Returns compressed delta since your last sync: `tasks_changed`, `failures`, `orphaned`, `review_queue`, `dirty_modules`, `active_locks`, `sessions`, `counts`, `workflow_config`, and `waves`. |
-| `plan_tasks` | `tasks`: array of `TaskInput` (required)<br>`locks`: array of `LockInput` (optional) | Upserts DAG tasks and acquires `mastermind` locks, returning `task_ids`, `lock_ids`, topological `waves` (`parallel`/`serial`), and ready-to-paste `starter_prompts`. |
-| `submit_or_review` | `task_id`: string (required)<br>`action`: `"approve"` or `"reject"` (required)<br>`notes`: string (optional; required in practice on `"reject"`) | `"approve"` runs `git merge --no-ff` into main, removes the worktree, and releases task locks. `"reject"` logs `rejected_approach` and sets task to `ready` (or `blocked` after 3 rejections). |
+| `register_session` | `role`: `"mastermind"` (required)<br>`model`: exact model string (required)<br>`force_takeover`: `bool` (optional, default `false`)<br>`repo_path`: absolute workspace path (recommended; always pass!)<br>`session_id`: optional existing ID to re-register | Acquires the single live Mastermind lease for this repo, binds to `repo_path`, and returns a unique `session_id`. Save it and pass `session_id` on all subsequent calls! |
+| `query_graph` | `target`: file path, suffix, or symbol name (required)<br>`depth`: `1` (default) or `2`<br>`session_id`: optional<br>`repo_path`: optional | Returns `matches`, `callers`, `callees`, `imports`, `imported_by`, `hop2` (if `depth=2`), active `locks`, and `coupling` (`fan_in`/`fan_out`). |
+| `sync_state` | `session_id`: string (recommended; required if multiple conversations share one MCP server) | Returns compressed delta since your last sync: `tasks_changed`, `failures`, `orphaned`, `review_queue`, `dirty_modules`, `active_locks`, `sessions`, `counts`, `workflow_config`, and `waves`. |
+| `plan_tasks` | `tasks`: array of `TaskInput` (required)<br>`locks`: array of `LockInput` (optional)<br>`session_id`: string (recommended; required on shared MCP servers) | Upserts DAG tasks and acquires `mastermind` locks, returning `task_ids`, `lock_ids`, topological `waves` (`parallel`/`serial`), and ready-to-paste `starter_prompts`. |
+| `submit_or_review` | `task_id`: string (required)<br>`action`: `"approve"` or `"reject"` (required)<br>`notes`: string (optional; required in practice on `"reject"`)<br>`session_id`: string (recommended; required on shared MCP servers) | `"approve"` runs `git merge --no-ff` into main, removes the worktree, and releases task locks. `"reject"` logs `rejected_approach` and sets task to `ready` (or `blocked` after 3 rejections). |
 
 ### `plan_tasks` Field Rules
 
@@ -86,8 +86,8 @@ Follow this specification literally. Do **not** guess tool names, invent paramet
 
 ### Phase 1: Register & Baseline Sync
 1. If the target workspace is a brand-new folder with no `.git` directory yet (or no commits yet), first run `git init && git commit --allow-empty -m "init"` so linked git worktrees have a `HEAD` commit.
-2. Immediately call `register_session(role="mastermind", model="<your-actual-model-id>", repo_path="<workspace-absolute-path>")`. Always pass `repo_path` so global IDE MCP servers bind to the exact workspace.
-3. Immediately call `sync_state()` to inspect existing tasks, locks, orphaned work, active sessions, `workflow_config`, and `waves`.
+2. Immediately call `register_session(role="mastermind", model="<your-actual-model-id>", repo_path="<workspace-absolute-path>")` and **save the returned `session_id`**. Always pass `repo_path` on `register_session` and pass `session_id="<your-session-id>"` to `sync_state`, `plan_tasks`, `query_graph`, and `submit_or_review` so concurrent IDE conversations sharing one `gary` MCP process stay isolated.
+3. Immediately call `sync_state(session_id="<your-session-id>")` to inspect existing tasks, locks, orphaned work, active sessions, `workflow_config`, and `waves`.
 
 ### Phase 1.5: Interactive Discovery (Ask Before Planning When Needed)
 1. Inspect `workflow_config` returned by `sync_state()` (`review_mode`, `merge_policy`, `max_parallel_workers`, `preferred_llms`, `test_command`, `project_notes`).
@@ -113,7 +113,7 @@ Follow this specification literally. Do **not** guess tool names, invent paramet
 4. **Optional listener mode (`review_mode == "auto_watch"` or user explicitly asks to auto-watch):** Start a zero-token listener command `gary watch --json --repo <workspace-absolute-path>` in the background (waiting for its notification instead of polling), and re-run Phase 4 validation when `gary watch` reports `review`, `failed`, or `orphaned` events.
 
 ### Phase 4: Validation & Architectural Gatekeeper (On User Trigger or Watch Event)
-1. Call `sync_state()`.
+1. Call `sync_state(session_id="<your-session-id>")`.
 2. Watch every section of `sync_state()`:
    - `review_queue`: For each task in `review`, inspect its branch read-only in the repo (`git log -n 3 gary/<task_id>` and `git diff HEAD...gary/<task_id>`), verify acceptance criteria and tests.
      - If `workflow_config.merge_policy == "tui_gate"` (default): summarize your verification findings for the user so they can press `M` in `gary tui` Gate (or ask if they want you to call `approve`).

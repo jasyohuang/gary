@@ -303,13 +303,13 @@ stateDiagram-v2
 
 | Tool | Role | Key Arguments | Purpose |
 | :--- | :--- | :--- | :--- |
-| `register_session` | Both | `role`, `model`, `force_takeover?`, `repo_path?` | Claims Mastermind lease or registers Worker (and binds/switches workspace via `repo_path`) |
-| `query_graph` | Both | `target`, `depth?` (`1` or `2`) | 1–2 hop callers, callees, imports, coupling, active locks |
-| `sync_state` | Mastermind | _(none)_ | Delta of task changes, failures, orphans, review queue, dirty files, locks |
-| `plan_tasks` | Mastermind | `tasks`, `locks?` | Upserts acyclic task DAG and acquires module locks |
-| `claim_task` | Worker | `task_id?` | Claims task, provisions worktree, returns spec + graph slice + `attempts` |
-| `log_checkpoint` | Worker | `task_id`, `outcome`, `summary`, `error_log?`, `rejected_approach?` | Logs `checkpoint`, `failed`, or `abandoned` (`abandoned` resets to `ready`) |
-| `submit_or_review` | Role-split | `task_id`, `action`, `notes?` | Worker: `submit`; Mastermind: `approve` or `reject` |
+| `register_session` | Both | `role`, `model`, `force_takeover?`, `repo_path?`, `session_id?` | Returns a unique `session_id` per conversation, claims Mastermind lease or registers Worker, binds `repo_path` |
+| `query_graph` | Both | `target`, `depth?` (`1` or `2`), `session_id?`, `repo_path?` | 1–2 hop callers, callees, imports, coupling, active locks |
+| `sync_state` | Mastermind | `session_id?` | Delta of task changes, failures, orphans, review queue, dirty files, locks, waves, workflow config |
+| `plan_tasks` | Mastermind | `tasks`, `locks?`, `session_id?` | Upserts acyclic task DAG, acquires module locks, returns execution waves + Starter Prompts |
+| `claim_task` | Worker | `task_id?`, `session_id?` | Claims task, provisions worktree, returns spec + graph slice + `attempts` |
+| `log_checkpoint` | Worker | `task_id`, `outcome`, `summary`, `error_log?`, `rejected_approach?`, `session_id?` | Logs `checkpoint`, `failed`, or `abandoned` (`abandoned` resets to `ready`) |
+| `submit_or_review` | Role-split | `task_id`, `action`, `notes?`, `session_id?` | Worker: `submit`; Mastermind: `approve` or `reject` |
 
 ---
 

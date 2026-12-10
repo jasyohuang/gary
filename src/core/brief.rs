@@ -420,10 +420,10 @@ pub fn build_starter_prompt(store: &Store, task_id: &str) -> anyhow::Result<Star
         "Use the `gary-worker` skill for repository `{repo_str}`.\n\n"
     ));
     p.push_str(&format!(
-        "1. Call `register_session(role=\"worker\", model=\"<your-model-id>\", repo_path=\"{repo_str}\")`.\n"
+        "1. Call `register_session(role=\"worker\", model=\"<your-model-id>\", repo_path=\"{repo_str}\")` and save the returned `session_id`.\n"
     ));
     p.push_str(&format!(
-        "2. Call `claim_task(task_id=\"{}\")`.\n\n",
+        "2. Call `claim_task(task_id=\"{}\", session_id=\"<your-session-id>\")`.\n\n",
         task.task_id
     ));
     p.push_str(&format!("## Task {}: {}\n", task.task_id, task.title));
@@ -501,7 +501,7 @@ pub fn build_starter_prompt(store: &Store, task_id: &str) -> anyhow::Result<Star
     }
 
     p.push_str(&format!(
-        "\nWhen tests pass, call `submit_or_review(task_id=\"{}\", action=\"submit\", notes=\"...\")` and report your summary to the user.\n",
+        "\nWhen tests pass, call `submit_or_review(task_id=\"{}\", action=\"submit\", session_id=\"<your-session-id>\", notes=\"...\")` and report your summary to the user.\n",
         task.task_id
     ));
 

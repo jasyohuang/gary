@@ -515,6 +515,255 @@ fn mcp_register_session_binds_via_repo_path_from_non_git_cwd() {
 }
 
 #[test]
+fn mcp_shared_process_isolates_mastermind_and_parallel_workers() {
+    with_data_dir(|data_dir| {
+        let non_git_cwd = tempfile::tempdir().expect("non-git cwd");
+        let repo = init_temp_repo();
+        let repo_str = repo.path().to_str().unwrap().to_string();
+
+        let mut child = Command::new(env!("CARGO_BIN_EXE_gary"))
+            .current_dir(non_git_cwd.path())
+            .env("GARY_DATA_DIR", data_dir)
+            .arg("mcp")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn gary mcp");
+
+        let mut stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let mut reader = BufReader::new(stdout);
+
+        // Send initialize + notifications/initialized before creating the `call` closure
+        let init_req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": { "name": "antigravity-shared", "version": "2.0" }
+            }
+        });
+        writeln!(stdin, "{}", serde_json::to_string(&init_req).unwrap()).unwrap();
+        stdin.flush().unwrap();
+        let mut init_line = String::new();
+        assert!(reader.read_line(&mut init_line).unwrap() > 0);
+        writeln!(
+            stdin,
+            "{}",
+            serde_json::json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })
+        )
+        .unwrap();
+        stdin.flush().unwrap();
+
+        let mut next_id = 2i64;
+        let mut call = |method: &str, params: serde_json::Value| -> serde_json::Value {
+            let id = next_id;
+            next_id += 1;
+            let msg = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": method,
+                "params": params
+            });
+            writeln!(stdin, "{}", serde_json::to_string(&msg).unwrap()).unwrap();
+            stdin.flush().unwrap();
+
+            loop {
+                let mut line = String::new();
+                let n = reader.read_line(&mut line).expect("read stdout");
+                assert!(n > 0);
+                let parsed: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
+                assert_eq!(parsed["jsonrpc"], "2.0");
+                if parsed.get("method").and_then(|m| m.as_str()) == Some("roots/list") {
+                    let reply = serde_json::json!({
+                        "jsonrpc": "2.0",
+                        "id": parsed["id"],
+                        "result": { "roots": [] }
+                    });
+                    writeln!(stdin, "{}", serde_json::to_string(&reply).unwrap()).unwrap();
+                    stdin.flush().unwrap();
+                    continue;
+                }
+                assert_eq!(parsed["id"], id, "unexpected message: {parsed}");
+                return parsed;
+            }
+        };
+        let parse_payload = |resp: &serde_json::Value| -> serde_json::Value {
+            assert_ne!(resp["result"]["isError"], true, "tool error: {resp}");
+            let txt = resp["result"]["content"][0]["text"].as_str().unwrap();
+            serde_json::from_str(txt).unwrap()
+        };
+
+        // 1. Mastermind registers and creates T005 & T006
+        let mm_resp = call(
+            "tools/call",
+            serde_json::json!({
+                "name": "register_session",
+                "arguments": { "role": "mastermind", "model": "opus", "repo_path": repo_str }
+            }),
+        );
+        let mm = parse_payload(&mm_resp);
+        let sid_mm = mm["session_id"].as_str().unwrap().to_string();
+        assert_eq!(mm["role"], "mastermind");
+
+        let plan_resp = call(
+            "tools/call",
+            serde_json::json!({
+                "name": "plan_tasks",
+                "arguments": {
+                    "session_id": sid_mm,
+                    "tasks": [
+                        { "task_id": "T005", "title": "Parallel A", "modules": ["src/a.rs"] },
+                        { "task_id": "T006", "title": "Parallel B", "modules": ["src/b.rs"] }
+                    ]
+                }
+            }),
+        );
+        let _ = parse_payload(&plan_resp);
+
+        // 2. Two parallel workers register on the SAME `gary mcp` process -> must get distinct session_ids
+        let w1_resp = call(
+            "tools/call",
+            serde_json::json!({
+                "name": "register_session",
+                "arguments": { "role": "worker", "model": "sonnet", "repo_path": repo_str }
+            }),
+        );
+        let w1 = parse_payload(&w1_resp);
+        let sid_w1 = w1["session_id"].as_str().unwrap().to_string();
+        assert_eq!(w1["role"], "worker");
+        assert_ne!(sid_w1, sid_mm);
+
+        let w2_resp = call(
+            "tools/call",
+            serde_json::json!({
+                "name": "register_session",
+                "arguments": { "role": "worker", "model": "gpt5", "repo_path": repo_str }
+            }),
+        );
+        let w2 = parse_payload(&w2_resp);
+        let sid_w2 = w2["session_id"].as_str().unwrap().to_string();
+        assert_eq!(w2["role"], "worker");
+        assert_ne!(sid_w2, sid_mm);
+        assert_ne!(sid_w2, sid_w1);
+
+        // 3. Mastermind role was NOT overwritten by worker registrations
+        let sync_explicit = call(
+            "tools/call",
+            serde_json::json!({ "name": "sync_state", "arguments": { "session_id": sid_mm } }),
+        );
+        let _ = parse_payload(&sync_explicit);
+        let sync_inferred = call(
+            "tools/call",
+            serde_json::json!({ "name": "sync_state", "arguments": {} }),
+        );
+        let _ = parse_payload(&sync_inferred);
+
+        // 4. Both parallel workers claim distinct tasks concurrently
+        let c1_resp = call(
+            "tools/call",
+            serde_json::json!({
+                "name": "claim_task",
+                "arguments": { "task_id": "T005", "session_id": sid_w1 }
+            }),
+        );
+        let c1 = parse_payload(&c1_resp);
+        assert_eq!(c1["task"]["task_id"], "T005");
+        assert_eq!(c1["task"]["assigned_session_id"], sid_w1);
+
+        let c2_resp = call(
+            "tools/call",
+            serde_json::json!({
+                "name": "claim_task",
+                "arguments": { "task_id": "T006", "session_id": sid_w2 }
+            }),
+        );
+        let c2 = parse_payload(&c2_resp);
+        assert_eq!(c2["task"]["task_id"], "T006");
+        assert_eq!(c2["task"]["assigned_session_id"], sid_w2);
+
+        // Ambiguous claim_task without session_id when 2 workers share process must fail clearly
+        let ambig_claim = call(
+            "tools/call",
+            serde_json::json!({ "name": "claim_task", "arguments": {} }),
+        );
+        assert_eq!(ambig_claim["result"]["isError"], true);
+        let ambig_msg = ambig_claim["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(ambig_msg.contains("session_id"), "msg={ambig_msg}");
+
+        // 5. Workers edit their isolated worktrees, submit, and Mastermind approves T005
+        std::fs::write(
+            std::path::Path::new(c1["worktree_path"].as_str().unwrap()).join("src/a.rs"),
+            "pub fn a() -> i32 { 5 }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            std::path::Path::new(c2["worktree_path"].as_str().unwrap()).join("src/b.rs"),
+            "pub fn b() -> i32 { 6 }\n",
+        )
+        .unwrap();
+
+        let sub1 = parse_payload(&call(
+            "tools/call",
+            serde_json::json!({
+                "name": "submit_or_review",
+                "arguments": { "task_id": "T005", "action": "submit", "session_id": sid_w1 }
+            }),
+        ));
+        assert_eq!(sub1["status"], "review");
+
+        let sub2 = parse_payload(&call(
+            "tools/call",
+            serde_json::json!({
+                "name": "submit_or_review",
+                "arguments": { "task_id": "T006", "action": "submit", "session_id": sid_w2 }
+            }),
+        ));
+        assert_eq!(sub2["status"], "review");
+
+        let app1 = parse_payload(&call(
+            "tools/call",
+            serde_json::json!({
+                "name": "submit_or_review",
+                "arguments": { "task_id": "T005", "action": "approve", "session_id": sid_mm }
+            }),
+        ));
+        assert_eq!(app1["status"], "done");
+
+        // 6. Competing mastermind without force_takeover fails and leaves no stray unassigned row
+        let comp = call(
+            "tools/call",
+            serde_json::json!({
+                "name": "register_session",
+                "arguments": { "role": "mastermind", "model": "gemini", "repo_path": repo_str }
+            }),
+        );
+        assert_eq!(comp["result"]["isError"], true);
+        {
+            let store = Store::open(repo.path()).unwrap();
+            let sessions_now = sessions::list_sessions(&store.conn).unwrap();
+            assert_eq!(sessions_now.len(), 3, "unexpected leftover sessions: {sessions_now:?}");
+        }
+
+        // 7. Close stdin -> all 3 owned sessions disconnect cleanly
+        drop(stdin);
+        let status = child.wait().unwrap();
+        assert!(status.success());
+
+        let store = Store::open(repo.path()).unwrap();
+        let sessions_after = sessions::list_sessions(&store.conn).unwrap();
+        assert_eq!(sessions_after.len(), 3);
+        assert!(
+            sessions_after.iter().all(|s| s.status == "disconnected"),
+            "expected all sessions disconnected: {sessions_after:?}"
+        );
+    });
+}
+
+#[test]
 fn mcp_lazy_resolves_after_late_git_init() {
     with_data_dir(|data_dir| {
         let project_dir = tempfile::tempdir().expect("empty dir");

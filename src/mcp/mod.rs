@@ -1,5 +1,6 @@
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -14,21 +15,35 @@ use rmcp::service::{NotificationContext, RequestContext, RoleServer, ServiceExt}
 use rmcp::{ErrorData as McpError, ServerHandler, tool, tool_handler, tool_router};
 use serde::Deserialize;
 
+use crate::core::brief;
 use crate::core::liveness;
 use crate::core::sessions::{self, Role};
 use crate::core::tasks::{self, LockInput, TaskInput};
 use crate::graph;
-use crate::store::paths::{self, StoreMode};
 use crate::store::Store;
+use crate::store::paths::{self, StoreMode};
+
+struct McpState {
+    stores: HashMap<PathBuf, Store>,
+    session_repos: HashMap<String, PathBuf>,
+    default_repo: Option<PathBuf>,
+    default_session_registered: bool,
+}
 
 struct McpContext {
-    session_id: String,
+    default_session_id: String,
     pid: u32,
     ppid: u32,
     proc_start_time: Option<u64>,
     initial_repo: PathBuf,
     client_info: Mutex<(String, String)>,
-    store: Arc<Mutex<Option<Store>>>,
+    state: Arc<Mutex<McpState>>,
+}
+
+enum SessionHint {
+    Any,
+    Mastermind,
+    Worker { task_id: Option<String> },
 }
 
 #[derive(Clone)]
@@ -45,8 +60,10 @@ pub struct RegisterSessionParams {
     pub model: String,
     /// Force-claim the single Mastermind lease if another live session holds it
     pub force_takeover: Option<bool>,
-    /// Optional absolute path to the target git repository/workspace (binds or switches this MCP session to that project)
+    /// Optional absolute path to the target git repository/workspace (binds or switches this session to that project)
     pub repo_path: Option<String>,
+    /// Optional existing session_id to re-register/update; omit to obtain a unique session_id for this conversation
+    pub session_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -55,10 +72,17 @@ pub struct QueryGraphParams {
     pub target: String,
     /// Traversal depth: 1 (default) or 2 (blast radius)
     pub depth: Option<u8>,
+    /// Optional session_id returned by register_session (recommended when sharing one MCP process across conversations)
+    pub session_id: Option<String>,
+    /// Optional repository path override
+    pub repo_path: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
-pub struct SyncStateParams {}
+pub struct SyncStateParams {
+    /// Session ID returned by register_session (required when multiple conversations share one MCP server process)
+    pub session_id: Option<String>,
+}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct TaskInputParam {
@@ -89,12 +113,16 @@ pub struct PlanTasksParams {
     pub tasks: Vec<TaskInputParam>,
     /// Optional module locks to acquire before workers begin
     pub locks: Option<Vec<LockInputParam>>,
+    /// Session ID returned by register_session (required when multiple conversations share one MCP server process)
+    pub session_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ClaimTaskParams {
     /// Optional explicit task_id; if omitted, claims highest-priority unblocked ready/orphaned task
     pub task_id: Option<String>,
+    /// Session ID returned by register_session (required when multiple worker conversations share one MCP server process)
+    pub session_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -105,6 +133,8 @@ pub struct LogCheckpointParams {
     pub summary: String,
     pub error_log: Option<String>,
     pub rejected_approach: Option<String>,
+    /// Session ID returned by register_session
+    pub session_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -113,6 +143,8 @@ pub struct SubmitOrReviewParams {
     /// Worker: "submit"; Mastermind: "approve" or "reject"
     pub action: String,
     pub notes: Option<String>,
+    /// Session ID returned by register_session
+    pub session_id: Option<String>,
 }
 
 #[tool_router]
@@ -122,13 +154,18 @@ impl GaryServer {
         let ppid = current_ppid();
         let proc_start_time = liveness::current_proc_start_time(pid);
         let ctx = Arc::new(McpContext {
-            session_id: uuid::Uuid::new_v4().to_string(),
+            default_session_id: uuid::Uuid::new_v4().to_string(),
             pid,
             ppid,
             proc_start_time,
             initial_repo,
             client_info: Mutex::new(("unknown".to_string(), "0".to_string())),
-            store: Arc::new(Mutex::new(None)),
+            state: Arc::new(Mutex::new(McpState {
+                stores: HashMap::new(),
+                session_repos: HashMap::new(),
+                default_repo: None,
+                default_session_registered: false,
+            })),
         });
         Self {
             tool_router: Self::tool_router(),
@@ -136,13 +173,19 @@ impl GaryServer {
         }
     }
 
-    async fn run_with_store<F, R>(&self, f: F) -> Result<CallToolResult, McpError>
+    async fn run_with_session<F, R>(
+        &self,
+        req_sid: Option<String>,
+        req_repo: Option<String>,
+        hint: SessionHint,
+        f: F,
+    ) -> Result<CallToolResult, McpError>
     where
         F: FnOnce(&mut Store, &str) -> anyhow::Result<R> + Send + 'static,
         R: serde::Serialize + Send + 'static,
     {
-        let store_arc = Arc::clone(&self.ctx.store);
-        let sid = self.ctx.session_id.clone();
+        let state_arc = Arc::clone(&self.ctx.state);
+        let default_sid = self.ctx.default_session_id.clone();
         let initial_repo = self.ctx.initial_repo.clone();
         let pid = self.ctx.pid;
         let ppid = self.ctx.ppid;
@@ -155,27 +198,106 @@ impl GaryServer {
             .unwrap_or_else(|_| ("unknown".to_string(), "0".to_string()));
 
         let res = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<String>> {
-            let mut guard = store_arc
+            let mut state = state_arc
                 .lock()
-                .map_err(|_| anyhow::anyhow!("store mutex poisoned"))?;
-            if guard.is_none()
-                && let Ok(s) = open_and_create_session(
-                    &initial_repo,
-                    &sid,
-                    &client_name,
-                    &client_version,
-                    pid,
-                    ppid,
-                    proc_start_time,
-                )
-            {
-                *guard = Some(s);
-            }
-            let Some(store) = guard.as_mut() else {
-                return Ok(None);
+                .map_err(|_| anyhow::anyhow!("MCP state mutex poisoned"))?;
+
+            let req_sid = normalize_opt(req_sid);
+            let req_repo = normalize_opt(req_repo);
+
+            let (repo_root, resolved_sid) = if let Some(explicit_sid) = req_sid {
+                let root = if let Some(rp) = req_repo {
+                    resolve_explicit_repo(&mut state, &rp)?
+                } else if let Some(mapped) = state.session_repos.get(&explicit_sid).cloned() {
+                    mapped
+                } else if let Some(def) = state.default_repo.clone() {
+                    def
+                } else if let Ok(r) = ensure_store_in_state(&mut state, &initial_repo) {
+                    r
+                } else {
+                    return Ok(None);
+                };
+
+                if let Some(store) = state.stores.get(&root)
+                    && sessions::get_session(&store.conn, &explicit_sid)?.is_some()
+                {
+                    state
+                        .session_repos
+                        .entry(explicit_sid.clone())
+                        .or_insert_with(|| root.clone());
+                }
+                (root, explicit_sid)
+            } else {
+                let root = if let Some(rp) = req_repo {
+                    resolve_explicit_repo(&mut state, &rp)?
+                } else if let Some(def) = state.default_repo.clone() {
+                    def
+                } else if let Ok(r) = ensure_store_in_state(&mut state, &initial_repo) {
+                    if let Some(store) = state.stores.get_mut(&r)
+                        && sessions::get_session(&store.conn, &default_sid)?.is_none()
+                    {
+                        let _ = sessions::create_session(
+                            store,
+                            &default_sid,
+                            &client_name,
+                            &client_version,
+                            pid,
+                            ppid,
+                            proc_start_time,
+                        );
+                    }
+                    state
+                        .session_repos
+                        .insert(default_sid.clone(), r.clone());
+                    state.default_repo = Some(r.clone());
+                    r
+                } else {
+                    return Ok(None);
+                };
+
+                let mut owned_sids: Vec<String> = state
+                    .session_repos
+                    .iter()
+                    .filter_map(|(sid, r)| if r == &root { Some(sid.clone()) } else { None })
+                    .collect();
+                owned_sids.sort();
+
+                let picked = if owned_sids.is_empty() {
+                    if let Some(store) = state.stores.get_mut(&root)
+                        && sessions::get_session(&store.conn, &default_sid)?.is_none()
+                    {
+                        let _ = sessions::create_session(
+                            store,
+                            &default_sid,
+                            &client_name,
+                            &client_version,
+                            pid,
+                            ppid,
+                            proc_start_time,
+                        );
+                    }
+                    state
+                        .session_repos
+                        .insert(default_sid.clone(), root.clone());
+                    default_sid
+                } else if owned_sids.len() == 1 {
+                    owned_sids.remove(0)
+                } else {
+                    let store = state
+                        .stores
+                        .get(&root)
+                        .ok_or_else(|| anyhow::anyhow!("store missing for {}", root.display()))?;
+                    disambiguate_shared_session(store, &owned_sids, hint)?
+                };
+                (root, picked)
             };
-            let _ = sessions::touch(store, &sid);
-            let out = f(store, &sid)?;
+
+            let store = state
+                .stores
+                .get_mut(&repo_root)
+                .ok_or_else(|| anyhow::anyhow!("store missing for {}", repo_root.display()))?;
+            let _ = sessions::touch(store, &resolved_sid);
+            let out = f(store, &resolved_sid)?;
             let json = serde_json::to_string(&out)?;
             Ok(Some(json))
         })
@@ -191,13 +313,13 @@ impl GaryServer {
         }
     }
 
-    #[tool(description = "Register this MCP session as mastermind (acquires exclusive lease) or worker, record its model, and optionally bind/switch to repo_path.")]
+    #[tool(description = "Register this conversation as mastermind (exclusive lease) or worker and bind to repo_path. Always returns a unique session_id to pass to subsequent tools when sharing one MCP process.")]
     async fn register_session(
         &self,
         Parameters(p): Parameters<RegisterSessionParams>,
     ) -> Result<CallToolResult, McpError> {
-        let store_arc = Arc::clone(&self.ctx.store);
-        let sid = self.ctx.session_id.clone();
+        let state_arc = Arc::clone(&self.ctx.state);
+        let default_sid = self.ctx.default_session_id.clone();
         let initial_repo = self.ctx.initial_repo.clone();
         let pid = self.ctx.pid;
         let ppid = self.ctx.ppid;
@@ -210,63 +332,138 @@ impl GaryServer {
             .unwrap_or_else(|_| ("unknown".to_string(), "0".to_string()));
 
         let res = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<String>> {
-            let mut guard = store_arc
+            let mut state = state_arc
                 .lock()
-                .map_err(|_| anyhow::anyhow!("store mutex poisoned"))?;
+                .map_err(|_| anyhow::anyhow!("MCP state mutex poisoned"))?;
 
-            if let Some(rp) = p.repo_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                let target_root = paths::resolve_repo_root(Path::new(rp)).map_err(|_| {
-                    anyhow::anyhow!(
-                        "could not resolve git repository at '{rp}'; ensure the directory is a git repo (run `git init`)"
-                    )
+            let req_sid = normalize_opt(p.session_id);
+            let req_repo = normalize_opt(p.repo_path);
+
+            let target_root = if let Some(rp) = req_repo {
+                resolve_explicit_repo(&mut state, &rp)?
+            } else if let Some(ref explicit_sid) = req_sid
+                && let Some(mapped) = state.session_repos.get(explicit_sid).cloned()
+            {
+                mapped
+            } else if let Some(def) = state.default_repo.clone() {
+                def
+            } else if let Ok(r) = ensure_store_in_state(&mut state, &initial_repo) {
+                r
+            } else {
+                return Ok(None);
+            };
+
+            let (sid, created_fresh_row) = if let Some(explicit_sid) = req_sid {
+                let store = state.stores.get_mut(&target_root).ok_or_else(|| {
+                    anyhow::anyhow!("store missing for {}", target_root.display())
                 })?;
-
-                let need_replace = match guard.as_ref() {
-                    Some(existing) => existing.paths.root != target_root,
-                    None => true,
-                };
-                if need_replace {
-                    if let Some(old_store) = guard.as_mut() {
-                        let _ = sessions::disconnect(old_store, &sid);
-                    }
-                    let new_store = open_and_create_session(
-                        &target_root,
-                        &sid,
+                let created = if sessions::get_session(&store.conn, &explicit_sid)?.is_none() {
+                    sessions::create_session(
+                        store,
+                        &explicit_sid,
                         &client_name,
                         &client_version,
                         pid,
                         ppid,
                         proc_start_time,
                     )?;
-                    *guard = Some(new_store);
+                    true
+                } else {
+                    false
+                };
+                (explicit_sid, created)
+            } else if !state.default_session_registered {
+                if let Some(prev_root) = state.session_repos.get(&default_sid).cloned()
+                    && prev_root != target_root
+                    && let Some(old_store) = state.stores.get_mut(&prev_root)
+                {
+                    let _ = old_store.conn.execute(
+                        "DELETE FROM sessions WHERE session_id = ?1 AND role = 'unassigned'",
+                        [&default_sid],
+                    );
                 }
-            } else if guard.is_none()
-                && let Ok(s) = open_and_create_session(
-                    &initial_repo,
-                    &sid,
+                let store = state.stores.get_mut(&target_root).ok_or_else(|| {
+                    anyhow::anyhow!("store missing for {}", target_root.display())
+                })?;
+                if sessions::get_session(&store.conn, &default_sid)?.is_none() {
+                    sessions::create_session(
+                        store,
+                        &default_sid,
+                        &client_name,
+                        &client_version,
+                        pid,
+                        ppid,
+                        proc_start_time,
+                    )?;
+                }
+                (default_sid.clone(), false)
+            } else {
+                // Another conversation on this shared MCP process is registering:
+                // allocate a brand-new session_id instead of overwriting the existing session!
+                let fresh_sid = uuid::Uuid::new_v4().to_string();
+                let store = state.stores.get_mut(&target_root).ok_or_else(|| {
+                    anyhow::anyhow!("store missing for {}", target_root.display())
+                })?;
+                sessions::create_session(
+                    store,
+                    &fresh_sid,
                     &client_name,
                     &client_version,
                     pid,
                     ppid,
                     proc_start_time,
-                )
-            {
-                *guard = Some(s);
-            }
-
-            let Some(store) = guard.as_mut() else {
-                return Ok(None);
+                )?;
+                (fresh_sid, true)
             };
-            let role: Role = p.role.parse()?;
-            let rec = sessions::register(
-                store,
-                &sid,
-                role,
-                &p.model,
-                p.force_takeover.unwrap_or(false),
-            )?;
-            let json = serde_json::to_string(&rec)?;
-            Ok(Some(json))
+
+            let role: Role = match p.role.parse() {
+                Ok(r) => r,
+                Err(e) => {
+                    if created_fresh_row && let Some(store) = state.stores.get_mut(&target_root) {
+                        let _ = store.conn.execute(
+                            "DELETE FROM sessions WHERE session_id = ?1 AND role = 'unassigned'",
+                            [&sid],
+                        );
+                    }
+                    return Err(e);
+                }
+            };
+
+            let reg_res = {
+                let store = state.stores.get_mut(&target_root).ok_or_else(|| {
+                    anyhow::anyhow!("store missing for {}", target_root.display())
+                })?;
+                sessions::register(
+                    store,
+                    &sid,
+                    role,
+                    &p.model,
+                    p.force_takeover.unwrap_or(false),
+                )
+            };
+
+            match reg_res {
+                Ok(rec) => {
+                    state.session_repos.insert(sid.clone(), target_root.clone());
+                    if state.default_repo.is_none() {
+                        state.default_repo = Some(target_root);
+                    }
+                    if sid == default_sid {
+                        state.default_session_registered = true;
+                    }
+                    let json = serde_json::to_string(&rec)?;
+                    Ok(Some(json))
+                }
+                Err(e) => {
+                    if created_fresh_row && let Some(store) = state.stores.get_mut(&target_root) {
+                        let _ = store.conn.execute(
+                            "DELETE FROM sessions WHERE session_id = ?1 AND role = 'unassigned'",
+                            [&sid],
+                        );
+                    }
+                    Err(e)
+                }
+            }
         })
         .await
         .map_err(|e| McpError::internal_error(format!("worker join error: {e}"), None))?;
@@ -285,7 +482,7 @@ impl GaryServer {
         &self,
         Parameters(p): Parameters<QueryGraphParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.run_with_store(move |store, _sid| {
+        self.run_with_session(p.session_id, p.repo_path, SessionHint::Any, move |store, _sid| {
             let _ = graph::ensure_fresh(store, 30_000);
             let depth = p.depth.unwrap_or(1).clamp(1, 2);
             graph::query::query_graph(&store.conn, &p.target, depth)
@@ -296,9 +493,10 @@ impl GaryServer {
     #[tool(description = "Mastermind only: return compressed delta of task changes, failures, orphans, review queue, dirty modules, and locks since last sync.")]
     async fn sync_state(
         &self,
-        Parameters(_p): Parameters<SyncStateParams>,
+        Parameters(p): Parameters<SyncStateParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.run_with_store(tasks::sync_state).await
+        self.run_with_session(p.session_id, None, SessionHint::Mastermind, tasks::sync_state)
+            .await
     }
 
     #[tool(description = "Mastermind only: create/update DAG tasks, dependencies, acceptance criteria, and acquire module locks.")]
@@ -306,7 +504,7 @@ impl GaryServer {
         &self,
         Parameters(p): Parameters<PlanTasksParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.run_with_store(move |store, sid| {
+        self.run_with_session(p.session_id, None, SessionHint::Mastermind, move |store, sid| {
             let task_inputs = p
                 .tasks
                 .into_iter()
@@ -341,9 +539,13 @@ impl GaryServer {
         &self,
         Parameters(p): Parameters<ClaimTaskParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.run_with_store(move |store, sid| {
-            tasks::claim_task(store, sid, p.task_id.as_deref())
-        })
+        let task_hint = p.task_id.clone();
+        self.run_with_session(
+            p.session_id,
+            None,
+            SessionHint::Worker { task_id: task_hint },
+            move |store, sid| tasks::claim_task(store, sid, p.task_id.as_deref()),
+        )
         .await
     }
 
@@ -352,18 +554,24 @@ impl GaryServer {
         &self,
         Parameters(p): Parameters<LogCheckpointParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.run_with_store(move |store, sid| {
-            let aid = tasks::log_checkpoint(
-                store,
-                sid,
-                &p.task_id,
-                &p.outcome,
-                &p.summary,
-                p.error_log.as_deref(),
-                p.rejected_approach.as_deref(),
-            )?;
-            Ok(serde_json::json!({ "attempt_id": aid, "task_id": p.task_id, "outcome": p.outcome }))
-        })
+        let task_hint = Some(p.task_id.clone());
+        self.run_with_session(
+            p.session_id,
+            None,
+            SessionHint::Worker { task_id: task_hint },
+            move |store, sid| {
+                let aid = tasks::log_checkpoint(
+                    store,
+                    sid,
+                    &p.task_id,
+                    &p.outcome,
+                    &p.summary,
+                    p.error_log.as_deref(),
+                    p.rejected_approach.as_deref(),
+                )?;
+                Ok(serde_json::json!({ "attempt_id": aid, "task_id": p.task_id, "outcome": p.outcome }))
+            },
+        )
         .await
     }
 
@@ -372,8 +580,16 @@ impl GaryServer {
         &self,
         Parameters(p): Parameters<SubmitOrReviewParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.run_with_store(move |store, sid| {
-            match p.action.trim().to_ascii_lowercase().as_str() {
+        let action_norm = p.action.trim().to_ascii_lowercase();
+        let hint = match action_norm.as_str() {
+            "submit" => SessionHint::Worker {
+                task_id: Some(p.task_id.clone()),
+            },
+            "approve" | "reject" => SessionHint::Mastermind,
+            _ => SessionHint::Any,
+        };
+        self.run_with_session(p.session_id, None, hint, move |store, sid| {
+            match action_norm.as_str() {
                 "submit" => tasks::submit(store, sid, &p.task_id, p.notes.as_deref()),
                 "approve" => tasks::approve(store, Some(sid), &p.task_id, p.notes.as_deref()),
                 "reject" => tasks::reject(
@@ -397,9 +613,10 @@ impl ServerHandler for GaryServer {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("gary", env!("CARGO_PKG_VERSION")))
             .with_instructions(
-                "G.A.R.Y. Air-Traffic Control MCP server. First call register_session(role, model). \
-                 Mastermind uses query_graph, plan_tasks, sync_state, submit_or_review(approve|reject). \
-                 Workers use claim_task, query_graph, log_checkpoint, submit_or_review(submit).",
+                "G.A.R.Y. Air-Traffic Control MCP server. First call register_session(role, model, repo_path?) \
+                 and save the returned session_id — pass session_id on subsequent tool calls so multiple conversations \
+                 sharing one MCP server stay isolated. Mastermind uses query_graph, plan_tasks, sync_state, \
+                 submit_or_review(approve|reject). Workers use claim_task, query_graph, log_checkpoint, submit_or_review(submit).",
             )
     }
 
@@ -417,8 +634,8 @@ impl ServerHandler for GaryServer {
         }
 
         let repo = self.ctx.initial_repo.clone();
-        let store_arc = Arc::clone(&self.ctx.store);
-        let sid = self.ctx.session_id.clone();
+        let state_arc = Arc::clone(&self.ctx.state);
+        let sid = self.ctx.default_session_id.clone();
         let pid = self.ctx.pid;
         let ppid = self.ctx.ppid;
         let proc_start_time = self.ctx.proc_start_time;
@@ -426,7 +643,7 @@ impl ServerHandler for GaryServer {
         let _ = tokio::task::spawn_blocking(move || {
             init_store_and_session(
                 &repo,
-                &store_arc,
+                &state_arc,
                 &sid,
                 &client_name,
                 &client_version,
@@ -444,9 +661,9 @@ impl ServerHandler for GaryServer {
     async fn on_initialized(&self, context: NotificationContext<RoleServer>) {
         let already_resolved = self
             .ctx
-            .store
+            .state
             .lock()
-            .map(|g| g.is_some())
+            .map(|g| g.default_repo.is_some())
             .unwrap_or(false);
         if already_resolved {
             return;
@@ -455,8 +672,8 @@ impl ServerHandler for GaryServer {
         if let Ok(roots_res) = context.peer.list_roots().await {
             for root in roots_res.roots {
                 if let Some(path) = file_uri_to_path(&root.uri) {
-                    let store_arc = Arc::clone(&self.ctx.store);
-                    let sid = self.ctx.session_id.clone();
+                    let state_arc = Arc::clone(&self.ctx.state);
+                    let sid = self.ctx.default_session_id.clone();
                     let pid = self.ctx.pid;
                     let ppid = self.ctx.ppid;
                     let proc_start_time = self.ctx.proc_start_time;
@@ -470,7 +687,7 @@ impl ServerHandler for GaryServer {
                     let resolved = tokio::task::spawn_blocking(move || {
                         init_store_and_session(
                             &path,
-                            &store_arc,
+                            &state_arc,
                             &sid,
                             &client_name,
                             &client_version,
@@ -491,45 +708,115 @@ impl ServerHandler for GaryServer {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn open_and_create_session(
-    start: &Path,
-    session_id: &str,
-    client_name: &str,
-    client_version: &str,
-    pid: u32,
-    ppid: u32,
-    proc_start_time: Option<u64>,
-) -> anyhow::Result<Store> {
-    let mut store = match Store::open(start) {
-        Ok(s) => s,
+fn normalize_opt(opt: Option<String>) -> Option<String> {
+    opt.and_then(|s| {
+        let t = s.trim();
+        if t.is_empty() {
+            None
+        } else {
+            Some(t.to_string())
+        }
+    })
+}
+
+fn open_repo_store(start: &Path) -> anyhow::Result<Store> {
+    match Store::open(start) {
+        Ok(s) => Ok(s),
         Err(_) => {
             paths::resolve_repo_root(start)?;
             let mut s = Store::init(start, StoreMode::Global)?;
             let _ = graph::indexer::index_repo(&mut s, true);
-            s
+            Ok(s)
         }
-    };
-
-    if let Err(e) = sessions::create_session(
-        &mut store,
-        session_id,
-        client_name,
-        client_version,
-        pid,
-        ppid,
-        proc_start_time,
-    ) {
-        tracing::warn!("failed to create session row: {e:#}");
     }
+}
 
-    Ok(store)
+fn ensure_store_in_state(state: &mut McpState, start: &Path) -> anyhow::Result<PathBuf> {
+    let root = paths::resolve_repo_root(start)?;
+    if state.stores.contains_key(&root) {
+        return Ok(root);
+    }
+    let store = open_repo_store(&root)?;
+    let canon = store.paths.root.clone();
+    state.stores.insert(canon.clone(), store);
+    Ok(canon)
+}
+
+fn resolve_explicit_repo(state: &mut McpState, repo_path: &str) -> anyhow::Result<PathBuf> {
+    let target_root = paths::resolve_repo_root(Path::new(repo_path)).map_err(|_| {
+        anyhow::anyhow!(
+            "could not resolve git repository at '{repo_path}'; ensure the directory is a git repo (run `git init`)"
+        )
+    })?;
+    ensure_store_in_state(state, &target_root)
+}
+
+fn disambiguate_shared_session(
+    store: &Store,
+    owned_sids: &[String],
+    hint: SessionHint,
+) -> anyhow::Result<String> {
+    match hint {
+        SessionHint::Any => {
+            for sid in owned_sids {
+                if let Ok(Some(sess)) = sessions::get_session(&store.conn, sid)
+                    && sess.status != "disconnected"
+                {
+                    return Ok(sid.clone());
+                }
+            }
+            Ok(owned_sids[0].clone())
+        }
+        SessionHint::Mastermind => {
+            let mut matches = Vec::new();
+            for sid in owned_sids {
+                if let Ok(Some(sess)) = sessions::get_session(&store.conn, sid)
+                    && sess.role == Role::Mastermind
+                    && sess.status != "disconnected"
+                {
+                    matches.push(sid.clone());
+                }
+            }
+            if matches.len() == 1 {
+                Ok(matches.remove(0))
+            } else {
+                anyhow::bail!(
+                    "multiple sessions share this gary MCP server; pass session_id=\"<your-session-id>\" returned by register_session"
+                );
+            }
+        }
+        SessionHint::Worker { task_id } => {
+            if let Some(tid) = task_id
+                && let Ok(Some(task)) = brief::get_task(&store.conn, &tid)
+                && let Some(owner) = task.assigned_session_id
+                && owned_sids.contains(&owner)
+            {
+                return Ok(owner);
+            }
+            let mut matches = Vec::new();
+            for sid in owned_sids {
+                if let Ok(Some(sess)) = sessions::get_session(&store.conn, sid)
+                    && sess.role == Role::Worker
+                    && sess.status != "disconnected"
+                {
+                    matches.push(sid.clone());
+                }
+            }
+            if matches.len() == 1 {
+                Ok(matches.remove(0))
+            } else {
+                anyhow::bail!(
+                    "multiple worker sessions share this gary MCP server; pass session_id=\"<your-session-id>\" returned by register_session"
+                );
+            }
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn init_store_and_session(
     start: &Path,
-    store_arc: &Arc<Mutex<Option<Store>>>,
+    state_arc: &Arc<Mutex<McpState>>,
     session_id: &str,
     client_name: &str,
     client_version: &str,
@@ -537,28 +824,38 @@ fn init_store_and_session(
     ppid: u32,
     proc_start_time: Option<u64>,
 ) -> bool {
-    match open_and_create_session(
-        start,
-        session_id,
-        client_name,
-        client_version,
-        pid,
-        ppid,
-        proc_start_time,
-    ) {
-        Ok(store) => {
-            if let Ok(mut guard) = store_arc.lock() {
-                *guard = Some(store);
-                true
-            } else {
-                false
-            }
-        }
+    let mut state = match state_arc.lock() {
+        Ok(g) => g,
+        Err(_) => return false,
+    };
+    let root = match ensure_store_in_state(&mut state, start) {
+        Ok(r) => r,
         Err(e) => {
             tracing::debug!("init_store_and_session skipped for {}: {e:#}", start.display());
-            false
+            return false;
         }
+    };
+    if let Some(store) = state.stores.get_mut(&root)
+        && sessions::get_session(&store.conn, session_id).ok().flatten().is_none()
+        && let Err(e) = sessions::create_session(
+            store,
+            session_id,
+            client_name,
+            client_version,
+            pid,
+            ppid,
+            proc_start_time,
+        )
+    {
+        tracing::warn!("failed to create session row: {e:#}");
     }
+    state
+        .session_repos
+        .insert(session_id.to_string(), root.clone());
+    if state.default_repo.is_none() {
+        state.default_repo = Some(root);
+    }
+    true
 }
 
 fn file_uri_to_path(uri: &str) -> Option<PathBuf> {
@@ -591,11 +888,10 @@ fn current_ppid() -> u32 {
     }
 }
 
-/// Run the stdio JSON-RPC MCP server until EOF, then disconnect the session cleanly.
+/// Run the stdio JSON-RPC MCP server until EOF, then disconnect all owned sessions cleanly.
 pub async fn serve(initial_repo: PathBuf) -> anyhow::Result<()> {
     let server = GaryServer::new(initial_repo);
-    let store_arc = Arc::clone(&server.ctx.store);
-    let sid = server.ctx.session_id.clone();
+    let state_arc = Arc::clone(&server.ctx.state);
 
     let service = server
         .serve(rmcp::transport::stdio())
@@ -604,10 +900,17 @@ pub async fn serve(initial_repo: PathBuf) -> anyhow::Result<()> {
     let _quit = service.waiting().await?;
 
     let _ = tokio::task::spawn_blocking(move || {
-        if let Ok(mut guard) = store_arc.lock()
-            && let Some(store) = guard.as_mut()
-        {
-            let _ = sessions::disconnect(store, &sid);
+        if let Ok(mut state) = state_arc.lock() {
+            let pairs: Vec<(String, PathBuf)> = state
+                .session_repos
+                .iter()
+                .map(|(s, r)| (s.clone(), r.clone()))
+                .collect();
+            for (sid, root) in pairs {
+                if let Some(store) = state.stores.get_mut(&root) {
+                    let _ = sessions::disconnect(store, &sid);
+                }
+            }
         }
     })
     .await;

@@ -27,11 +27,11 @@ Follow this specification literally. Do **not** guess tool names, edit outside y
 
 | Tool | Exact Arguments | Purpose & Constraints |
 | :--- | :--- | :--- |
-| `register_session` | `role`: `"worker"` (required)<br>`model`: exact model string (required)<br>`repo_path`: absolute workspace path (recommended; always pass!) | Registers this session as a worker with your model name and binds to `repo_path`. Call first. |
-| `claim_task` | `task_id`: string (optional) | Claims the requested task or highest-priority unblocked `ready`/`orphaned` task, provisions `worktree_path` on branch `gary/<task_id>`, and returns `task`, `graph_slices`, `locks`, and full `attempts` history. Idempotent if you already hold an `in_progress` task. |
-| `query_graph` | `target`: file path, suffix, or symbol name (required)<br>`depth`: `1` (default) or `2` | Queries callers, callees, imports, coupling, and active locks around any symbol or file before/during edits. |
-| `log_checkpoint` | `task_id`: string (required)<br>`outcome`: `"checkpoint"`, `"failed"`, or `"abandoned"` (required)<br>`summary`: string (required)<br>`error_log`: string (optional)<br>`rejected_approach`: string (optional) | Records progress, test failures, or dead ends into the forensic ledger. `"abandoned"` resets the task to `ready` while preserving the worktree for the next model. |
-| `submit_or_review` | `task_id`: string (required)<br>`action`: `"submit"` (required)<br>`notes`: string (optional) | Auto-commits dirty edits in `worktree_path` (running the pre-commit lock hook) and moves the task to `review`. |
+| `register_session` | `role`: `"worker"` (required)<br>`model`: exact model string (required)<br>`repo_path`: absolute workspace path (recommended; always pass!)<br>`session_id`: optional existing ID to re-register | Registers this conversation as a distinct worker session, binds to `repo_path`, and returns a unique `session_id`. Save it and pass `session_id` on all subsequent calls! |
+| `claim_task` | `task_id`: string (optional)<br>`session_id`: string (recommended; required when multiple workers share one MCP server) | Claims the requested task or highest-priority unblocked `ready`/`orphaned` task, provisions `worktree_path` on branch `gary/<task_id>`, and returns `task`, `graph_slices`, `locks`, and full `attempts` history. Idempotent if your `session_id` already holds an `in_progress` task. |
+| `query_graph` | `target`: file path, suffix, or symbol name (required)<br>`depth`: `1` (default) or `2`<br>`session_id`: optional<br>`repo_path`: optional | Queries callers, callees, imports, coupling, and active locks around any symbol or file before/during edits. |
+| `log_checkpoint` | `task_id`: string (required)<br>`outcome`: `"checkpoint"`, `"failed"`, or `"abandoned"` (required)<br>`summary`: string (required)<br>`error_log`: string (optional)<br>`rejected_approach`: string (optional)<br>`session_id`: string (recommended) | Records progress, test failures, or dead ends into the forensic ledger. `"abandoned"` resets the task to `ready` while preserving the worktree for the next model. |
+| `submit_or_review` | `task_id`: string (required)<br>`action`: `"submit"` (required)<br>`notes`: string (optional)<br>`session_id`: string (recommended) | Auto-commits dirty edits in `worktree_path` (running the pre-commit lock hook) and moves the task to `review`. |
 
 ---
 
@@ -39,8 +39,8 @@ Follow this specification literally. Do **not** guess tool names, edit outside y
 
 ### Phase 1: Register & Claim (Starter Prompt Flow)
 1. If the user pasted a **Starter Prompt**, read its `repo_path`, `task_id`, verification command, and locked modules carefully.
-2. Immediately call `register_session(role="worker", model="<your-actual-model-id>", repo_path="<workspace-absolute-path>")`. Always pass `repo_path` so global IDE MCP servers bind to the exact workspace.
-3. Call `claim_task(task_id="<id>")` if a specific `task_id` was given in the Starter Prompt, or `claim_task()` to claim the highest-priority unblocked ready/orphaned task.
+2. Immediately call `register_session(role="worker", model="<your-actual-model-id>", repo_path="<workspace-absolute-path>")` and **save the returned `session_id`**. Always pass `repo_path` on `register_session` and pass `session_id="<your-session-id>"` on `claim_task`, `query_graph`, `log_checkpoint`, and `submit_or_review` so parallel workers sharing one IDE MCP server stay isolated.
+3. Call `claim_task(task_id="<id>", session_id="<your-session-id>")` if a specific `task_id` was given in the Starter Prompt, or `claim_task(session_id="<your-session-id>")` to claim the highest-priority unblocked ready/orphaned task.
 4. If `claim_task()` returns an error saying no unblocked ready/orphaned tasks are available (or dependencies are not `done` yet), **stop** and report that to the user.
 
 ### Phase 2: Mandatory Pre-Edit Forensic Review
@@ -66,7 +66,7 @@ If tests fail, an approach hits a dead end, or you get stuck:
 
 ### Phase 5: Submit & Loop
 1. Confirm `git status` inside `worktree_path` has no unintended files or locked-module edits, and confirm tests pass after your final edit.
-2. Call `submit_or_review(task_id=..., action="submit", notes="<tests run + exact results + summary of changes>")`.
+2. Call `submit_or_review(task_id=..., action="submit", session_id="<your-session-id>", notes="<tests run + exact results + summary of changes>")`.
 3. Note: `submit` automatically stages and commits dirty changes inside `worktree_path`, triggering the pre-commit module lock hook. If the hook rejects a locked file, revert that locked file (`git reset HEAD <file> && git checkout -- <file>`) and resubmit only if your task still passes without touching it; otherwise call `log_checkpoint(outcome="failed", ...)` explaining why the lock blocks the task.
 4. Once `submit` succeeds, clearly report the completed `task_id`, `branch`, and exact test results so the user can review/merge in `gary tui` Gate or ask the Mastermind to validate. Claim the next ready task only if the user asked you to continue looping.
 
