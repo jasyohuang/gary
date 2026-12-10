@@ -1,0 +1,249 @@
+# G.A.R.Y. CLI Reference
+
+Verified against `src/cli/*.rs`, `src/logging.rs`, `src/store/paths.rs`, and `src/tui/theme.rs`.
+
+## Synopsis
+
+```text
+gary [GLOBAL OPTIONS] [COMMAND]
+```
+
+Running `gary` with no subcommand prints CLI help and exits with code `0`.
+
+---
+
+## Global Options
+
+| Flag | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--repo <PATH>` | `PathBuf` | `.` | Path to target git repository (global flag; accepted before or after the subcommand). |
+| `--credits` | `bool` | `false` | Print third-party attributions and license notices (`THIRD_PARTY_NOTICES`), then exit `0`. |
+| `-h`, `--help` | — | — | Print help (short or long, including snail banner and environment overrides). |
+| `-V`, `--version` | — | — | Print `gary` package version. |
+
+---
+
+## Retro Single-Dash Aliases
+
+Before `clap` parses arguments, `rewrite_retro_args` rewrites `argv[1]` when it matches a legacy single-dash flag:
+
+| Legacy Alias (`argv[1]`) | Rewritten Subcommand |
+| :--- | :--- |
+| `-init` | `init` |
+| `-ask` | `ask` |
+| `-rethink` | `rethink` |
+
+Only `argv[1]` is rewritten; subsequent flags (for example `gary -ask --json "tasks"`) are passed through to the subcommand unchanged.
+
+---
+
+## Commands
+
+### `gary init`
+
+Initialize G.A.R.Y. state (`state.db`), install the git pre-commit lock hook, build the initial CodeGraph index, and optionally run the interactive workflow onboarding wizard.
+
+| Flag | Short | Type | Default | Conflicts With | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `--local` | — | `bool` | `false` | `--global` | Store state locally in `./.gary/` (adds `/.gary/` to `.gitignore`). |
+| `--global` | — | `bool` | `false` | `--local` | Store state centrally under OS app data (zero repo footprint; default in non-interactive mode). |
+| `--no-index` | — | `bool` | `false` | — | Skip running the initial CodeGraph index (`index_repo(..., true)`). |
+| `--yes` | `-y` | `bool` | `false` | `--interactive` | Skip interactive storage-mode and workflow onboarding prompts. |
+| `--interactive` | — | `bool` | `false` | `--yes` | Force interactive storage-mode and workflow onboarding prompts even when stdin is not a TTY. |
+
+**Interactive detection:** `interactive = args.interactive || (stdin.is_terminal() && !args.yes)`. When neither `--local` nor `--global` is passed and `interactive` is `true`, `gary init` prompts `[1] Global app data` vs `[2] Local ./.gary/`.
+
+---
+
+### `gary index`
+
+Build or refresh the tree-sitter CodeGraph index in `state.db`.
+
+| Flag | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--full` | `bool` | `false` | Rebuild the entire CodeGraph from scratch instead of incremental refresh. |
+
+---
+
+### `gary ask`
+
+Deterministic, zero-token lookup against CodeGraph and the task ledger. Automatically refreshes stale CodeGraph state (`ensure_fresh` with a `30_000` ms threshold) before routing the query.
+
+```text
+gary ask [OPTIONS] <QUERY>...
+```
+
+#### Arguments & Flags
+
+| Argument / Flag | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `<QUERY>...` | `Vec<String>` | **Required** | Query tokens joined with single spaces (e.g., `"callers of foo"`, `impact bar`, `brief T001`). |
+| `--copy` | `bool` | `false` | Copy the formatted output (text or JSON) to the system clipboard (OSC 52 / OS clipboard). |
+| `--json` | `bool` | `false` | Output pretty-printed JSON (`serde_json::to_string_pretty`) instead of human-readable text/Markdown. |
+
+#### Query Patterns (`route_query`)
+
+Prefix and keyword matching is case-insensitive (`to_ascii_lowercase()`); trailing targets are trimmed and must be non-empty for prefix routes (empty targets fall through to FTS5 search).
+
+| Query Pattern | Route | Underlying Action | Default Text Output | `--json` Payload |
+| :--- | :--- | :--- | :--- | :--- |
+| `callers of <target>`<br>`who calls <target>` | `Callers` | `query_graph(target, depth=1)` | Matches, hop-1 `Callers`, and `Active Locks` | `GraphSlice` |
+| `callees of <target>`<br>`what does <target>` (optional trailing ` call` or ` call?` stripped) | `Callees` | `query_graph(target, depth=1)` | Matches, hop-1 `Callees`, and `Active Locks` | `GraphSlice` |
+| `impact <target>`<br>`blast <target>` | `Impact` | `query_graph(target, depth=2)` | Full 2-hop slice (`Matches`, hop-1 & hop-2 `Callers`/`Callees`/`Imported by`, `Imports`, `Active Locks`) | `GraphSlice` (with `hop2`) |
+| `deps <target>`<br>`imports <target>` | `Deps` | `query_graph(target, depth=1)` | Matches, `Imports`, `Imported by`, and `Active Locks` | `GraphSlice` |
+| `locks`<br>`locks on <path>`<br>`locks <path>` | `Locks` | `list_active_locks(filter)` | List of active locks (filtered by path/prefix when given) | `Vec<ActiveLockInfo>` |
+| `tasks`<br>`status` | `Tasks` | `list_tasks` | `task_id [status] (p=priority) title` lines | `Vec<TaskRecord>` |
+| `waves` | `Waves` | `compute_execution_waves` | Topological waves labeled `[PARALLEL]` or `[SERIAL]` with dependencies | `Vec<ExecutionWave>` |
+| `prompts` | `Prompts` | `build_all_starter_prompts` | All non-done tasks' Starter Prompts ordered by `(wave, !can_start_now)` | `Vec<StarterPrompt>` |
+| `prompt <ID>` | `Prompt` | `build_starter_prompt(ID)` | Copy-paste-ready Worker Starter Prompt text for `<ID>` | `StarterPrompt` |
+| `task <ID>` | `Task` | `get_task(ID)` + `list_attempts(ID)` | Single task summary (status, priority, attempt count, modules, deps, spec) | `{ "task": TaskRecord, "attempts": Vec<AttemptRecord> }` |
+| `brief <ID>`<br>`handoff <ID>` | `Brief` | `handoff_brief(ID)` | Full `HandoffBrief` Markdown (spec, criteria, locks, attempts ledger, CodeGraph context) | `HandoffBrief` |
+| Any other query | `Fts` (fallback) | `fts_search(query, 50)` | Up to 50 matching symbols (`[kind] symbol (file:start-end)`) | `Vec<SymbolMatch>` |
+
+> **Target resolution in `query_graph`:** Targets are resolved in order: (1) exact `file_path`, (2) path suffix `%/<target>`, (3) exact `symbol_name`, (4) FTS5 prefix match (capped at 50 matches).
+
+---
+
+### `gary rethink`
+
+Freeze a stalled task attempt: capture the worktree diff and last failed `error_log` into the `attempts` ledger (`outcome = 'abandoned'`), stash dirty edits cleanly (`git stash`), and reset the task status to `'ready'`.
+
+| Flag | Short | Type | Default | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `--task <ID>` | — | `Option<String>` | `None` | Task ID to rethink. When omitted, selects the single active (`in_progress` or `orphaned`) task; errors if 0 or multiple active tasks exist. |
+| `--note <TEXT>` | — | `Option<String>` | `"stalled approach reset via gary rethink"` | Reason or note describing why this approach is being abandoned (recorded in `summary` and `rejected_approach`). |
+| `--yes` | `-y` | `bool` | `false` | Skip interactive `[y/N]` confirmation prompt on stderr. |
+
+---
+
+### `gary config`
+
+View or edit project workflow preferences (`workflow_config` in `state.db` `meta` table).
+
+| Flag | Type | Default | Allowed / Notes |
+| :--- | :--- | :--- | :--- |
+| `--json` | `bool` | `false` | Output current `WorkflowConfig` as pretty-printed JSON. |
+| `--edit` | `bool` | `false` | Run the 6-question interactive workflow wizard (`run_interactive_wizard`). |
+| `--review-mode <MODE>` | `Option<String>` | `human_triggered` | `"human_triggered"` or `"auto_watch"`. |
+| `--merge-policy <POLICY>` | `Option<String>` | `tui_gate` | `"tui_gate"` or `"mastermind_approve"`. |
+| `--max-workers <N>` | `Option<usize>` | `2` | Max parallel worker sessions; clamped to `>= 1` (`1` = strictly serial). |
+| `--llms <LIST>` | `Option<Vec<String>>` | `[]` (`(any)`) | Comma-separated preferred LLM coder CLIs/models (e.g., `"Claude Code,Codex,OpenCode"`). |
+| `--test-cmd <CMD>` | `Option<String>` | `""` (`(none)`) | Default verification command workers should run inside their worktree. |
+| `--notes <TEXT>` | `Option<String>` | `""` | Extra project rules/notes injected into Starter Prompts and `sync_state()`. |
+
+---
+
+### `gary setup`
+
+Provision G.A.R.Y. MCP server entries and embedded skills (`gary-mastermind` and `gary-worker`) across supported AI coding CLIs (`claude`, `antigravity`, `opencode`, `codex`), plus install the git pre-commit hook when local repo context is available.
+
+| Flag | Type | Default | Conflicts With | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `--local` | `bool` | `false` | `--global` | Provision project-local configs and skills inside the repository. |
+| `--global` | `bool` | `true` (effective default) | `--local` | Provision user-global configs and skills. Skips CLIs not detected on the machine unless `--only` or `--remove` overrides detection behavior (in global mode, undetected CLIs are skipped when installing). |
+| `--remove` | `bool` | `false` | — | Remove G.A.R.Y. MCP entries and `gary-*` skill directories. |
+| `--only <TARGETS>` | `Vec<String>` | `[]` (all 4 CLIs) | — | Comma-separated list of CLIs: `claude`, `antigravity` (alias `agy`), `opencode`, `codex`. |
+| `--dry-run` | `bool` | `false` | — | Show planned actions without modifying any files. |
+
+#### Provisioned Targets & Paths
+
+| CLI Target | Global Config Path | Local Config Path | Global Skills Dir | Local Skills Dir | Config Key Path |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `claude` | `$HOME/.claude.json` | `<repo>/.mcp.json` | `$HOME/.claude/skills` | `<repo>/.claude/skills` | `mcpServers.gary` |
+| `antigravity` | `$HOME/.gemini/config/mcp_config.json` | `<repo>/.agents/mcp_config.json` | `$HOME/.gemini/config/skills` | `<repo>/.agents/skills` | `mcpServers.gary` |
+| `opencode` | `$HOME/.config/opencode/opencode.json` | `<repo>/.opencode/opencode.json` | `$HOME/.config/opencode/skills` | `<repo>/.opencode/skills` | `mcp.gary` |
+| `codex` | `$HOME/.codex/config.toml` | `<repo>/.codex/config.toml` | `$HOME/.codex/skills` | `<repo>/.codex/skills` | TOML (`codex`) |
+
+`$HOME` above respects `GARY_HOME_DIR` when set.
+
+---
+
+### `gary install`
+
+Install (atomically copy) the running `gary` executable onto the machine so it can be invoked from anywhere, or uninstall it.
+
+| Flag | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--dir <PATH>` | `Option<PathBuf>` | `$HOME/.local/bin` | Target directory for `gary` (or `gary.exe` on Windows). |
+| `--add-to-path` | `bool` | `false` | Append the install directory to the detected shell profile (`~/.zshrc`, `~/.bashrc`, `~/.config/fish/config.fish`, or `~/.profile`) marked with `# added by gary install`, if not already present or on `PATH`. |
+| `--uninstall` | `bool` | `false` | Remove the installed `gary` binary from `--dir` (or `$HOME/.local/bin`). |
+
+---
+
+### `gary watch`
+
+Zero-token polling listener waiting for worker submissions, failures, orphaned tasks, or completions. Runs a liveness sweep (`liveness::sweep`) every 2 seconds while polling.
+
+| Flag | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--events <LIST>` | `Vec<String>` | `review,failed,orphaned` | Comma-separated event kinds to wait for: `review`, `failed`, `orphaned`, `done`. (`failed` triggers on new `attempts` rows with outcome `failed`, `abandoned`, or `rejected`.) |
+| `--timeout <SECS>` | `Option<u64>` | `None` (wait indefinitely) | Optional timeout in seconds. Exits with code `2` if no matching events occur before elapsed time reaches `SECS`. |
+| `--interval-ms <MS>` | `u64` | `500` | Polling interval in milliseconds (clamped to a minimum of `100` ms). |
+| `--json` | `bool` | `false` | Output a pretty-printed `WatchReport` JSON object (`events`, `review_queue`, `orphaned`, `recent_failures`). On timeout, prints an empty `WatchReport` JSON object to stdout before exiting with code `2`. |
+
+---
+
+### `gary tui`
+
+Launch the passive side-pane Ratatui TUI cockpit.
+
+| Flag | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--ascii` | `bool` | `false` | Use plain ASCII borders and symbols instead of Unicode box drawing (overrides locale/env). |
+| `--reduced-motion` | `bool` | `false` | Disable idle animations and spinners (equivalent to `GARY_REDUCED_MOTION=1`). |
+| `--no-color` | `bool` | `false` | Disable colors and use `ColorMode::Mono` (equivalent to `NO_COLOR=1`). |
+
+---
+
+### `gary doctor`
+
+Verify git, store resolution, SQLite WAL mode, `PRAGMA quick_check`, liveness sweep, worktrees, pre-commit hook, and provisioned AI CLI configs/skills.
+
+| Flag | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--json` | `bool` | `false` | Output machine-readable `DoctorReport` JSON (`{ "healthy": bool, "checks": [...] }`). |
+
+Exits `0` if `report.healthy == true`, or `1` otherwise.
+
+---
+
+### `gary mcp`
+
+Run the stdio JSON-RPC MCP server until EOF, then cleanly disconnect all owned sessions. Accepts no subcommand-specific flags (uses global `--repo <PATH>` as its initial repository candidate).
+
+---
+
+### `gary hook` (Hidden Internal Command)
+
+Internal git hook entrypoint (`#[command(hide = true)]`), invoked by `.git/hooks/pre-commit` inside `gary/*` worktrees.
+
+| Subcommand | Description |
+| :--- | :--- |
+| `gary hook pre-commit` | Checks `git diff --cached --name-only` when on a `gary/<task_id>` branch against active locks in `state.db`. Exits `0` if clean or not on a `gary/*` branch; prints `GARY: <file> is locked by <locked_by> (<reason>)` to stderr and exits `1` on lock violations. |
+
+---
+
+## Exit Codes
+
+| Exit Code | Meaning |
+| :--- | :--- |
+| `0` | Command succeeded (`ExitCode::SUCCESS`); `--credits` printed; no subcommand given (help printed); `gary watch` detected a matching event; `gary doctor` reported `healthy: true`; `gary hook pre-commit` found no lock violations. |
+| `1` | Runtime/validation error (`anyhow::Error` printed as `error: ...` on stderr); `gary doctor` reported `healthy: false`; `gary hook pre-commit` detected a module lock violation or hook error. |
+| `2` | `gary watch --timeout <SECS>` expired with no matching events (`ExitCode::from(2)`). Also returned by `clap` for invalid CLI syntax/unknown flags. |
+
+---
+
+## Environment Variables
+
+| Variable | Component | Behavior & Values |
+| :--- | :--- | :--- |
+| `GARY_DATA_DIR` | Store / Logging / Provision | Overrides the central G.A.R.Y. data directory (holds `registry.json`, `projects/<repo_hash>/`, `logs/`, and `provisioned.json`). Ignored if unset or empty; otherwise falls back to OS app data via `directories::ProjectDirs::from("", "", "gary")`. |
+| `GARY_HOME_DIR` | `setup` / `install` / `doctor` | Overrides the user home directory used when resolving global AI CLI config/skill paths, default `~/.local/bin`, and shell RC files. Ignored if unset or empty; otherwise falls back to `directories::BaseDirs`. |
+| `GARY_LOG` | Logging (`tracing`) | `EnvFilter` directive (defaults to `warn`). Modes: `Cli` logs to `stderr`; `Tui` logs only to `<logs_dir>/tui.log`; `Mcp` always logs to `<logs_dir>/mcp.log` and adds `stderr` logging **only** when `GARY_LOG` is set (never writes to `stdout`). |
+| `NO_COLOR` | `tui` | Any non-empty value sets `ColorMode::Mono`, disabling colors. |
+| `GARY_NO_COLOR` | `tui` | G.A.R.Y.-specific alias for `NO_COLOR`; any non-empty value sets `ColorMode::Mono`. |
+| `GARY_ASCII` | `tui` | `"1"`, `"true"`, or `"yes"` (trimmed) forces plain ASCII borders and symbols. ASCII mode is also enabled automatically if the first non-empty var of `LC_ALL`, `LC_CTYPE`, `LANG` does not contain `"utf-8"` or `"utf8"`. |
+| `GARY_REDUCED_MOTION` | `tui` | `"1"`, `"true"`, or `"yes"` (trimmed) disables idle animations and spinners. |
+| `COLORTERM` / `TERM` | `tui` | Used when neither `NO_COLOR` nor `GARY_NO_COLOR` is set: `TERM=dumb` -> `Mono`; `COLORTERM` containing `truecolor` or `24bit` -> `TrueColor`; otherwise `Ansi16`. |
+| `SHELL` | `install` | Selects the shell profile for `--add-to-path`: `zsh` -> `.zshrc`, `bash` -> `.bashrc`, `fish` -> `.config/fish/config.fish`, anything else -> `.profile`. |
+| `PATH` | `setup` / `install` / `doctor` | Inspected to detect installed CLI binaries (`claude`, `agy`/`antigravity`, `opencode`, `codex`) and whether `--dir` is already on `PATH`. |
