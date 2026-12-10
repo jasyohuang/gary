@@ -1,5 +1,3 @@
-<!-- TODO(maintainer): Replace <your-github-user> with your GitHub username or organization before publishing. -->
-
 # G.A.R.Y. — Get Agents Ready for You
 
 ```text
@@ -99,7 +97,7 @@ stateDiagram-v2
 ### Build from Source
 
 ```sh
-git clone https://github.com/<your-github-user>/gary.git
+git clone https://github.com/jasyohuang/gary.git
 cd gary
 cargo build --release
 ```
