@@ -12,6 +12,7 @@ use crate::core::brief::{
 use crate::core::config::{self, WorkflowConfig};
 use crate::core::liveness;
 use crate::core::locks::{self, LockRecord};
+use crate::core::mastermind::{self, MastermindDoc, MastermindLogEntry};
 use crate::core::pet::{self, PET_HATS, PetState};
 use crate::core::sessions::{self, SessionRecord};
 use crate::core::tasks;
@@ -163,6 +164,7 @@ pub enum PaletteAction {
     ProjectSwitcher,
     CopyBrief,
     CopyStarterPrompt,
+    CopyMastermindTakeover,
     FeedGary,
     PatGary,
     CycleGaryHat,
@@ -201,6 +203,7 @@ pub const PALETTE_ITEMS: &[PaletteItem] = &[
     PaletteItem { label: "Switch repository (Project Switcher)", shortcut: "p", action: PaletteAction::ProjectSwitcher },
     PaletteItem { label: "Copy handoff brief (OSC 52)", shortcut: "y", action: PaletteAction::CopyBrief },
     PaletteItem { label: "Copy Starter Prompt for worker LLM", shortcut: "s", action: PaletteAction::CopyStarterPrompt },
+    PaletteItem { label: "Copy Mastermind Takeover Prompt (OSC 52)", shortcut: "T", action: PaletteAction::CopyMastermindTakeover },
     PaletteItem { label: "Feed Gary the Snail (+XP/hunger)", shortcut: "f", action: PaletteAction::FeedGary },
     PaletteItem { label: "Pat Gary the Snail (+happiness)", shortcut: "P", action: PaletteAction::PatGary },
     PaletteItem { label: "Cycle Gary's hat", shortcut: "H", action: PaletteAction::CycleGaryHat },
@@ -237,6 +240,8 @@ pub struct TuiSnapshot {
     pub task_wave: HashMap<String, usize>,
     pub starter_prompts: HashMap<String, StarterPrompt>,
     pub selected_module_graph: Option<GraphSlice>,
+    pub mastermind_doc: MastermindDoc,
+    pub mastermind_log: Vec<MastermindLogEntry>,
 }
 
 pub struct AppState {
@@ -997,6 +1002,19 @@ impl AppState {
         }
     }
 
+    pub fn copy_mastermind_takeover(&mut self) {
+        match mastermind::build_takeover_brief(&self.store) {
+            Ok(tb) => match clipboard::copy(&tb.prompt_text) {
+                Ok(via) => self.notify_success(format!(
+                    "Copied Mastermind Takeover Prompt (rev #{}) via {via}",
+                    tb.doc.revision
+                )),
+                Err(e) => self.notify_error(format!("Copy failed: {e}")),
+            },
+            Err(e) => self.notify_error(format!("Takeover prompt error: {e}")),
+        }
+    }
+
     pub fn feed_gary(&mut self) {
         match pet::feed_pet(&self.store) {
             Ok((p, leveled)) => {
@@ -1145,6 +1163,7 @@ impl AppState {
             PaletteAction::ProjectSwitcher => self.open_project_switcher(),
             PaletteAction::CopyBrief => self.copy_selected_brief(),
             PaletteAction::CopyStarterPrompt => self.copy_selected_starter_prompt(),
+            PaletteAction::CopyMastermindTakeover => self.copy_mastermind_takeover(),
             PaletteAction::FeedGary => self.feed_gary(),
             PaletteAction::PatGary => self.pat_gary(),
             PaletteAction::CycleGaryHat => self.cycle_gary_hat(),
@@ -1589,6 +1608,8 @@ pub fn load_snapshot(
     let radar_rows = build_radar_rows(&coupling, &locks, dirty_by_task, collision_by_file);
     let workflow_config = config::load_workflow_config(&conn);
     let pet = pet::load_pet(&conn);
+    let mastermind_doc = mastermind::load_doc(&conn);
+    let mastermind_log = mastermind::list_log(&conn, 12)?;
     let task_wave = task_wave_map(&tasks);
     let waves = compute_execution_waves(&tasks, workflow_config.max_parallel_workers);
     let mut starter_prompts = HashMap::new();
@@ -1617,5 +1638,7 @@ pub fn load_snapshot(
         task_wave,
         starter_prompts,
         selected_module_graph: None,
+        mastermind_doc,
+        mastermind_log,
     })
 }

@@ -43,7 +43,7 @@ Switch tabs with `1`–`4`, `Tab` / `Shift+Tab`, `Left` / `Right`, or the Comman
   - **GATE:** Counts of tasks currently in `review` and `done`.
   - On narrow/short topology areas (`< 58` columns or `< 6` rows inside the block), ATC Topology automatically collapses into a compact multi-line summary.
 - **Live Sessions Roster:** Lists all recorded sessions with role badge (`TOWER` for `mastermind`, `WORKER`, `WAIT` for `unassigned`), status spinner, `client · model`, status pill, and `@task_id`. When no sessions are connected yet, displays a 4-line animated ASCII snail prompt.
-- **Session Inspector:** Displays project workflow configuration (`review_mode`, `max_parallel_workers`, `merge_policy`, `preferred_llms`), the selected session's `session_id`, `client_name` / `client_version`, `PID / PPID`, active task, and a red alert if any tasks are `orphaned`.
+- **Session Inspector:** Displays project workflow configuration (`review_mode`, `max_parallel_workers`, `merge_policy`, `preferred_llms`), the selected session's `session_id`, `client_name` / `client_version`, `PID / PPID`, active task, any `orphaned` task alerts, and the **Mastermind Continuity** summary (`rev #N`, last updating model, `current_phase`, `next_steps`, and latest `mastermind_log` handoff/takeover events). Press **`T`** anytime to copy a complete Mastermind Takeover Prompt via OSC 52.
 - **Gary the Snail Pet Terrarium:** An interactive miniature terrarium persisted in SQLite (`meta` key `gary_pet_state`):
   - **XP & Leveling:** Every newly completed (`done`) task awards `+25 XP` and `+10%` happiness, triggering a 5-second `party!` celebration mood. Each level requires `level * 50` XP (`[▏▎▍▌▋▊▉█]` sub-cell progress bar, or `#` in `--ascii` mode).
   - **Interactions:**
@@ -195,6 +195,7 @@ Note: The helper `split_main_layout` splits horizontally `60/40` at `width >= 80
 | Key | Scope | Action |
 | :--- | :--- | :--- |
 | `s` | Any task context (`Pulse`/`Board`/`Radar`/`Gate`) | Copy Worker **Starter Prompt** for selected task (OSC 52 + OS clipboard) |
+| `T` | Global | Copy **Mastermind Takeover Prompt** (OSC 52 + OS clipboard) for seamless Mastermind handoff |
 | `y` | Any task context | Copy Markdown **Handoff Brief** for selected task |
 | `r` | Any task context | Open `ConfirmRethink` modal (`y`/`Y` confirms; `Enter`/`n`/`N`/`Esc` cancels) |
 | `Space` | `[3] Radar` (list) | Expand / collapse selected directory |

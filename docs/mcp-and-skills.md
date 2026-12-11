@@ -50,7 +50,8 @@ In `sessions::register`:
   - **Dead PID cleanup:** Checks `liveness::pid_alive(other_pid, other_start)`. If the OS process is dead, it automatically disconnects that stale session (`disconnect_in_tx`).
   - **Live conflict & `force_takeover = false` (default):** Fails with:
     `mastermind lease held by session <other_id> (<other_client>, pid <other_pid>); pass force_takeover=true`
-  - **Live conflict & `force_takeover = true`:** Demotes the previous Mastermind session to `role = 'unassigned'` and grants the Mastermind lease to the caller.
+  - **Live conflict & `force_takeover = true`:** Demotes the previous Mastermind session to `role = 'unassigned'`, grants the Mastermind lease to the caller, and **automatically records a `"takeover"` audit row in `mastermind_log`** (`from_session_id`, `from_model`, new `session_id`, new `model`).
+- **Takeover after crash/disconnect:** When a new Mastermind registers after a prior Mastermind exited or disconnected (`!alive` or prior holder in `mastermind_log`), G.A.R.Y. also logs `"takeover"` (preserving the full succession chain) rather than silently forgetting who held the role before. Initial registration with no prior Mastermind logs `"registered"`.
 
 ---
 
@@ -177,13 +178,16 @@ Note: `hop2` is omitted (`skip_serializing_if = "Option::is_none"`) when `depth 
 ### 5.3 `sync_state`
 
 **Role:** `Mastermind` only  
-**Description:** Return a compressed delta of task changes, failures (`failed`/`abandoned`/`rejected` attempts since `last_sync:<session_id>`, with `error_log` truncated at `1500` chars), orphaned tasks, review queue, dirty modules (up to 30 changed files per `in_progress` task), active locks, connected sessions, task counts, `workflow_config`, and `waves`. Updates `last_sync:<session_id>` in `meta`.
+**Description:** Optionally persist a Mastermind continuity checkpoint or pre-takeover handoff (`checkpoint`, `checkpoint_summary`, `handoff`) and return a compressed delta of task changes, failures (`failed`/`abandoned`/`rejected` attempts since `last_sync:<session_id>`, with `error_log` truncated at `1500` chars), orphaned tasks, review queue, dirty modules (up to 30 changed files per `in_progress` task), active locks, connected sessions, task counts, `workflow_config`, `waves`, the living `mastermind_doc`, and the latest 20 `mastermind_log` entries. Updates `last_sync:<session_id>` in `meta`.
 
 #### Parameters (`SyncStateParams`)
 
 | Parameter | Type | Required | Default | Description |
 | :--- | :--- | :--- | :--- | :--- |
 | `session_id` | `string \| null` | No (required when sharing MCP process) | Disambiguated | Session ID returned by `register_session`. |
+| `checkpoint` | `MastermindDocPatchParam \| null` | No | `null` | Partial update to persistent Mastermind continuity documentation (`None` fields preserve prior values). |
+| `checkpoint_summary` | `string \| null` | No | Auto-generated | Short summary recorded in `mastermind_log` alongside this snapshot. |
+| `handoff` | `boolean \| null` | No | `false` | Set `true` when logging a pre-takeover handoff (records `event_kind = "handoff"` in `mastermind_log`). |
 
 #### Example Response (`SyncStateResult`)
 
@@ -247,6 +251,36 @@ Note: `hop2` is omitted (`skip_serializing_if = "Option::is_none"`) when `depth 
   "waves": [
     { "wave_number": 1, "mode": "serial", "task_ids": ["T001"], "blocked_by_waves": [] },
     { "wave_number": 2, "mode": "serial", "task_ids": ["T002"], "blocked_by_waves": [1] }
+  ],
+  "mastermind_doc": {
+    "revision": 1,
+    "updated_by_session_id": "a1b2c3d4-0000-0000-0000-000000000001",
+    "updated_by_model": "claude-opus-4-6",
+    "updated_at": 1796916005000,
+    "project_goal": "Add JWT authentication and router middleware",
+    "architecture_overview": "Token verification in src/auth/jwt.rs; Axum middleware in src/server/middleware.rs.",
+    "decisions": ["Use RS256 and shared Claims struct"],
+    "conventions": ["Keep src/shared/claims.rs frozen across workers"],
+    "dispatch_mode": "individual_prompts",
+    "current_phase": "Wave 1 review",
+    "completed_summary": "T001 submitted for review",
+    "open_questions": [],
+    "next_steps": ["Verify T001 diff/tests, approve, then dispatch Wave 2 (T002)"],
+    "risks_and_constraints": ["Do not modify Claims fields during T002"],
+    "takeover_notes": ""
+  },
+  "mastermind_log": [
+    {
+      "entry_id": 2,
+      "session_id": "a1b2c3d4-0000-0000-0000-000000000001",
+      "model": "claude-opus-4-6",
+      "event_kind": "plan_update",
+      "from_session_id": null,
+      "from_model": null,
+      "summary": "Updated plan (2 task(s), 1 lock(s)) + continuity doc",
+      "doc_revision": 1,
+      "created_at": 1796916005000
+    }
   ]
 }
 ```
@@ -264,7 +298,12 @@ Note: `hop2` is omitted (`skip_serializing_if = "Option::is_none"`) when `depth 
 | :--- | :--- | :--- | :--- | :--- |
 | `tasks` | `TaskInputParam[]` | **Yes** | — | Tasks to create or update in the DAG. |
 | `locks` | `LockInputParam[] \| null` | No | `[]` | Module locks to acquire before workers begin (`locked_by = "mastermind"`). |
+| `mastermind_doc` | `MastermindDocPatchParam \| null` | No | `null` | Optional persistent Mastermind continuity doc patch saved atomically with the plan (`meta.mastermind_doc` + `mastermind_log`). |
 | `session_id` | `string \| null` | No (required when sharing MCP process) | Disambiguated | Session ID returned by `register_session`. |
+
+##### `MastermindDocPatchParam` Fields
+
+Every field is optional; omitted/`null` fields preserve previously stored values: `project_goal`, `architecture_overview`, `decisions` (`string[]`), `conventions` (`string[]`), `dispatch_mode`, `current_phase`, `completed_summary`, `open_questions` (`string[]`), `next_steps` (`string[]`), `risks_and_constraints` (`string[]`), `takeover_notes`.
 
 ##### `TaskInputParam` Fields
 

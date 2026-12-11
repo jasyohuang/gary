@@ -4,6 +4,7 @@ pub mod brief;
 pub mod config;
 pub mod liveness;
 pub mod locks;
+pub mod mastermind;
 pub mod pet;
 pub mod sessions;
 pub mod tasks;

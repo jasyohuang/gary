@@ -61,7 +61,7 @@ flowchart TB
 | `src/main.rs`, `src/lib.rs` | Binary entrypoint (`gary::cli::run()`) and crate module exports + embedded `THIRD_PARTY_NOTICES`. |
 | `src/cli/` | `clap` command router (`init`, `index`, `ask`, `rethink`, `setup`, `install`, `doctor`, `config`, `watch`, `tui`, `mcp`, hidden `hook`), legacy `-init`/`-ask`/`-rethink` alias rewriting (`rewrite_retro_args`), and tracing initialization. |
 | `src/store/` | `Local` vs `Global` path resolution (`paths.rs`), central `registry.json` (`registry.rs`), SQLite WAL pragmas and schema migrations (`schema.rs`), and transactional `Store` (`mod.rs`). |
-| `src/core/` | Session lifecycle & Mastermind lease (`sessions.rs`), task DAG & handoff ledger (`tasks.rs`, `brief.rs`), module locks (`locks.rs`), OS PID/PPID liveness inference (`liveness.rs`), workflow config (`config.rs`), and mascot state (`pet.rs`). |
+| `src/core/` | Session lifecycle & Mastermind lease (`sessions.rs`), Mastermind continuity doc & takeover log (`mastermind.rs`), task DAG & handoff ledger (`tasks.rs`, `brief.rs`), module locks (`locks.rs`), OS PID/PPID liveness inference (`liveness.rs`), workflow config (`config.rs`), and mascot state (`pet.rs`). |
 | `src/graph/` | Offline 10-language `tree-sitter` parser & BLAKE3 incremental indexer (`languages.rs`, `indexer.rs`), two-pass import/call resolver (`resolve.rs`), and 1–2 hop FTS5/SQL query engine (`query.rs`). |
 | `src/worktree/` | Linked git worktree provisioning, diffing, `--no-ff` merging, stashing, and idempotent pre-commit hook installation (`mod.rs`). |
 | `src/mcp/` | `GaryServer` over `rmcp::transport::stdio()` supporting multi-session and multi-repo multiplexing (`mod.rs`). |
@@ -129,15 +129,16 @@ PRAGMA foreign_keys = ON;
 PRAGMA synchronous = NORMAL;
 ```
 
-Migrations are tracked with `PRAGMA user_version` (`SCHEMA_VERSION = 1`) inside `TransactionBehavior::Immediate`. All write transactions in `Store::tx` (`src/store/mod.rs`) also use `TransactionBehavior::Immediate` so concurrent writers (MCP server, TUI, `gary watch`, pre-commit hook) never deadlock on deferred read-to-write lock upgrades. Secondary read/poll connections (`Store::open_secondary_conn`) share the same WAL pragmas.
+Migrations are tracked with `PRAGMA user_version` (`SCHEMA_VERSION = 2`) inside `TransactionBehavior::Immediate`. All write transactions in `Store::tx` (`src/store/mod.rs`) also use `TransactionBehavior::Immediate` so concurrent writers (MCP server, TUI, `gary watch`, pre-commit hook) never deadlock on deferred read-to-write lock upgrades. Secondary read/poll connections (`Store::open_secondary_conn`) share the same WAL pragmas.
 
-### Database Tables (`MIGRATION_V1` in `src/store/schema.rs`)
+### Database Tables (`MIGRATION_V1` & `MIGRATION_V2` in `src/store/schema.rs`)
 
 | Table | Purpose & Key Columns | Constraints & Indexes |
 | :--- | :--- | :--- |
 | **`sessions`** | Active and historical MCP client sessions (`session_id` PK, `client_name`, `client_version`, `model`, `pid`, `ppid`, `role`, `status`, `current_task_id`, `started_at`, `last_seen`, `proc_start_time`). | `role IN ('unassigned', 'mastermind', 'worker')`; `status IN ('connected', 'coding', 'testing', 'idle', 'disconnected')`. |
 | **`tasks`** | Task DAG nodes (`task_id` PK, `title`, `spec`, `acceptance_criteria`, `status`, `depends_on_json`, `modules_json`, `assigned_session_id`, `worktree_path`, `branch_name`, `priority`, `created_at`, `updated_at`). | `status IN ('ready', 'in_progress', 'review', 'blocked', 'done', 'orphaned')`; `assigned_session_id` FK `ON DELETE SET NULL`; index `idx_tasks_status`. |
 | **`attempts`** | Append-only forensic handoff ledger (`attempt_id` PK AUTOINCREMENT, `task_id`, `session_id`, `model`, `outcome`, `summary`, `error_log`, `rejected_approach`, `diff_summary`, `created_at`). | `task_id` FK `ON DELETE CASCADE`; `outcome IN ('checkpoint', 'failed', 'abandoned', 'submitted', 'rejected')`. |
+| **`mastermind_log`** *(V2)* | Append-only Mastermind succession & continuity ledger (`entry_id` PK AUTOINCREMENT, `session_id`, `model`, `event_kind`, `from_session_id`, `from_model`, `summary`, `doc_revision`, `doc_snapshot_json`, `created_at`). | `event_kind IN ('registered', 'takeover', 'checkpoint', 'plan_update', 'handoff')`; index `idx_mastermind_log_created`. |
 | **`locks`** | Module-level write guards (`lock_id` PK AUTOINCREMENT, `module_path`, `owner_session_id`, `task_id`, `locked_by`, `reason`, `expires_at`, `created_at`). | `locked_by IN ('mastermind', 'human', 'worker')`; `expires_at` is optional unix ms timestamp (`NULL` = no expiry). |
 | **`graph_files`** | Content-addressed file index (`file_path` PK, `file_hash` BLAKE3 hex, `language`, `indexed_at`). | Parent table for incremental CodeGraph invalidation. |
 | **`graph_nodes`** | File and symbol definitions (`node_id` PK AUTOINCREMENT, `file_path`, `file_hash`, `symbol_name`, `kind`, `start_line`, `end_line`). | `file_path` FK `ON DELETE CASCADE`; indexes `idx_graph_nodes_symbol`, `idx_graph_nodes_file`. |
@@ -149,6 +150,7 @@ Migrations are tracked with `PRAGMA user_version` (`SCHEMA_VERSION = 1`) inside 
 
 | Key / Pattern | Module | Value & Usage |
 | :--- | :--- | :--- |
+| `mastermind_doc` (`MASTERMIND_DOC_META_KEY`) | `src/core/mastermind.rs` | JSON `MastermindDoc` (`revision`, `updated_by_session_id`, `updated_by_model`, `project_goal`, `architecture_overview`, `decisions`, `conventions`, `dispatch_mode`, `current_phase`, `completed_summary`, `open_questions`, `next_steps`, `risks_and_constraints`, `takeover_notes`). |
 | `workflow_config` (`WORKFLOW_CONFIG_META_KEY`) | `src/core/config.rs` | JSON `WorkflowConfig` (`review_mode`, `merge_policy`, `max_parallel_workers`, `preferred_llms`, `test_command`, `project_notes`). |
 | `gary_pet_state` (`PET_STATE_META_KEY`) | `src/core/pet.rs` | JSON `PetState` (`name`, `xp`, `level`, `happiness`, `hunger`, `hat_index`, `tasks_celebrated`, `last_interaction_ms`) for the TUI companion snail. |
 | `review_note:<task_id>` | `src/core/tasks.rs`, `src/tui/app.rs` | Optional approval notes stored when `tasks::approve` merges a task and displayed in the TUI. |

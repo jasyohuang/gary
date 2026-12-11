@@ -17,6 +17,7 @@ use serde::Deserialize;
 
 use crate::core::brief;
 use crate::core::liveness;
+use crate::core::mastermind::MastermindDocPatch;
 use crate::core::sessions::{self, Role};
 use crate::core::tasks::{self, LockInput, TaskInput};
 use crate::graph;
@@ -79,9 +80,59 @@ pub struct QueryGraphParams {
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct MastermindDocPatchParam {
+    /// High-level goal and deliverables for the project
+    pub project_goal: Option<String>,
+    /// Key modules, data flows, and architectural boundaries
+    pub architecture_overview: Option<String>,
+    /// Settled technical/user decisions so the next Mastermind does not re-ask them
+    pub decisions: Option<Vec<String>>,
+    /// Coding style, invariants, and repo rules
+    pub conventions: Option<Vec<String>>,
+    /// User's chosen dispatch mode: "individual_prompts" or "subthreads"
+    pub dispatch_mode: Option<String>,
+    /// Current wave or milestone phase
+    pub current_phase: Option<String>,
+    /// Concise summary of work completed and verified so far
+    pub completed_summary: Option<String>,
+    /// Unresolved questions or blockers requiring user input
+    pub open_questions: Option<Vec<String>>,
+    /// Exact ordered next actions for whoever holds Mastermind next
+    pub next_steps: Option<Vec<String>>,
+    /// Known pitfalls, locked interfaces, or hard constraints
+    pub risks_and_constraints: Option<Vec<String>>,
+    /// Direct handoff note when approaching token/context limit
+    pub takeover_notes: Option<String>,
+}
+
+impl From<MastermindDocPatchParam> for MastermindDocPatch {
+    fn from(p: MastermindDocPatchParam) -> Self {
+        Self {
+            project_goal: p.project_goal,
+            architecture_overview: p.architecture_overview,
+            decisions: p.decisions,
+            conventions: p.conventions,
+            dispatch_mode: p.dispatch_mode,
+            current_phase: p.current_phase,
+            completed_summary: p.completed_summary,
+            open_questions: p.open_questions,
+            next_steps: p.next_steps,
+            risks_and_constraints: p.risks_and_constraints,
+            takeover_notes: p.takeover_notes,
+        }
+    }
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct SyncStateParams {
     /// Session ID returned by register_session (required when multiple conversations share one MCP server process)
     pub session_id: Option<String>,
+    /// Optional partial update to persistent Mastermind continuity documentation
+    pub checkpoint: Option<MastermindDocPatchParam>,
+    /// Short summary recorded in mastermind_log when saving a checkpoint or handoff
+    pub checkpoint_summary: Option<String>,
+    /// Set true when logging a pre-takeover handoff (e.g., running low on tokens/context)
+    pub handoff: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -113,6 +164,8 @@ pub struct PlanTasksParams {
     pub tasks: Vec<TaskInputParam>,
     /// Optional module locks to acquire before workers begin
     pub locks: Option<Vec<LockInputParam>>,
+    /// Optional persistent Mastermind continuity doc patch saved atomically with this plan
+    pub mastermind_doc: Option<MastermindDocPatchParam>,
     /// Session ID returned by register_session (required when multiple conversations share one MCP server process)
     pub session_id: Option<String>,
 }
@@ -490,20 +543,32 @@ impl GaryServer {
         .await
     }
 
-    #[tool(description = "Mastermind only: return compressed delta of task changes, failures, orphans, review queue, dirty modules, and locks since last sync.")]
+    #[tool(description = "Mastermind only: sync delta (tasks, failures, orphans, reviews, locks, waves), optionally save a continuity checkpoint/handoff, and return living mastermind_doc + mastermind_log.")]
     async fn sync_state(
         &self,
         Parameters(p): Parameters<SyncStateParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.run_with_session(p.session_id, None, SessionHint::Mastermind, tasks::sync_state)
-            .await
+        let patch = p.checkpoint.map(MastermindDocPatch::from);
+        let summary = p.checkpoint_summary;
+        let handoff = p.handoff.unwrap_or(false);
+        self.run_with_session(p.session_id, None, SessionHint::Mastermind, move |store, sid| {
+            tasks::sync_state_with_checkpoint(
+                store,
+                sid,
+                patch.as_ref(),
+                summary.as_deref(),
+                handoff,
+            )
+        })
+        .await
     }
 
-    #[tool(description = "Mastermind only: create/update DAG tasks, dependencies, acceptance criteria, and acquire module locks.")]
+    #[tool(description = "Mastermind only: create/update DAG tasks, dependencies, acceptance criteria, module locks, and optional mastermind_doc continuity snapshot.")]
     async fn plan_tasks(
         &self,
         Parameters(p): Parameters<PlanTasksParams>,
     ) -> Result<CallToolResult, McpError> {
+        let doc_patch = p.mastermind_doc.map(MastermindDocPatch::from);
         self.run_with_session(p.session_id, None, SessionHint::Mastermind, move |store, sid| {
             let task_inputs = p
                 .tasks
@@ -529,7 +594,13 @@ impl GaryServer {
                     expires_in_minutes: l.expires_in_minutes,
                 })
                 .collect();
-            tasks::plan_tasks(store, sid, task_inputs, lock_inputs)
+            tasks::plan_tasks_with_doc(
+                store,
+                sid,
+                task_inputs,
+                lock_inputs,
+                doc_patch.as_ref(),
+            )
         })
         .await
     }

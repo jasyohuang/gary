@@ -5,6 +5,7 @@ use rusqlite::{Connection, Transaction, params};
 use serde::{Deserialize, Serialize};
 
 use crate::core::liveness;
+use crate::core::mastermind;
 use crate::store::Store;
 use crate::util::now_ms;
 
@@ -114,11 +115,13 @@ pub fn register(
             bail!("session '{session_id}' not found");
         }
 
+        let mut takeover_from: Option<(String, Option<String>, &'static str)> = None;
+
         if role == Role::Mastermind {
             let mut others = Vec::new();
             {
                 let mut stmt = tx.prepare(
-                    "SELECT session_id, client_name, pid, proc_start_time
+                    "SELECT session_id, client_name, model, pid, proc_start_time
                      FROM sessions
                      WHERE role = 'mastermind'
                        AND status != 'disconnected'
@@ -128,8 +131,9 @@ pub fn register(
                     Ok((
                         r.get::<_, String>(0)?,
                         r.get::<_, String>(1)?,
-                        r.get::<_, i64>(2)?,
-                        r.get::<_, Option<i64>>(3)?,
+                        r.get::<_, Option<String>>(2)?,
+                        r.get::<_, i64>(3)?,
+                        r.get::<_, Option<i64>>(4)?,
                     ))
                 })?;
                 for r in rows {
@@ -137,11 +141,13 @@ pub fn register(
                 }
             }
 
-            for (other_id, other_client, other_pid, other_start) in others {
+            for (other_id, other_client, other_model, other_pid, other_start) in others {
                 let alive = other_pid > 0
                     && liveness::pid_alive(other_pid as u32, other_start.map(|t| t as u64));
                 if !alive {
                     disconnect_in_tx(tx, &other_id)?;
+                    takeover_from =
+                        Some((other_id, other_model, "previous_mastermind_exited"));
                 } else if !force_takeover {
                     bail!(
                         "mastermind lease held by session {other_id} ({other_client}, pid {other_pid}); pass force_takeover=true"
@@ -151,7 +157,15 @@ pub fn register(
                         "UPDATE sessions SET role = 'unassigned', last_seen = ?1 WHERE session_id = ?2",
                         params![now, other_id],
                     )?;
+                    takeover_from = Some((other_id, other_model, "force_takeover"));
                 }
+            }
+
+            if takeover_from.is_none()
+                && let Some((prev_id, prev_model)) = mastermind::latest_mastermind_holder_tx(tx)?
+                && prev_id != session_id
+            {
+                takeover_from = Some((prev_id, prev_model, "resumed_after_disconnect"));
             }
         }
 
@@ -162,6 +176,41 @@ pub fn register(
              WHERE session_id = ?4",
             params![role.as_str(), model, now, session_id],
         )?;
+
+        if role == Role::Mastermind {
+            let current_doc = mastermind::load_doc_tx(tx);
+            if let Some((from_id, from_model, reason)) = takeover_from {
+                let from_lbl = from_model.as_deref().unwrap_or("unknown");
+                let summary =
+                    format!("Mastermind takeover ({reason}): {from_lbl} -> {model}");
+                mastermind::record_event_tx(
+                    tx,
+                    Some(session_id),
+                    Some(model),
+                    "takeover",
+                    Some(&from_id),
+                    from_model.as_deref(),
+                    &summary,
+                    current_doc.revision,
+                    None,
+                    now,
+                )?;
+            } else {
+                let summary = format!("Mastermind registered ({model})");
+                mastermind::record_event_tx(
+                    tx,
+                    Some(session_id),
+                    Some(model),
+                    "registered",
+                    None,
+                    None,
+                    &summary,
+                    current_doc.revision,
+                    None,
+                    now,
+                )?;
+            }
+        }
 
         get_session_tx(tx, session_id)?
             .ok_or_else(|| anyhow::anyhow!("session '{session_id}' vanished"))

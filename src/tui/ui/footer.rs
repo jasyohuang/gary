@@ -54,6 +54,7 @@ pub fn footer_pairs(app: &AppState) -> Vec<(&'static str, &'static str)> {
         match app.tab {
             Tab::Pulse => {
                 pairs.push(("f/P/H", "pet"));
+                pairs.push(("T", "takeover"));
                 pairs.push(("z", if app.paused { "resume" } else { "pause" }));
                 pairs.push(("p", "repo"));
                 pairs.push(("Enter", "inspect"));

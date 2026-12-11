@@ -29,8 +29,8 @@ Follow this specification literally. Do **not** guess tool names, invent paramet
 | :--- | :--- | :--- |
 | `register_session` | `role`: `"mastermind"` (required)<br>`model`: exact model string (required)<br>`force_takeover`: `bool` (optional, default `false`)<br>`repo_path`: absolute workspace path (recommended; always pass!)<br>`session_id`: optional existing ID to re-register | Acquires the single live Mastermind lease for this repo, binds to `repo_path`, and returns a unique `session_id`. Save it and pass `session_id` on all subsequent calls! |
 | `query_graph` | `target`: file path, suffix, or symbol name (required)<br>`depth`: `1` (default) or `2`<br>`session_id`: optional<br>`repo_path`: optional | Returns `matches`, `callers`, `callees`, `imports`, `imported_by`, `hop2` (if `depth=2`), active `locks`, and `coupling` (`fan_in`/`fan_out`). |
-| `sync_state` | `session_id`: string (recommended; required if multiple conversations share one MCP server) | Returns compressed delta since your last sync: `tasks_changed`, `failures`, `orphaned`, `review_queue`, `dirty_modules`, `active_locks`, `sessions`, `counts`, `workflow_config`, and `waves`. |
-| `plan_tasks` | `tasks`: array of `TaskInput` (required)<br>`locks`: array of `LockInput` (optional)<br>`session_id`: string (recommended; required on shared MCP servers) | Upserts DAG tasks and acquires `mastermind` locks, returning `task_ids`, `lock_ids`, topological `waves` (`parallel`/`serial`), and ready-to-paste `starter_prompts`. |
+| `sync_state` | `session_id`: string (recommended; required if multiple conversations share one MCP server)<br>`checkpoint`: optional `MastermindDocPatch` object (partial update to persistent Mastermind continuity docs)<br>`checkpoint_summary`: optional short summary logged to `mastermind_log`<br>`handoff`: optional `bool` (`true` when preparing a token-limit/session handoff) | Optionally persists a Mastermind continuity checkpoint/handoff, updates your sync cursor, and returns: `tasks_changed`, `failures`, `orphaned`, `review_queue`, `dirty_modules`, `active_locks`, `sessions`, `counts`, `workflow_config`, `waves`, `mastermind_doc`, and `mastermind_log`. |
+| `plan_tasks` | `tasks`: array of `TaskInput` (required)<br>`locks`: array of `LockInput` (optional)<br>`mastermind_doc`: optional `MastermindDocPatch` saved atomically with the plan<br>`session_id`: string (recommended; required on shared MCP servers) | Upserts DAG tasks, acquires `mastermind` locks, optionally updates `mastermind_doc` (logged to `mastermind_log`), and returns `task_ids`, `lock_ids`, topological `waves`, `starter_prompts`, and `mastermind_doc`. |
 | `submit_or_review` | `task_id`: string (required)<br>`action`: `"approve"` or `"reject"` (required)<br>`notes`: string (optional; required in practice on `"reject"`)<br>`session_id`: string (recommended; required on shared MCP servers) | `"approve"` runs `git merge --no-ff` into main, removes the worktree, and releases task locks. `"reject"` logs `rejected_approach` and sets task to `ready` (or `blocked` after 3 rejections). |
 
 ### `plan_tasks` Field Rules
@@ -88,7 +88,8 @@ Follow this specification literally. Do **not** guess tool names, invent paramet
 ### Phase 1: Register & Baseline Sync
 1. If the target workspace is a brand-new folder with no `.git` directory yet (or no commits yet), first run `git init && git commit --allow-empty -m "init"` so linked git worktrees have a `HEAD` commit.
 2. Immediately call `register_session(role="mastermind", model="<your-actual-model-id>", repo_path="<workspace-absolute-path>")` and **save the returned `session_id`**. Always pass `repo_path` on `register_session` and pass `session_id="<your-session-id>"` to `sync_state`, `plan_tasks`, `query_graph`, and `submit_or_review` so concurrent IDE conversations sharing one `gary` MCP process stay isolated.
-3. Immediately call `sync_state(session_id="<your-session-id>")` to inspect existing tasks, locks, orphaned work, active sessions, `workflow_config`, and `waves`.
+3. Immediately call `sync_state(session_id="<your-session-id>")` to inspect existing tasks, locks, orphaned work, active sessions, `workflow_config`, `waves`, `mastermind_doc`, and `mastermind_log`.
+   - **If `mastermind_doc` is already populated (or `mastermind_log` shows you just took over from a prior Mastermind):** Read `mastermind_doc` (`project_goal`, `architecture_overview`, `decisions`, `conventions`, `dispatch_mode`, `current_phase`, `completed_summary`, `open_questions`, `next_steps`, `risks_and_constraints`, `takeover_notes`) and `mastermind_log` carefully before speaking. Summarize what you recovered (revision number, prior model, current phase, and immediate next step) and continue cleanly **without** re-asking questions already recorded in `decisions`/`dispatch_mode`/`workflow_config` or duplicating `done` tasks.
 
 ### Phase 1.5: Interactive Discovery (Always Ask Dispatch Preference First!)
 1. Inspect `workflow_config` returned by `sync_state()` (`review_mode`, `merge_policy`, `max_parallel_workers`, `preferred_llms`, `test_command`, `project_notes`).
@@ -110,7 +111,7 @@ Follow this specification literally. Do **not** guess tool names, invent paramet
 4. For any shared type, trait, schema, or config file that multiple tasks read, plan a lock (`task_id: null`) so workers cannot accidentally mutate it.
 
 ### Phase 3: Plan, Lock & Dispatch Active Wave
-1. Call `plan_tasks(tasks, locks)` with self-contained `spec` and `acceptance_criteria` for every task.
+1. Call `plan_tasks(tasks, locks, mastermind_doc={...})` with self-contained `spec` and `acceptance_criteria` for every task **and** an initial or updated `mastermind_doc` capturing `project_goal`, `architecture_overview`, `decisions`, `conventions`, `dispatch_mode`, `current_phase`, `next_steps`, and `risks_and_constraints`.
 2. Read `waves` and `starter_prompts` returned by `plan_tasks` and present the **Execution Plan by Wave**, clearly stating which tasks can run **IN PARALLEL** (e.g. `Wave 1 [PARALLEL]: T001, T002`) and which tasks must wait and run **SERIALLY** after upstream merges (e.g. `Wave 2 [SERIAL after Wave 1]: T003`).
 3. If the user has not yet chosen between **individual Starter Prompts** vs. **creating sub-threads/subagents directly**, stop and ask now before dispatching any worker. Then execute the chosen mode:
    - **If Individual Starter Prompts:**
@@ -132,10 +133,49 @@ Follow this specification literally. Do **not** guess tool names, invent paramet
    - `orphaned`: Note crashed worker tasks; share the task's Starter Prompt (or spawn a recovery worker if requested) so it can be reclaimed via `claim_task(task_id="<id>")`.
    - `dirty_modules`: Warn if two `in_progress` tasks drift into overlapping files.
 3. Whenever a Wave finishes merging, inspect `waves` and present the **next Wave's Starter Prompts** (or spawn its sub-threads per the user's dispatch choice; ask if they want to switch modes)!
+4. After every milestone, review cycle, architectural decision, or wave transition, call `sync_state(session_id="<your-session-id>", checkpoint={...}, checkpoint_summary="<what changed and what comes next>")` so G.A.R.Y. always holds current Mastermind continuity docs.
 
 ---
 
-## 4. Edge-Case & Recovery Protocol
+## 4. Continuous Mastermind Documentation & Token-Limit Takeover Protocol
+
+Another LLM session can take over as Mastermind at any time (for example, when you run low on tokens/context or the user switches models) **only if you persist complete architectural & orchestration state in G.A.R.Y.** Treat `mastermind_doc` + `mastermind_log` as your mandatory flight recorder.
+
+### What Must Always Be Kept Current in `mastermind_doc`
+
+Only pass changed fields in `MastermindDocPatch` (`None`/omitted fields preserve their previous values):
+
+- `project_goal`: Clear statement of what is being built and done criteria.
+- `architecture_overview`: Modules, data flows, key entrypoints, and boundaries.
+- `decisions`: Settled technical and product choices (so a replacement Mastermind never re-asks them).
+- `conventions`: Code style, error handling, test commands, and repo invariants.
+- `dispatch_mode`: `"individual_prompts"` or `"subthreads"` (the user's confirmed preference).
+- `current_phase`: Active wave / milestone status.
+- `completed_summary`: Concise summary of completed tasks and verified behavior.
+- `open_questions`: Any unresolved ambiguities still needing user input.
+- `next_steps`: Ordered, concrete next actions for whoever holds Mastermind next.
+- `risks_and_constraints`: Locked interfaces, known failure modes, or hard constraints.
+- `takeover_notes`: Direct instructions for the incoming Mastermind (which terminal/worker is running, pending reviews, stashed/rethought branches, etc.).
+
+### Proactive Handoff When Approaching Token/Context Limits
+
+When you notice long conversation history / high context usage, when finishing a large milestone, or when the user asks for a handoff:
+
+1. Call `sync_state` with `handoff: true`, an informative `checkpoint_summary`, and a thorough `checkpoint` (`current_phase`, `completed_summary`, `decisions`, `open_questions`, `next_steps`, `risks_and_constraints`, `takeover_notes`). G.A.R.Y. increments `mastermind_doc.revision`, stores a full snapshot, and appends a `"handoff"` row in `mastermind_log`.
+2. Tell the user clearly that the handoff checkpoint (`rev #<N>`) is logged in G.A.R.Y., and instruct them how to start the next Mastermind in zero tokens:
+   - Run `gary ask "takeover" --copy` (or press `T` in `gary tui` `[1] Pulse`) and paste the generated **Mastermind Takeover Prompt** into a fresh LLM session.
+
+### Resuming After a Mastermind Takeover
+
+When you are launched with a **Mastermind Takeover Prompt** (or the user tells you to take over from a previous Mastermind):
+
+1. Call `register_session(role="mastermind", model="<your-actual-model-id>", repo_path="<workspace-absolute-path>", force_takeover=true)` (never pass `force_takeover=true` unless taking over on user request or after pasting a takeover prompt). G.A.R.Y. automatically logs a `"takeover"` entry in `mastermind_log` recording `from_session_id` and `from_model`.
+2. Immediately call `sync_state(session_id="<your-session-id>")` and read `mastermind_doc` and `mastermind_log` alongside `review_queue`, `failures`, `orphaned`, and `waves`.
+3. Resume directly from `mastermind_doc.next_steps` and keep logging `checkpoint` updates as you continue.
+
+---
+
+## 5. Edge-Case & Recovery Protocol
 
 | Situation | Exact Action |
 | :--- | :--- |

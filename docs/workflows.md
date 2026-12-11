@@ -211,5 +211,25 @@ When a session's PID + `proc_start_time` is no longer alive:
 
 - **Reclaim in place:** Start a fresh worker and call `claim_task(task_id="<ID>")` (or `claim_task()` with no ID, which picks the highest-priority unblocked `ready` or `orphaned` task). The worker reuses the existing worktree and branch `gary/<task_id>` seamlessly—it should run `git status` and `git diff` inside `worktree_path` first to see what the crashed worker already wrote.
 - **Reset a broken worktree:** If the crashed worker left uncompilable half-edits you want set aside, run `gary rethink --task <ID> --note "crashed mid-refactor" --yes` (or press `r` in TUI) to capture the diff into `attempts`, stash dirty changes, and reset to `ready`.
-- **Mastermind crash / takeover:** If a Mastermind terminal crashed, a new Mastermind session calling `register_session(role="mastermind")` automatically disconnects the dead prior Mastermind and acquires the lease. If an older Mastermind session is still alive and holding the lease, `register_session` refuses and identifies the active `session_id`, client, and PID—only pass `force_takeover=true` if the user explicitly confirms taking over the lease.
+- **Mastermind crash / takeover:** If a Mastermind terminal crashed, a new Mastermind session calling `register_session(role="mastermind")` automatically disconnects the dead prior Mastermind, acquires the lease, and logs a `"takeover"` event in `mastermind_log`. If an older Mastermind session is still alive and holding the lease, `register_session` refuses and identifies the active `session_id`, client, and PID—only pass `force_takeover=true` if the user explicitly confirms taking over the lease.
 - **Verify repo & worktree health:** Run `gary doctor` to sweep dead sessions, verify SQLite WAL + `quick_check`, and confirm every active DB worktree matches `git worktree list`.
+
+---
+
+## 7. Mastermind Continuity & Token-Limit Takeover
+
+Just as Workers log dead ends in `attempts`, **Masterminds maintain living continuity documentation in G.A.R.Y.** (`mastermind_doc` + `mastermind_log`) so when a Mastermind session runs out of tokens/context—or when you want to switch models mid-project—another agent can step into the Mastermind role immediately without re-discovering the architecture or re-asking settled questions.
+
+### How Mastermind Continuity Works
+
+1. **Initial plan & architecture capture:** When calling `plan_tasks`, the Mastermind persists `mastermind_doc` (`project_goal`, `architecture_overview`, `decisions`, `conventions`, `dispatch_mode`, `current_phase`, `next_steps`, `risks_and_constraints`).
+2. **Ongoing checkpoints:** At wave boundaries, reviews, and key decisions, Mastermind calls `sync_state(checkpoint={...}, checkpoint_summary="...")`. Each patch merges cleanly (`None` fields preserve prior sections), increments `doc.revision`, and writes an immutable snapshot to `mastermind_log`.
+3. **Pre-limit handoff:** Before running out of tokens or ending a long session, Mastermind calls `sync_state(handoff=true, checkpoint={..., takeover_notes: "..."}, checkpoint_summary="...")`, logging an explicit `"handoff"` entry in `mastermind_log`.
+4. **Zero-token takeover prompt export:** Generate a complete, ready-to-paste **Mastermind Takeover Prompt** anytime without burning LLM tokens:
+   - **From `gary tui` (`[1] Pulse` or any view):** Press **`T`** (copies via OSC 52 / OS clipboard) and inspect the Continuity summary + recent `mastermind_log` entries in the Session Inspector.
+   - **From the CLI:**
+     ```sh
+     gary ask "takeover" --copy
+     gary ask "mastermind log"
+     ```
+5. **Logged takeover by the replacement agent:** Paste the prompt into a new agent session (any model/CLI). It calls `register_session(role="mastermind", model=..., repo_path=..., force_takeover=true)`—which **automatically logs a `"takeover"` row in `mastermind_log`** (`from_session_id` / `from_model` → new `session_id` / `model`)—and immediately calls `sync_state()` to receive the full `mastermind_doc`, `mastermind_log`, `waves`, `review_queue`, `failures`, and `active_locks`.

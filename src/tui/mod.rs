@@ -425,6 +425,7 @@ pub fn handle_key(app: &mut AppState, key: KeyEvent) {
         KeyCode::Char('p') => app.open_project_switcher(),
         KeyCode::Char('y') => app.copy_selected_brief(),
         KeyCode::Char('s') => app.copy_selected_starter_prompt(),
+        KeyCode::Char('T') => app.copy_mastermind_takeover(),
         KeyCode::Char('f') => app.feed_gary(),
         KeyCode::Char('P') => app.pat_gary(),
         KeyCode::Char('H') => app.cycle_gary_hat(),

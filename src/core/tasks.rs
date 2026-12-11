@@ -10,6 +10,7 @@ use crate::core::brief::{
 };
 use crate::core::config::{self, WorkflowConfig};
 use crate::core::locks;
+use crate::core::mastermind::{self, MastermindDoc, MastermindDocPatch, MastermindLogEntry};
 use crate::core::sessions::{self, Role, SessionRecord};
 use crate::graph::query::{ActiveLockInfo, GraphSlice, query_graph};
 use crate::store::Store;
@@ -45,6 +46,7 @@ pub struct PlanResult {
     pub lock_ids: Vec<i64>,
     pub waves: Vec<ExecutionWave>,
     pub starter_prompts: Vec<StarterPrompt>,
+    pub mastermind_doc: MastermindDoc,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -99,6 +101,8 @@ pub struct SyncStateResult {
     pub counts: BTreeMap<String, usize>,
     pub workflow_config: WorkflowConfig,
     pub waves: Vec<ExecutionWave>,
+    pub mastermind_doc: MastermindDoc,
+    pub mastermind_log: Vec<MastermindLogEntry>,
 }
 
 /// Create/update DAG tasks and optional module locks (`Mastermind` only).
@@ -108,10 +112,23 @@ pub fn plan_tasks(
     tasks: Vec<TaskInput>,
     locks_in: Vec<LockInput>,
 ) -> anyhow::Result<PlanResult> {
-    sessions::require_role(&store.conn, session_id, Role::Mastermind, "plan_tasks")?;
+    plan_tasks_with_doc(store, session_id, tasks, locks_in, None)
+}
+
+/// Create/update DAG tasks, module locks, and optional Mastermind continuity doc
+/// (`Mastermind` only).
+pub fn plan_tasks_with_doc(
+    store: &mut Store,
+    session_id: &str,
+    tasks: Vec<TaskInput>,
+    locks_in: Vec<LockInput>,
+    doc_patch: Option<&MastermindDocPatch>,
+) -> anyhow::Result<PlanResult> {
+    let sess = sessions::require_role(&store.conn, session_id, Role::Mastermind, "plan_tasks")?;
+    let sess_model = sess.model;
     let now = now_ms();
 
-    let (assigned_ids, lock_ids) = store.tx(|tx| {
+    let (assigned_ids, lock_ids, mastermind_doc) = store.tx(|tx| {
         // Determine next T-number for auto-generated task IDs.
         let mut next_num = next_task_number(tx)?;
         let mut assigned_ids = Vec::with_capacity(tasks.len());
@@ -234,7 +251,59 @@ pub fn plan_tasks(
             lock_ids.push(lid);
         }
 
-        Ok((assigned_ids, lock_ids))
+        let doc_after = if let Some(patch) = doc_patch
+            && !patch.is_empty()
+        {
+            let summary = format!(
+                "Updated plan ({} task(s), {} lock(s)) + continuity doc",
+                assigned_ids.len(),
+                lock_ids.len()
+            );
+            let (doc, _) = mastermind::apply_patch_tx(
+                tx,
+                session_id,
+                sess_model.as_deref(),
+                Some(patch),
+                "plan_update",
+                &summary,
+                now,
+            )?;
+            doc
+        } else {
+            let current = mastermind::load_doc_tx(tx);
+            if !assigned_ids.is_empty() || !lock_ids.is_empty() {
+                let preview = if assigned_ids.len() <= 5 {
+                    assigned_ids.join(", ")
+                } else {
+                    format!(
+                        "{}, ... (+{})",
+                        assigned_ids[..5].join(", "),
+                        assigned_ids.len() - 5
+                    )
+                };
+                let summary = format!(
+                    "Planned {} task(s) [{}], {} lock(s)",
+                    assigned_ids.len(),
+                    preview,
+                    lock_ids.len()
+                );
+                mastermind::record_event_tx(
+                    tx,
+                    Some(session_id),
+                    sess_model.as_deref(),
+                    "plan_update",
+                    None,
+                    None,
+                    &summary,
+                    current.revision,
+                    None,
+                    now,
+                )?;
+            }
+            current
+        };
+
+        Ok((assigned_ids, lock_ids, doc_after))
     })?;
 
     let all_tasks = brief::list_tasks(&store.conn)?;
@@ -252,6 +321,7 @@ pub fn plan_tasks(
         lock_ids,
         waves,
         starter_prompts,
+        mastermind_doc,
     })
 }
 
@@ -835,13 +905,52 @@ pub fn rethink(
 
 /// Return compressed state delta since the Mastermind's last `sync_state` call.
 pub fn sync_state(store: &mut Store, session_id: &str) -> anyhow::Result<SyncStateResult> {
-    sessions::require_role(&store.conn, session_id, Role::Mastermind, "sync_state")?;
+    sync_state_with_checkpoint(store, session_id, None, None, false)
+}
+
+/// Optionally persist a Mastermind continuity checkpoint/handoff and return
+/// the compressed state delta plus living `mastermind_doc` and `mastermind_log`.
+pub fn sync_state_with_checkpoint(
+    store: &mut Store,
+    session_id: &str,
+    checkpoint: Option<&MastermindDocPatch>,
+    checkpoint_summary: Option<&str>,
+    handoff: bool,
+) -> anyhow::Result<SyncStateResult> {
+    let sess = sessions::require_role(&store.conn, session_id, Role::Mastermind, "sync_state")?;
+    let sess_model = sess.model;
     let meta_key = format!("last_sync:{session_id}");
     let since: i64 = store
         .get_meta(&meta_key)?
         .and_then(|s| s.parse::<i64>().ok())
         .unwrap_or(0);
     let now = now_ms();
+
+    let has_patch = checkpoint.is_some_and(|p| !p.is_empty());
+    let has_summary = checkpoint_summary.is_some_and(|s| !s.trim().is_empty());
+    if has_patch || has_summary || handoff {
+        let event_kind = if handoff { "handoff" } else { "checkpoint" };
+        let summary = checkpoint_summary
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(if handoff {
+                "Mastermind handoff checkpoint prepared for takeover"
+            } else {
+                "Mastermind continuity checkpoint"
+            });
+        store.tx(|tx| {
+            mastermind::apply_patch_tx(
+                tx,
+                session_id,
+                sess_model.as_deref(),
+                checkpoint,
+                event_kind,
+                summary,
+                now,
+            )?;
+            Ok(())
+        })?;
+    }
 
     let all_tasks = brief::list_tasks(&store.conn)?;
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
@@ -923,6 +1032,8 @@ pub fn sync_state(store: &mut Store, session_id: &str) -> anyhow::Result<SyncSta
 
     let workflow_config = config::load_workflow_config(&store.conn);
     let waves = brief::compute_execution_waves(&all_tasks, workflow_config.max_parallel_workers);
+    let mastermind_doc = mastermind::load_doc(&store.conn);
+    let mastermind_log = mastermind::list_log(&store.conn, 20)?;
 
     store.set_meta(&meta_key, &now.to_string())?;
 
@@ -939,6 +1050,8 @@ pub fn sync_state(store: &mut Store, session_id: &str) -> anyhow::Result<SyncSta
         counts,
         workflow_config,
         waves,
+        mastermind_doc,
+        mastermind_log,
     })
 }
 

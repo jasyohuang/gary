@@ -120,7 +120,7 @@ fn migrations_idempotent_and_wal_enabled() {
     let user_ver: i32 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .expect("user_version");
-    assert_eq!(user_ver, 1);
+    assert_eq!(user_ver, 2);
 
     // Verify all core tables exist
     for table in [
@@ -133,6 +133,7 @@ fn migrations_idempotent_and_wal_enabled() {
         "graph_edges",
         "graph_fts",
         "meta",
+        "mastermind_log",
     ] {
         let count: i64 = conn
             .query_row(

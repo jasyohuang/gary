@@ -266,6 +266,59 @@ fn render_session_inspector(
         )));
     }
 
+    lines.push(Line::from(""));
+    let doc = &app.snapshot.mastermind_doc;
+    let doc_actor = doc.updated_by_model.as_deref().unwrap_or("not yet documented");
+    lines.push(Line::from(vec![
+        Span::styled("Continuity: ", theme::muted_style_cfg(cfg)),
+        Span::styled(
+            format!("rev #{} {} {}", doc.revision, g.sep.trim(), doc_actor),
+            Style::default().fg(pal.blue).add_modifier(Modifier::BOLD),
+        ),
+    ]));
+    if !doc.current_phase.trim().is_empty() {
+        lines.push(Line::from(vec![
+            Span::styled("Phase:      ", theme::muted_style_cfg(cfg)),
+            Span::raw(theme::truncate_end(doc.current_phase.trim(), 48, cfg.ascii)),
+        ]));
+    }
+    if let Some(first_next) = doc.next_steps.first() {
+        let extra = if doc.next_steps.len() > 1 {
+            format!(" (+{})", doc.next_steps.len() - 1)
+        } else {
+            String::new()
+        };
+        lines.push(Line::from(vec![
+            Span::styled("Next:       ", theme::muted_style_cfg(cfg)),
+            Span::styled(
+                format!("{}{}", theme::truncate_end(first_next.trim(), 42, cfg.ascii), extra),
+                Style::default().fg(pal.mint),
+            ),
+        ]));
+    }
+    for entry in app.snapshot.mastermind_log.iter().take(3) {
+        let kind_fg = match entry.event_kind.as_str() {
+            "takeover" | "handoff" => pal.amber,
+            "plan_update" | "checkpoint" => pal.cyan,
+            _ => pal.text_muted,
+        };
+        lines.push(Line::from(vec![
+            Span::styled("  ", theme::muted_style_cfg(cfg)),
+            Span::styled(
+                format!("[{}] ", entry.event_kind),
+                Style::default().fg(kind_fg).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                theme::truncate_end(&entry.summary, 44, cfg.ascii),
+                theme::muted_style_cfg(cfg),
+            ),
+        ]));
+    }
+    lines.push(Line::from(Span::styled(
+        "Press T (or gary ask \"takeover\" --copy) to hand off Mastermind.",
+        theme::muted_style_cfg(cfg),
+    )));
+
     let total_lines = lines.len();
     let insp_block = theme::panel_block("Session Inspector", app.inspector_focused, cfg);
     let para = Paragraph::new(lines)

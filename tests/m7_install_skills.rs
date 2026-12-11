@@ -98,6 +98,11 @@ fn embedded_skills_have_complete_contracts_and_guardrails() {
         "Individual Starter Prompts",
         "Create sub-threads / subagents directly",
         "^[A-Za-z0-9_-]{1,40}$",
+        "mastermind_doc",
+        "mastermind_log",
+        "handoff",
+        "gary ask \"takeover\"",
+        "takeover_notes",
     ] {
         assert!(
             MASTERMIND_SKILL_MD.contains(required),

@@ -1,6 +1,6 @@
 use rusqlite::{Connection, TransactionBehavior};
 
-const SCHEMA_VERSION: i32 = 1;
+const SCHEMA_VERSION: i32 = 2;
 
 /// Apply standard WAL / concurrency / foreign-key pragmas on a SQLite connection.
 pub fn apply_pragmas(conn: &Connection) -> anyhow::Result<()> {
@@ -21,6 +21,12 @@ pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
     if version < 1 {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute_batch(MIGRATION_V1)?;
+        tx.pragma_update(None, "user_version", 1)?;
+        tx.commit()?;
+    }
+    if version < 2 {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute_batch(MIGRATION_V2)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
     }
@@ -147,4 +153,22 @@ CREATE INDEX IF NOT EXISTS idx_graph_nodes_file ON graph_nodes(file_path);
 CREATE INDEX IF NOT EXISTS idx_graph_edges_src ON graph_edges(src_node_id);
 CREATE INDEX IF NOT EXISTS idx_graph_edges_dst ON graph_edges(dst_node_id);
 CREATE INDEX IF NOT EXISTS idx_graph_edges_dst_name ON graph_edges(dst_name);
+"#;
+
+const MIGRATION_V2: &str = r#"
+CREATE TABLE IF NOT EXISTS mastermind_log (
+    entry_id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id        TEXT NULL,
+    model             TEXT NULL,
+    event_kind        TEXT NOT NULL
+                          CHECK (event_kind IN ('registered', 'takeover', 'checkpoint', 'plan_update', 'handoff')),
+    from_session_id   TEXT NULL,
+    from_model        TEXT NULL,
+    summary           TEXT NOT NULL DEFAULT '',
+    doc_revision      INTEGER NOT NULL DEFAULT 0,
+    doc_snapshot_json TEXT NULL,
+    created_at        INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_mastermind_log_created ON mastermind_log(created_at DESC, entry_id DESC);
 "#;

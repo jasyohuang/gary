@@ -96,6 +96,8 @@ Prefix and keyword matching is case-insensitive (`to_ascii_lowercase()`); traili
 | `waves` | `Waves` | `compute_execution_waves` | Topological waves labeled `[PARALLEL]` or `[SERIAL]` with dependencies | `Vec<ExecutionWave>` |
 | `prompts` | `Prompts` | `build_all_starter_prompts` | All non-done tasks' Starter Prompts ordered by `(wave, !can_start_now)` | `Vec<StarterPrompt>` |
 | `prompt <ID>` | `Prompt` | `build_starter_prompt(ID)` | Copy-paste-ready Worker Starter Prompt text for `<ID>` | `StarterPrompt` |
+| `takeover`<br>`mastermind`<br>`mastermind brief`<br>`mastermind prompt`<br>`mastermind takeover`<br>`handoff mastermind` | `MastermindTakeover` | `mastermind::build_takeover_brief` | Self-contained Mastermind Takeover Prompt (bootstrap call, living `mastermind_doc`, waves, tasks, locks, failures, `mastermind_log`) | `MastermindTakeoverBrief` |
+| `mastermind log`<br>`mastermind history`<br>`handoff log`<br>`takeover log` | `MastermindLog` | `load_doc` + `list_log(50)` | Living `MastermindDoc` revision/phase summary + newest-first `mastermind_log` audit entries | `{ "mastermind_doc": MastermindDoc, "mastermind_log": Vec<MastermindLogEntry> }` |
 | `task <ID>` | `Task` | `get_task(ID)` + `list_attempts(ID)` | Single task summary (status, priority, attempt count, modules, deps, spec) | `{ "task": TaskRecord, "attempts": Vec<AttemptRecord> }` |
 | `brief <ID>`<br>`handoff <ID>` | `Brief` | `handoff_brief(ID)` | Full `HandoffBrief` Markdown (spec, criteria, locks, attempts ledger, CodeGraph context) | `HandoffBrief` |
 | Any other query | `Fts` (fallback) | `fts_search(query, 50)` | Up to 50 matching symbols (`[kind] symbol (file:start-end)`) | `Vec<SymbolMatch>` |

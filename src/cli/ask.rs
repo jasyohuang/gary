@@ -4,6 +4,7 @@ use std::process::ExitCode;
 use clap::Args;
 
 use crate::core::brief::{self, HandoffBrief, TaskRecord};
+use crate::core::mastermind::{self, MastermindDoc, MastermindLogEntry};
 use crate::graph::ensure_fresh;
 use crate::graph::query::{ActiveLockInfo, GraphSlice, SymbolMatch, fts_search, query_graph};
 use crate::store::Store;
@@ -11,7 +12,7 @@ use crate::util::clipboard;
 
 #[derive(Debug, Args)]
 pub struct AskArgs {
-    /// Query text (e.g. "callers of foo", "impact bar", "brief T001")
+    /// Query text (e.g. "callers of foo", "impact bar", "brief T001", "takeover", "mastermind log")
     #[arg(required = true)]
     pub query: Vec<String>,
 
@@ -34,6 +35,8 @@ enum AskRoute {
     Waves,
     Prompts,
     Prompt(String),
+    MastermindTakeover,
+    MastermindLog,
     Task(String),
     Brief(String),
     Fts(String),
@@ -116,6 +119,22 @@ fn run_inner(repo: &Path, args: AskArgs) -> anyhow::Result<()> {
         AskRoute::Prompt(id) => {
             let sp = brief::build_starter_prompt(&store, &id)?;
             (sp.prompt_text.clone(), serde_json::to_string_pretty(&sp)?)
+        }
+        AskRoute::MastermindTakeover => {
+            let tb = mastermind::build_takeover_brief(&store)?;
+            (tb.prompt_text.clone(), serde_json::to_string_pretty(&tb)?)
+        }
+        AskRoute::MastermindLog => {
+            let doc = mastermind::load_doc(&store.conn);
+            let entries = mastermind::list_log(&store.conn, 50)?;
+            let val = serde_json::json!({
+                "mastermind_doc": doc,
+                "mastermind_log": entries,
+            });
+            (
+                format_mastermind_log(&doc, &entries),
+                serde_json::to_string_pretty(&val)?,
+            )
         }
         AskRoute::Task(id) => {
             let task = brief::get_task(&store.conn, &id)?
@@ -202,6 +221,23 @@ fn route_query(raw: &str) -> AskRoute {
     }
     if let Some(rest) = strip_prefix_ci(trimmed, &lower, "prompt ") {
         return AskRoute::Prompt(rest);
+    }
+    if matches!(
+        lower.as_str(),
+        "mastermind log" | "mastermind history" | "handoff log" | "takeover log"
+    ) {
+        return AskRoute::MastermindLog;
+    }
+    if matches!(
+        lower.as_str(),
+        "mastermind"
+            | "takeover"
+            | "mastermind brief"
+            | "mastermind prompt"
+            | "mastermind takeover"
+            | "handoff mastermind"
+    ) {
+        return AskRoute::MastermindTakeover;
     }
     if let Some(rest) = strip_prefix_ci(trimmed, &lower, "task ") {
         return AskRoute::Task(rest);
@@ -423,6 +459,41 @@ fn format_fts(query: &str, hits: &[SymbolMatch]) -> String {
         out.push_str(&format!(
             "  [{}] {} ({}:{}-{})\n",
             h.kind, h.symbol, h.file, h.start_line, h.end_line
+        ));
+    }
+    out
+}
+
+fn format_mastermind_log(doc: &MastermindDoc, entries: &[MastermindLogEntry]) -> String {
+    let mut out = format!(
+        "Mastermind Continuity (rev #{}, updated_by={})\n",
+        doc.revision,
+        doc.updated_by_model.as_deref().unwrap_or("none")
+    );
+    if !doc.current_phase.trim().is_empty() {
+        out.push_str(&format!("  Phase: {}\n", doc.current_phase.trim()));
+    }
+    if !doc.dispatch_mode.trim().is_empty() {
+        out.push_str(&format!("  Dispatch: {}\n", doc.dispatch_mode.trim()));
+    }
+    if !doc.next_steps.is_empty() {
+        out.push_str(&format!("  Next: {}\n", doc.next_steps.join(" | ")));
+    }
+    if entries.is_empty() {
+        out.push_str("\nNo Mastermind handoff or checkpoint events logged yet.\n");
+        return out;
+    }
+    out.push_str("\nMastermind Handoff Log (newest first):\n");
+    for e in entries {
+        let actor = e.model.as_deref().unwrap_or("unknown");
+        let from_str = match (&e.from_model, &e.from_session_id) {
+            (Some(fm), Some(fs)) => format!(" from {fm} ({})", mastermind::brief_sid(fs)),
+            (None, Some(fs)) => format!(" from {}", mastermind::brief_sid(fs)),
+            _ => String::new(),
+        };
+        out.push_str(&format!(
+            "  #{} [{}] rev#{} ({}{from_str}): {}\n",
+            e.entry_id, e.event_kind, e.doc_revision, actor, e.summary
         ));
     }
     out
