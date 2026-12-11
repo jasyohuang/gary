@@ -349,7 +349,7 @@ pub fn build_takeover_brief(store: &Store) -> anyhow::Result<MastermindTakeoverB
     ));
     if let Some(mm) = &active_mastermind {
         p.push_str(&format!(
-            "A live/previous Mastermind session exists (`{}`, model `{}`). Pass `force_takeover=true` to assume the lease (G.A.R.Y. logs this takeover automatically).\n\n",
+            "A live Mastermind session exists (`{}`, model `{}`). Pass `force_takeover=true` to request an overtake — G.A.R.Y. will prompt the user in `gary tui` to confirm (`y`) before transferring the lease so only 1 Mastermind is active.\n\n",
             mm.session_id,
             mm.model.as_deref().unwrap_or("unknown")
         ));
@@ -359,7 +359,7 @@ pub fn build_takeover_brief(store: &Store) -> anyhow::Result<MastermindTakeoverB
 
     p.push_str("## Step 1 — Acquire Mastermind Lease & Sync State\n");
     p.push_str(&format!(
-        "1. Call `register_session(role=\"mastermind\", model=\"<your-model-id>\", repo_path=\"{repo_root}\", force_takeover=true)` and **save the returned `session_id`**.\n"
+        "1. Call `register_session(role=\"mastermind\", model=\"<your-model-id>\", repo_path=\"{repo_root}\", force_takeover=true, reason=\"Mastermind takeover\")` and **save the returned `session_id`**.\n"
     ));
     p.push_str(
         "2. Immediately call `sync_state(session_id=\"<your-session-id>\")` to load live state, tasks, waves, review queue, and Mastermind continuity.\n",

@@ -43,6 +43,7 @@ pub fn render(frame: &mut Frame, size: Rect, cfg: &TuiConfig) {
         )),
         key("s", "Copy ready-to-paste Worker Starter Prompt (OSC 52)"),
         key("T", "Copy Mastermind Takeover Prompt (OSC 52)"),
+        key("O", "Review pending Mastermind overtake request [y/N]"),
         key("y", "Copy compact Handoff Brief (OSC 52)"),
         key("r", "Rethink stalled task (y confirms; Enter/Esc cancels)"),
         key("l / R", "Lock file or folder in Radar / Re-index CodeGraph"),

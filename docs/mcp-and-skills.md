@@ -42,16 +42,20 @@ IDEs such as Antigravity often spawn **one shared `gary mcp` child process** and
 
 ---
 
-## 3. Single-Mastermind Lease (`force_takeover`)
+## 3. Single-Mastermind Lease (`force_takeover` & `gary tui` Confirmation)
 
-In `sessions::register`:
+In `sessions::register_with_tui_gate` (backed by SQLite partial unique index `idx_single_active_mastermind` enforcing at most 1 non-disconnected Mastermind per repo):
 - When `role == "mastermind"`, G.A.R.Y. queries `sessions` for any other row with `role = 'mastermind' AND status != 'disconnected' AND session_id != ?1`.
 - For each candidate:
   - **Dead PID cleanup:** Checks `liveness::pid_alive(other_pid, other_start)`. If the OS process is dead, it automatically disconnects that stale session (`disconnect_in_tx`).
   - **Live conflict & `force_takeover = false` (default):** Fails with:
-    `mastermind lease held by session <other_id> (<other_client>, pid <other_pid>); pass force_takeover=true`
-  - **Live conflict & `force_takeover = true`:** Demotes the previous Mastermind session to `role = 'unassigned'`, grants the Mastermind lease to the caller, and **automatically records a `"takeover"` audit row in `mastermind_log`** (`from_session_id`, `from_model`, new `session_id`, new `model`).
-- **Takeover after crash/disconnect:** When a new Mastermind registers after a prior Mastermind exited or disconnected (`!alive` or prior holder in `mastermind_log`), G.A.R.Y. also logs `"takeover"` (preserving the full succession chain) rather than silently forgetting who held the role before. Initial registration with no prior Mastermind logs `"registered"`.
+    `mastermind lease held by session <other_id> (<other_client>, model <other_model>, pid <other_pid>); pass force_takeover=true to request takeover confirmation in gary tui`
+  - **Live conflict & `force_takeover = true` (TUI-Confirmed Overtake):** Keeps the challenger `role = 'unassigned'` and inserts a `'pending'` row in `mastermind_takeovers`. `gary tui` pops up `ConfirmTakeover` (`y` approve / `n` deny / `Esc`/`Enter` defer):
+    - `register_session` polls (up to `GARY_TAKEOVER_WAIT_SECS`, default `20`s) without holding the server mutex.
+    - If **approved (`y`)**: atomically demotes the old Mastermind to `role = 'unassigned'`, promotes the challenger to `role = 'mastermind'`, records `"takeover"` (`confirmed in gary tui`) in `mastermind_log`, and returns the challenger's `SessionRecord`.
+    - If **denied (`n`)**: returns an MCP error and keeps the existing Mastermind active.
+    - If still awaiting confirmation after the wait window: returns `{ "status": "pending_tui_confirmation", "request_id", "session_id", ... }` so the caller can ask the user to confirm in `gary tui`.
+- **Takeover after crash/disconnect:** When a new Mastermind registers after a prior Mastermind exited or disconnected (`!alive` or prior holder in `mastermind_log`), G.A.R.Y. acquires the lease immediately and logs `"takeover"` (preserving the full succession chain). Initial registration with no prior Mastermind logs `"registered"`.
 
 ---
 
@@ -85,7 +89,8 @@ When a role check fails, the tool returns an MCP error:
 | :--- | :--- | :--- | :--- | :--- |
 | `role` | `string` | **Yes** | — | `"mastermind"` or `"worker"` (case-insensitive, trimmed). |
 | `model` | `string` | **Yes** | — | Underlying LLM model identifier (e.g., `"claude-sonnet-4-6"`, `"gpt-5.3-codex"`). |
-| `force_takeover` | `boolean \| null` | No | `false` | Force-claim the single Mastermind lease if another live session holds it. |
+| `force_takeover` | `boolean \| null` | No | `false` | Request takeover of the single Mastermind lease if another live session holds it (requires user confirmation in `gary tui`). |
+| `reason` | `string \| null` | No | `""` | Optional reason displayed to the user in `gary tui`'s overtake confirmation modal. |
 | `repo_path` | `string \| null` | No | Server default / `initial_repo` | Absolute path to the target git repository/workspace (binds or switches this session to that project). |
 | `session_id` | `string \| null` | No | Auto-assigned UUID | Existing `session_id` to re-register/update; omit to obtain a unique `session_id` for this conversation. |
 
@@ -281,7 +286,8 @@ Note: `hop2` is omitted (`skip_serializing_if = "Option::is_none"`) when `depth 
       "doc_revision": 1,
       "created_at": 1796916005000
     }
-  ]
+  ],
+  "pending_takeover": null
 }
 ```
 

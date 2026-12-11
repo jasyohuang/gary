@@ -232,4 +232,7 @@ Just as Workers log dead ends in `attempts`, **Masterminds maintain living conti
      gary ask "takeover" --copy
      gary ask "mastermind log"
      ```
-5. **Logged takeover by the replacement agent:** Paste the prompt into a new agent session (any model/CLI). It calls `register_session(role="mastermind", model=..., repo_path=..., force_takeover=true)`—which **automatically logs a `"takeover"` row in `mastermind_log`** (`from_session_id` / `from_model` → new `session_id` / `model`)—and immediately calls `sync_state()` to receive the full `mastermind_doc`, `mastermind_log`, `waves`, `review_queue`, `failures`, and `active_locks`.
+5. **TUI-confirmed takeover (`[y/N]` in `gary tui`):** Paste the prompt into a new agent session (any model/CLI). It calls `register_session(role="mastermind", model=..., repo_path=..., force_takeover=true, reason="Mastermind takeover")`:
+   - If the old Mastermind session already disconnected or exited, the new session acquires the lease immediately.
+   - If the old Mastermind session is **still live**, G.A.R.Y. holds the challenger `unassigned` (preserving strict single-active-Mastermind enforcement via SQLite `idx_single_active_mastermind`) and **pops up an overtake confirmation modal in `gary tui`** showing both clients/models and the reason. Press **`y`** to approve (atomically demoting the old Mastermind, promoting the new one, and logging `"takeover"` in `mastermind_log`), **`n`** to deny, or **`Esc`/`Enter`** to defer (reopen anytime with **`O`**).
+   - Once confirmed, the new Mastermind calls `sync_state()` to receive the full `mastermind_doc`, `mastermind_log`, `waves`, `review_queue`, `failures`, and `active_locks`.

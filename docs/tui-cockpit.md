@@ -196,6 +196,7 @@ Note: The helper `split_main_layout` splits horizontally `60/40` at `width >= 80
 | :--- | :--- | :--- |
 | `s` | Any task context (`Pulse`/`Board`/`Radar`/`Gate`) | Copy Worker **Starter Prompt** for selected task (OSC 52 + OS clipboard) |
 | `T` | Global | Copy **Mastermind Takeover Prompt** (OSC 52 + OS clipboard) for seamless Mastermind handoff |
+| `O` | Global | Open / review pending **Mastermind Overtake Request** (`y` approve / `n` deny / `Esc` defer) |
 | `y` | Any task context | Copy Markdown **Handoff Brief** for selected task |
 | `r` | Any task context | Open `ConfirmRethink` modal (`y`/`Y` confirms; `Enter`/`n`/`N`/`Esc` cancels) |
 | `Space` | `[3] Radar` (list) | Expand / collapse selected directory |

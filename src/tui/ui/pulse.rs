@@ -254,6 +254,17 @@ fn render_session_inspector(
         )));
     }
 
+    if let Some(req) = &app.snapshot.pending_takeover {
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            format!(
+                "{} Pending Mastermind overtake #{}: {} ({}) — press O [y/N]",
+                g.warn, req.request_id, req.challenger_client, req.challenger_model
+            ),
+            Style::default().fg(pal.amber).add_modifier(Modifier::BOLD),
+        )));
+    }
+
     let orphan_count = tasks.iter().filter(|t| t.status == "orphaned").count();
     if orphan_count > 0 {
         lines.push(Line::from(""));

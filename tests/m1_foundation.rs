@@ -120,7 +120,7 @@ fn migrations_idempotent_and_wal_enabled() {
     let user_ver: i32 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .expect("user_version");
-    assert_eq!(user_ver, 2);
+    assert_eq!(user_ver, 3);
 
     // Verify all core tables exist
     for table in [
@@ -134,6 +134,7 @@ fn migrations_idempotent_and_wal_enabled() {
         "graph_fts",
         "meta",
         "mastermind_log",
+        "mastermind_takeovers",
     ] {
         let count: i64 = conn
             .query_row(
@@ -144,6 +145,15 @@ fn migrations_idempotent_and_wal_enabled() {
             .expect("sqlite_master");
         assert_eq!(count, 1, "missing table {table}");
     }
+
+    let idx_count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_single_active_mastermind'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("sqlite_master index");
+    assert_eq!(idx_count, 1, "missing idx_single_active_mastermind");
 }
 
 #[test]

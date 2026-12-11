@@ -103,6 +103,8 @@ fn embedded_skills_have_complete_contracts_and_guardrails() {
         "handoff",
         "gary ask \"takeover\"",
         "takeover_notes",
+        "pending_tui_confirmation",
+        "gary tui",
     ] {
         assert!(
             MASTERMIND_SKILL_MD.contains(required),

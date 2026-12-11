@@ -1,6 +1,6 @@
 use rusqlite::{Connection, TransactionBehavior};
 
-const SCHEMA_VERSION: i32 = 2;
+const SCHEMA_VERSION: i32 = 3;
 
 /// Apply standard WAL / concurrency / foreign-key pragmas on a SQLite connection.
 pub fn apply_pragmas(conn: &Connection) -> anyhow::Result<()> {
@@ -27,6 +27,12 @@ pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
     if version < 2 {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute_batch(MIGRATION_V2)?;
+        tx.pragma_update(None, "user_version", 2)?;
+        tx.commit()?;
+    }
+    if version < 3 {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute_batch(MIGRATION_V3)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
     }
@@ -171,4 +177,40 @@ CREATE TABLE IF NOT EXISTS mastermind_log (
 );
 
 CREATE INDEX IF NOT EXISTS idx_mastermind_log_created ON mastermind_log(created_at DESC, entry_id DESC);
+"#;
+
+const MIGRATION_V3: &str = r#"
+UPDATE sessions
+SET role = 'unassigned'
+WHERE role = 'mastermind'
+  AND status != 'disconnected'
+  AND session_id NOT IN (
+      SELECT session_id
+      FROM sessions
+      WHERE role = 'mastermind' AND status != 'disconnected'
+      ORDER BY last_seen DESC, started_at DESC
+      LIMIT 1
+  );
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_single_active_mastermind
+    ON sessions(role)
+    WHERE role = 'mastermind' AND status != 'disconnected';
+
+CREATE TABLE IF NOT EXISTS mastermind_takeovers (
+    request_id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    challenger_session_id TEXT NOT NULL,
+    challenger_client     TEXT NOT NULL DEFAULT 'unknown',
+    challenger_model      TEXT NOT NULL DEFAULT 'unknown',
+    current_session_id    TEXT NOT NULL,
+    current_client        TEXT NOT NULL DEFAULT 'unknown',
+    current_model         TEXT NULL,
+    reason                TEXT NOT NULL DEFAULT '',
+    status                TEXT NOT NULL DEFAULT 'pending'
+                              CHECK (status IN ('pending', 'approved', 'denied', 'cancelled', 'expired')),
+    created_at            INTEGER NOT NULL,
+    decided_at            INTEGER NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_mastermind_takeovers_status
+    ON mastermind_takeovers(status, request_id DESC);
 "#;

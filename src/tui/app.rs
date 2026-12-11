@@ -14,7 +14,7 @@ use crate::core::liveness;
 use crate::core::locks::{self, LockRecord};
 use crate::core::mastermind::{self, MastermindDoc, MastermindLogEntry};
 use crate::core::pet::{self, PET_HATS, PetState};
-use crate::core::sessions::{self, SessionRecord};
+use crate::core::sessions::{self, SessionRecord, TakeoverRequest};
 use crate::core::tasks;
 use crate::graph;
 use crate::graph::query::{
@@ -125,6 +125,9 @@ pub enum Modal {
         task_id: String,
         branch: String,
     },
+    ConfirmTakeover {
+        request: TakeoverRequest,
+    },
     RejectNotes {
         task_id: String,
         input: String,
@@ -165,6 +168,7 @@ pub enum PaletteAction {
     CopyBrief,
     CopyStarterPrompt,
     CopyMastermindTakeover,
+    ReviewTakeover,
     FeedGary,
     PatGary,
     CycleGaryHat,
@@ -204,6 +208,7 @@ pub const PALETTE_ITEMS: &[PaletteItem] = &[
     PaletteItem { label: "Copy handoff brief (OSC 52)", shortcut: "y", action: PaletteAction::CopyBrief },
     PaletteItem { label: "Copy Starter Prompt for worker LLM", shortcut: "s", action: PaletteAction::CopyStarterPrompt },
     PaletteItem { label: "Copy Mastermind Takeover Prompt (OSC 52)", shortcut: "T", action: PaletteAction::CopyMastermindTakeover },
+    PaletteItem { label: "Review pending Mastermind overtake request", shortcut: "O", action: PaletteAction::ReviewTakeover },
     PaletteItem { label: "Feed Gary the Snail (+XP/hunger)", shortcut: "f", action: PaletteAction::FeedGary },
     PaletteItem { label: "Pat Gary the Snail (+happiness)", shortcut: "P", action: PaletteAction::PatGary },
     PaletteItem { label: "Cycle Gary's hat", shortcut: "H", action: PaletteAction::CycleGaryHat },
@@ -242,6 +247,7 @@ pub struct TuiSnapshot {
     pub selected_module_graph: Option<GraphSlice>,
     pub mastermind_doc: MastermindDoc,
     pub mastermind_log: Vec<MastermindLogEntry>,
+    pub pending_takeover: Option<TakeoverRequest>,
 }
 
 pub struct AppState {
@@ -267,6 +273,7 @@ pub struct AppState {
     tracked_radar_path: Option<String>,
     tracked_gate_id: Option<String>,
     pub modal: Modal,
+    pub snoozed_takeover_id: Option<i64>,
     pub active_notice: Option<Notice>,
     pub message_log: Vec<Notice>,
     pub celebrate_until: Option<Instant>,
@@ -310,6 +317,7 @@ impl AppState {
             tracked_radar_path: None,
             tracked_gate_id: None,
             modal: Modal::None,
+            snoozed_takeover_id: None,
             active_notice: None,
             message_log: Vec::new(),
             celebrate_until: None,
@@ -473,7 +481,24 @@ impl AppState {
         if self.tab == Tab::Radar {
             self.ensure_selected_radar_graph();
         }
+        self.sync_takeover_modal();
         Ok(())
+    }
+
+    pub fn sync_takeover_modal(&mut self) {
+        if let Some(req) = self.snapshot.pending_takeover.clone() {
+            if matches!(self.modal, Modal::ConfirmTakeover { .. })
+                || (matches!(self.modal, Modal::None)
+                    && self.snoozed_takeover_id != Some(req.request_id))
+            {
+                self.modal = Modal::ConfirmTakeover { request: req };
+            }
+        } else {
+            self.snoozed_takeover_id = None;
+            if matches!(self.modal, Modal::ConfirmTakeover { .. }) {
+                self.modal = Modal::None;
+            }
+        }
     }
 
     pub fn is_celebrating(&self) -> bool {
@@ -1164,6 +1189,7 @@ impl AppState {
             PaletteAction::CopyBrief => self.copy_selected_brief(),
             PaletteAction::CopyStarterPrompt => self.copy_selected_starter_prompt(),
             PaletteAction::CopyMastermindTakeover => self.copy_mastermind_takeover(),
+            PaletteAction::ReviewTakeover => self.open_takeover_review(),
             PaletteAction::FeedGary => self.feed_gary(),
             PaletteAction::PatGary => self.pat_gary(),
             PaletteAction::CycleGaryHat => self.cycle_gary_hat(),
@@ -1255,6 +1281,53 @@ impl AppState {
             }
             Err(e) => self.notify_error(format!("Reject failed: {e}")),
         }
+    }
+
+    pub fn open_takeover_review(&mut self) {
+        if let Ok(Some(req)) = sessions::latest_pending_takeover(&self.store.conn) {
+            self.snoozed_takeover_id = None;
+            self.snapshot.pending_takeover = Some(req.clone());
+            self.modal = Modal::ConfirmTakeover { request: req };
+        } else {
+            self.notify_info("No pending Mastermind overtake requests");
+        }
+    }
+
+    pub fn confirm_approve_takeover(&mut self, request_id: i64) {
+        match sessions::approve_takeover(&mut self.store, request_id) {
+            Ok((req, _promoted)) => {
+                self.snoozed_takeover_id = None;
+                let _ = self.refresh_snapshot();
+                self.notify_success(format!(
+                    "Approved Mastermind overtake #{}: {} -> {}",
+                    req.request_id,
+                    req.current_model.as_deref().unwrap_or("unknown"),
+                    req.challenger_model
+                ));
+            }
+            Err(e) => self.notify_error(format!("Takeover approval failed: {e}")),
+        }
+    }
+
+    pub fn confirm_deny_takeover(&mut self, request_id: i64) {
+        match sessions::deny_takeover(&mut self.store, request_id) {
+            Ok(req) => {
+                self.snoozed_takeover_id = None;
+                let _ = self.refresh_snapshot();
+                self.notify_warn(format!(
+                    "Denied Mastermind overtake #{} from {} ({})",
+                    req.request_id, req.challenger_client, req.challenger_model
+                ));
+            }
+            Err(e) => self.notify_error(format!("Takeover denial failed: {e}")),
+        }
+    }
+
+    pub fn defer_takeover(&mut self, request_id: i64) {
+        self.snoozed_takeover_id = Some(request_id);
+        self.notify_warn(format!(
+            "Pending Mastermind overtake #{request_id} deferred — press O to review"
+        ));
     }
 }
 
@@ -1610,6 +1683,7 @@ pub fn load_snapshot(
     let pet = pet::load_pet(&conn);
     let mastermind_doc = mastermind::load_doc(&conn);
     let mastermind_log = mastermind::list_log(&conn, 12)?;
+    let pending_takeover = sessions::latest_pending_takeover(&conn)?;
     let task_wave = task_wave_map(&tasks);
     let waves = compute_execution_waves(&tasks, workflow_config.max_parallel_workers);
     let mut starter_prompts = HashMap::new();
@@ -1640,5 +1714,6 @@ pub fn load_snapshot(
         selected_module_graph: None,
         mastermind_doc,
         mastermind_log,
+        pending_takeover,
     })
 }

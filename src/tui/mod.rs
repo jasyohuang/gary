@@ -170,6 +170,21 @@ pub fn handle_key(app: &mut AppState, key: KeyEvent) {
             }
             return;
         }
+        Modal::ConfirmTakeover { request } => {
+            match key.code {
+                KeyCode::Char('y') | KeyCode::Char('Y') => {
+                    app.confirm_approve_takeover(request.request_id);
+                }
+                KeyCode::Char('n') | KeyCode::Char('N') => {
+                    app.confirm_deny_takeover(request.request_id);
+                }
+                KeyCode::Esc | KeyCode::Enter => {
+                    app.defer_takeover(request.request_id);
+                }
+                _ => app.modal = Modal::ConfirmTakeover { request },
+            }
+            return;
+        }
         Modal::RejectNotes { task_id, mut input } => {
             match key.code {
                 KeyCode::Esc => {}
@@ -426,6 +441,7 @@ pub fn handle_key(app: &mut AppState, key: KeyEvent) {
         KeyCode::Char('y') => app.copy_selected_brief(),
         KeyCode::Char('s') => app.copy_selected_starter_prompt(),
         KeyCode::Char('T') => app.copy_mastermind_takeover(),
+        KeyCode::Char('O') => app.open_takeover_review(),
         KeyCode::Char('f') => app.feed_gary(),
         KeyCode::Char('P') => app.pat_gary(),
         KeyCode::Char('H') => app.cycle_gary_hat(),

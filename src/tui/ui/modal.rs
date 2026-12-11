@@ -7,6 +7,8 @@ use ratatui::widgets::{
     Wrap,
 };
 
+use crate::core::mastermind::brief_sid;
+use crate::core::sessions::TakeoverRequest;
 use crate::store::registry::RegistryEntry;
 use crate::tui::app::{Notice, NoticeKind};
 use crate::tui::theme::{self, TuiConfig};
@@ -73,6 +75,72 @@ pub fn render_confirm_merge(
         )),
     ];
     let block = theme::modal_block("Gate Merge", cfg);
+    frame.render_widget(
+        Paragraph::new(text).block(block).wrap(Wrap { trim: false }),
+        popup,
+    );
+}
+
+pub fn render_confirm_takeover(
+    frame: &mut Frame,
+    area: Rect,
+    req: &TakeoverRequest,
+    cfg: &TuiConfig,
+) {
+    let pal = cfg.palette();
+    let popup = centered_rect(76, 48, area);
+    frame.render_widget(Clear, popup);
+
+    let cur_model = req.current_model.as_deref().unwrap_or("unknown");
+    let mut text = vec![
+        Line::from(Span::styled(
+            "Allow new LLM session to overtake Mastermind role? [y/N]",
+            Style::default().fg(pal.amber).add_modifier(Modifier::BOLD),
+        )),
+        Line::from(""),
+        Line::from(vec![
+            Span::styled("Current:    ", theme::muted_style_cfg(cfg)),
+            Span::styled(
+                format!(
+                    "{} ({}) [{}]",
+                    req.current_client,
+                    cur_model,
+                    brief_sid(&req.current_session_id)
+                ),
+                Style::default().fg(pal.text_primary),
+            ),
+        ]),
+        Line::from(vec![
+            Span::styled("Challenger: ", theme::muted_style_cfg(cfg)),
+            Span::styled(
+                format!(
+                    "{} ({}) [{}]",
+                    req.challenger_client,
+                    req.challenger_model,
+                    brief_sid(&req.challenger_session_id)
+                ),
+                Style::default().fg(pal.cyan).add_modifier(Modifier::BOLD),
+            ),
+        ]),
+    ];
+    if !req.reason.trim().is_empty() {
+        text.push(Line::from(vec![
+            Span::styled("Reason:     ", theme::muted_style_cfg(cfg)),
+            Span::styled(req.reason.trim(), Style::default().fg(pal.text_primary)),
+        ]));
+    }
+    text.push(Line::from(""));
+    text.push(Line::from(Span::styled(
+        "Only 1 Mastermind may be active. Approving demotes the current Mastermind.",
+        Style::default().fg(pal.mint),
+    )));
+    text.push(Line::from(Span::styled(
+        "Press y to APPROVE, n to DENY, or Esc / Enter to defer (reopen with O).",
+        theme::muted_style_cfg(cfg),
+    )));
+
+    let title = format!("Mastermind Overtake Request #{}", req.request_id);
+    let block = theme::modal_block(&title, cfg);
     frame.render_widget(
         Paragraph::new(text).block(block).wrap(Wrap { trim: false }),
         popup,

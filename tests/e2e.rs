@@ -2,12 +2,46 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use gary::core::brief;
+use gary::core::sessions;
 use gary::store::Store;
+use gary::tui::app::{AppState, Modal};
+use gary::tui::handle_key;
+use gary::tui::theme::TuiConfig;
 use tempfile::TempDir;
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+struct DataDirGuard {
+    prev: Option<std::ffi::OsString>,
+}
+
+impl DataDirGuard {
+    fn set(path: &Path) -> Self {
+        let prev = std::env::var_os("GARY_DATA_DIR");
+        // SAFETY: serialized across tests in this binary by `ENV_LOCK`.
+        unsafe {
+            std::env::set_var("GARY_DATA_DIR", path);
+        }
+        Self { prev }
+    }
+}
+
+impl Drop for DataDirGuard {
+    fn drop(&mut self) {
+        // SAFETY: serialized across tests in this binary by `ENV_LOCK`.
+        unsafe {
+            if let Some(p) = &self.prev {
+                std::env::set_var("GARY_DATA_DIR", p);
+            } else {
+                std::env::remove_var("GARY_DATA_DIR");
+            }
+        }
+    }
+}
 
 fn init_temp_repo() -> TempDir {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -194,6 +228,7 @@ fn e2e_full_lifecycle_global_zero_footprint() {
 
     let d = data_dir.path();
     let h = home_dir.path();
+    let _data_dir_guard = DataDirGuard::set(d);
 
     // 1. `gary init --global` -> zero untracked files in repo
     let init_out = Command::new(gary_bin)
@@ -228,11 +263,39 @@ fn e2e_full_lifecycle_global_zero_footprint() {
         serde_json::json!({ "role": "mastermind", "model": "gpt-5" }),
     );
     assert!(err, "competing mastermind should fail: {msg}");
-    let (err, _) = mm2.call_tool(
+
+    // Confirm mm2's takeover interactively via gary tui (`ConfirmTakeover` + `y`).
+    let repo_for_tui = repo.path().to_path_buf();
+    let tui_thread = std::thread::spawn(move || {
+        let start = Instant::now();
+        loop {
+            if let Ok(store) = Store::open(&repo_for_tui)
+                && let Ok(Some(_req)) = sessions::latest_pending_takeover(&store.conn)
+            {
+                let mut app = AppState::new_with_config(store, TuiConfig::default()).unwrap();
+                assert!(matches!(app.modal, Modal::ConfirmTakeover { .. }));
+                handle_key(&mut app, KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+                break;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "timed out waiting for mm2 takeover request"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    });
+
+    let (err, takeover_res) = mm2.call_tool(
         "register_session",
         serde_json::json!({ "role": "mastermind", "model": "gpt-5", "force_takeover": true }),
     );
-    assert!(!err, "force_takeover should succeed");
+    tui_thread.join().unwrap();
+    assert!(!err, "force_takeover should succeed after tui confirmation: {takeover_res}");
+    assert_eq!(takeover_res["role"], "mastermind");
+    assert_eq!(
+        sessions::active_mastermind_count(&Store::open(repo.path()).unwrap().conn).unwrap(),
+        1
+    );
     mm1.close_cleanly();
 
     // 3. Mastermind plans T001 & T002 + shared lock on src/shared.rs

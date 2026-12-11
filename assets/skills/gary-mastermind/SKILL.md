@@ -27,7 +27,7 @@ Follow this specification literally. Do **not** guess tool names, invent paramet
 
 | Tool | Exact Arguments | Purpose & Constraints |
 | :--- | :--- | :--- |
-| `register_session` | `role`: `"mastermind"` (required)<br>`model`: exact model string (required)<br>`force_takeover`: `bool` (optional, default `false`)<br>`repo_path`: absolute workspace path (recommended; always pass!)<br>`session_id`: optional existing ID to re-register | Acquires the single live Mastermind lease for this repo, binds to `repo_path`, and returns a unique `session_id`. Save it and pass `session_id` on all subsequent calls! |
+| `register_session` | `role`: `"mastermind"` (required)<br>`model`: exact model string (required)<br>`force_takeover`: `bool` (optional, default `false`)<br>`reason`: optional short reason shown in the `gary tui` overtake confirmation modal<br>`repo_path`: absolute workspace path (recommended; always pass!)<br>`session_id`: optional existing ID to re-register | Acquires the single live Mastermind lease for this repo, binds to `repo_path`, and returns a unique `session_id`. When overtaking a live Mastermind, `gary tui` prompts the user for `[y/N]` confirmation so only 1 Mastermind is active. Save `session_id` and pass it on all subsequent calls! |
 | `query_graph` | `target`: file path, suffix, or symbol name (required)<br>`depth`: `1` (default) or `2`<br>`session_id`: optional<br>`repo_path`: optional | Returns `matches`, `callers`, `callees`, `imports`, `imported_by`, `hop2` (if `depth=2`), active `locks`, and `coupling` (`fan_in`/`fan_out`). |
 | `sync_state` | `session_id`: string (recommended; required if multiple conversations share one MCP server)<br>`checkpoint`: optional `MastermindDocPatch` object (partial update to persistent Mastermind continuity docs)<br>`checkpoint_summary`: optional short summary logged to `mastermind_log`<br>`handoff`: optional `bool` (`true` when preparing a token-limit/session handoff) | Optionally persists a Mastermind continuity checkpoint/handoff, updates your sync cursor, and returns: `tasks_changed`, `failures`, `orphaned`, `review_queue`, `dirty_modules`, `active_locks`, `sessions`, `counts`, `workflow_config`, `waves`, `mastermind_doc`, and `mastermind_log`. |
 | `plan_tasks` | `tasks`: array of `TaskInput` (required)<br>`locks`: array of `LockInput` (optional)<br>`mastermind_doc`: optional `MastermindDocPatch` saved atomically with the plan<br>`session_id`: string (recommended; required on shared MCP servers) | Upserts DAG tasks, acquires `mastermind` locks, optionally updates `mastermind_doc` (logged to `mastermind_log`), and returns `task_ids`, `lock_ids`, topological `waves`, `starter_prompts`, and `mastermind_doc`. |
@@ -169,8 +169,11 @@ When you notice long conversation history / high context usage, when finishing a
 
 When you are launched with a **Mastermind Takeover Prompt** (or the user tells you to take over from a previous Mastermind):
 
-1. Call `register_session(role="mastermind", model="<your-actual-model-id>", repo_path="<workspace-absolute-path>", force_takeover=true)` (never pass `force_takeover=true` unless taking over on user request or after pasting a takeover prompt). G.A.R.Y. automatically logs a `"takeover"` entry in `mastermind_log` recording `from_session_id` and `from_model`.
-2. Immediately call `sync_state(session_id="<your-session-id>")` and read `mastermind_doc` and `mastermind_log` alongside `review_queue`, `failures`, `orphaned`, and `waves`.
+1. Call `register_session(role="mastermind", model="<your-actual-model-id>", repo_path="<workspace-absolute-path>", force_takeover=true, reason="Mastermind takeover")` (never pass `force_takeover=true` unless taking over on user request or after pasting a takeover prompt).
+   - **Strict Single-Mastermind Gate:** Only **1 active Mastermind** is permitted per repository. If another live Mastermind currently holds the lease, G.A.R.Y. opens a confirmation modal (`Mastermind Overtake Request`) in **`gary tui`** (`y` approve / `n` deny) and waits briefly before swapping the lease.
+   - **If `register_session` returns `status: "pending_tui_confirmation"`:** **STOP.** Save the returned `session_id`, tell the user the `request_id`, and ask them to confirm the overtake in **`gary tui`** (press **`y`** in the popup, or press **`O`** if deferred), then retry `register_session(..., session_id="<returned-session-id>", force_takeover=true)` or call `sync_state(session_id="<returned-session-id>")`.
+   - **If denied in `gary tui`:** **STOP** and respect the user's decision; the previous Mastermind keeps the lease.
+2. Once registered as Mastermind (G.A.R.Y. automatically logs `"takeover"` in `mastermind_log`), immediately call `sync_state(session_id="<your-session-id>")` and read `mastermind_doc` and `mastermind_log` alongside `review_queue`, `failures`, `orphaned`, and `waves`.
 3. Resume directly from `mastermind_doc.next_steps` and keep logging `checkpoint` updates as you continue.
 
 ---
@@ -179,7 +182,8 @@ When you are launched with a **Mastermind Takeover Prompt** (or the user tells y
 
 | Situation | Exact Action |
 | :--- | :--- |
-| `register_session` fails with `"mastermind lease held by session ..."` | **STOP.** Tell the user which client/PID holds the lease and ask whether to retry with `force_takeover=true`. |
+| `register_session` fails with `"mastermind lease held by session ..."` | **STOP.** Tell the user which client/PID holds the lease and ask whether to retry with `force_takeover=true` (which asks for confirmation in `gary tui`). |
+| `register_session` returns `status: "pending_tui_confirmation"` | **STOP.** Ask the user to press `y` (approve) or `n` (deny) in **`gary tui`** (or press `O` to reopen the modal), then resume with the returned `session_id`. |
 | `register_session` fails with `"could not resolve git repository ..."` | Ensure the workspace has `.git` and at least one commit (`git init && git commit --allow-empty -m "init"`), then retry `register_session(..., repo_path="<workspace-absolute-path>")`. |
 | `submit_or_review(action="approve")` fails with merge conflict | Do **not** resolve conflicts in main yourself. Reject the task with `submit_or_review(action="reject", notes="Rebase/resolve conflict with main on <files>")` so a worker fixes it in the preserved worktree. |
 | Task reaches `blocked` (3 rejections) | Inspect the 3 `rejected_approach` entries, split or clarify the task via `plan_tasks`, or ask the user how to proceed. |

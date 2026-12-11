@@ -3,11 +3,19 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use gary::core::mastermind::{self, MastermindDocPatch};
-use gary::core::sessions::{self, Role};
+use gary::core::sessions::{self, RegisterOutcome, Role};
 use gary::core::tasks::{self, LockInput, TaskInput};
 use gary::store::{Store, StoreMode};
+use gary::tui::app::{AppState, Modal};
+use gary::tui::handle_key;
+use gary::tui::theme::TuiConfig;
+use gary::tui::ui;
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
 use tempfile::TempDir;
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
@@ -443,5 +451,361 @@ fn cli_ask_takeover_and_mcp_stdio_continuity_roundtrip() {
             log_val["mastermind_log"].as_array().unwrap().len() >= 3,
             "expected registered, plan_update, handoff entries"
         );
+    });
+}
+
+#[test]
+fn single_mastermind_partial_unique_index_enforced() {
+    with_data_dir(|_| {
+        let repo = init_temp_repo();
+        let mut store = Store::init(repo.path(), StoreMode::Global).expect("init");
+        let pid = std::process::id();
+
+        sessions::create_session(&mut store, "m1", "claude", "1.0", pid, 1, None).unwrap();
+        sessions::create_session(&mut store, "m2", "codex", "1.0", pid, 1, None).unwrap();
+        sessions::register(&mut store, "m1", Role::Mastermind, "claude-opus-4", false).unwrap();
+
+        // Direct SQL attempting a second active Mastermind must fail at DB layer.
+        let err = store
+            .conn
+            .execute(
+                "UPDATE sessions SET role = 'mastermind' WHERE session_id = 'm2'",
+                [],
+            )
+            .expect_err("idx_single_active_mastermind must reject second active mastermind");
+        assert!(
+            err.to_string().contains("UNIQUE constraint failed"),
+            "err={err}"
+        );
+        assert_eq!(sessions::active_mastermind_count(&store.conn).unwrap(), 1);
+    });
+}
+
+#[test]
+fn tui_modal_auto_opens_and_handles_defer_deny_and_approve() {
+    with_data_dir(|_| {
+        let repo = init_temp_repo();
+        let mut store = Store::init(repo.path(), StoreMode::Global).expect("init");
+        let pid = std::process::id();
+
+        sessions::create_session(&mut store, "mm1", "claude", "1.0", pid, 1, None).unwrap();
+        sessions::create_session(&mut store, "mm2", "codex", "1.0", pid, 1, None).unwrap();
+
+        let r1 = sessions::register_with_tui_gate(
+            &mut store,
+            "mm1",
+            Role::Mastermind,
+            "claude-opus-4-6",
+            false,
+            None,
+        )
+        .unwrap();
+        assert!(matches!(r1, RegisterOutcome::Registered(_)));
+
+        // Competing session requests overtake -> queued in mastermind_takeovers, challenger remains unassigned
+        let out = sessions::register_with_tui_gate(
+            &mut store,
+            "mm2",
+            Role::Mastermind,
+            "gpt-5.3-codex",
+            true,
+            Some("context exhausted at 95%"),
+        )
+        .unwrap();
+        let req1 = match out {
+            RegisterOutcome::PendingTakeover(r) => r,
+            other => panic!("expected PendingTakeover, got {other:?}"),
+        };
+        assert_eq!(req1.status, "pending");
+        assert_eq!(sessions::active_mastermind_count(&store.conn).unwrap(), 1);
+        assert_eq!(
+            sessions::get_session(&store.conn, "mm1").unwrap().unwrap().role,
+            Role::Mastermind
+        );
+        assert_eq!(
+            sessions::get_session(&store.conn, "mm2").unwrap().unwrap().role,
+            Role::Unassigned
+        );
+
+        // Open TUI -> Modal::ConfirmTakeover opens automatically and renders cleanly
+        let tui_store = Store::open(repo.path()).unwrap();
+        let mut app = AppState::new_with_config(tui_store, TuiConfig::default()).unwrap();
+        assert!(matches!(app.modal, Modal::ConfirmTakeover { .. }));
+
+        let backend = TestBackend::new(100, 32);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|f| ui::draw(f, &app)).unwrap();
+
+        // Enter must NEVER approve; it defers cleanly
+        handle_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(app.modal, Modal::None));
+        assert_eq!(app.snoozed_takeover_id, Some(req1.request_id));
+        assert_eq!(
+            sessions::get_session(&app.store.conn, "mm1").unwrap().unwrap().role,
+            Role::Mastermind
+        );
+
+        // Background refresh respects snooze until user presses 'O'
+        app.refresh_snapshot().unwrap();
+        assert!(matches!(app.modal, Modal::None));
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('O'), KeyModifiers::SHIFT));
+        assert!(matches!(app.modal, Modal::ConfirmTakeover { .. }));
+
+        // Pressing 'n' denies takeover; mm1 keeps lease, count stays 1
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE));
+        assert!(matches!(app.modal, Modal::None));
+        assert_eq!(
+            sessions::get_takeover_request(&app.store.conn, req1.request_id)
+                .unwrap()
+                .unwrap()
+                .status,
+            "denied"
+        );
+        assert_eq!(
+            sessions::get_session(&app.store.conn, "mm1").unwrap().unwrap().role,
+            Role::Mastermind
+        );
+        assert_eq!(sessions::active_mastermind_count(&app.store.conn).unwrap(), 1);
+
+        // Challenger requests takeover again -> TUI opens modal -> press 'y' to approve!
+        let out2 = sessions::register_with_tui_gate(
+            &mut app.store,
+            "mm2",
+            Role::Mastermind,
+            "gpt-5.3-codex",
+            true,
+            Some("user approved switch"),
+        )
+        .unwrap();
+        let req2 = match out2 {
+            RegisterOutcome::PendingTakeover(r) => r,
+            other => panic!("expected PendingTakeover, got {other:?}"),
+        };
+        app.refresh_snapshot().unwrap();
+        assert!(matches!(app.modal, Modal::ConfirmTakeover { .. }));
+
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+        assert!(matches!(app.modal, Modal::None));
+        assert_eq!(
+            sessions::get_takeover_request(&app.store.conn, req2.request_id)
+                .unwrap()
+                .unwrap()
+                .status,
+            "approved"
+        );
+        assert_eq!(sessions::active_mastermind_count(&app.store.conn).unwrap(), 1);
+        assert_eq!(
+            sessions::get_session(&app.store.conn, "mm1").unwrap().unwrap().role,
+            Role::Unassigned
+        );
+        assert_eq!(
+            sessions::get_session(&app.store.conn, "mm2").unwrap().unwrap().role,
+            Role::Mastermind
+        );
+
+        // mm1 sync_state is now rejected; mm2 succeeds and sees logged TUI takeover
+        let err = tasks::sync_state(&mut app.store, "mm1").expect_err("demoted mm1 must fail");
+        assert!(err.to_string().contains("requires role mastermind"), "err={err}");
+
+        let sync2 = tasks::sync_state(&mut app.store, "mm2").unwrap();
+        assert_eq!(sync2.mastermind_log[0].event_kind, "takeover");
+        assert!(
+            sync2.mastermind_log[0]
+                .summary
+                .contains("confirmed in gary tui"),
+            "summary={}",
+            sync2.mastermind_log[0].summary
+        );
+    });
+}
+
+#[test]
+fn mcp_stdio_register_session_waits_for_tui_confirmation_and_timeout() {
+    with_data_dir(|data_dir| {
+        let repo = init_temp_repo();
+        let gary_bin = env!("CARGO_BIN_EXE_gary");
+
+        // 1. Test timeout (GARY_TAKEOVER_WAIT_SECS=0) returns pending_tui_confirmation immediately
+        {
+            let mut child = Command::new(gary_bin)
+                .current_dir(repo.path())
+                .env("GARY_DATA_DIR", data_dir)
+                .env("GARY_TAKEOVER_WAIT_SECS", "0")
+                .arg("mcp")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("spawn gary mcp (timeout check)");
+            let mut stdin = child.stdin.take().unwrap();
+            let mut reader = BufReader::new(child.stdout.take().unwrap());
+
+            let mut write_json = |val: &serde_json::Value| {
+                writeln!(stdin, "{}", serde_json::to_string(val).unwrap()).unwrap();
+                stdin.flush().unwrap();
+            };
+            let mut next_resp = |write: &mut dyn FnMut(&serde_json::Value)| -> serde_json::Value {
+                loop {
+                    let mut line = String::new();
+                    assert!(reader.read_line(&mut line).unwrap() > 0);
+                    let parsed: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
+                    if parsed.get("method").and_then(|m| m.as_str()) == Some("roots/list") {
+                        write(&serde_json::json!({
+                            "jsonrpc": "2.0", "id": parsed["id"], "result": { "roots": [] }
+                        }));
+                        continue;
+                    }
+                    return parsed;
+                }
+            };
+
+            write_json(&serde_json::json!({
+                "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "client-a", "version": "1.0" } }
+            }));
+            let _ = next_resp(&mut write_json);
+            write_json(&serde_json::json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
+
+            // mm1 registers cleanly
+            write_json(&serde_json::json!({
+                "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                "params": { "name": "register_session", "arguments": { "role": "mastermind", "model": "claude-opus-4-6" } }
+            }));
+            let r1 = next_resp(&mut write_json);
+            assert_ne!(r1["result"]["isError"], true);
+
+            // mm2 requests force_takeover -> with WAIT_SECS=0 returns pending_tui_confirmation
+            write_json(&serde_json::json!({
+                "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                "params": {
+                    "name": "register_session",
+                    "arguments": {
+                        "role": "mastermind",
+                        "model": "gpt-5.3-codex",
+                        "force_takeover": true,
+                        "reason": "context full"
+                    }
+                }
+            }));
+            let r2 = next_resp(&mut write_json);
+            assert_ne!(r2["result"]["isError"], true, "r2={r2}");
+            let payload: serde_json::Value =
+                serde_json::from_str(r2["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+            assert_eq!(payload["status"], "pending_tui_confirmation");
+            assert!(payload["request_id"].as_i64().unwrap() >= 1);
+            assert!(payload["session_id"].as_str().is_some());
+
+            drop(stdin);
+            assert!(child.wait().unwrap().success());
+        }
+
+        // 2. Test live TUI confirmation unblocks waiting register_session (GARY_TAKEOVER_WAIT_SECS=5)
+        let repo2 = init_temp_repo();
+        let mut child = Command::new(gary_bin)
+            .current_dir(repo2.path())
+            .env("GARY_DATA_DIR", data_dir)
+            .env("GARY_TAKEOVER_WAIT_SECS", "5")
+            .arg("mcp")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn gary mcp (wait check)");
+        let mut stdin = child.stdin.take().unwrap();
+        let mut reader = BufReader::new(child.stdout.take().unwrap());
+
+        let mut write_json = |val: &serde_json::Value| {
+            writeln!(stdin, "{}", serde_json::to_string(val).unwrap()).unwrap();
+            stdin.flush().unwrap();
+        };
+        let mut next_resp = |write: &mut dyn FnMut(&serde_json::Value)| -> serde_json::Value {
+            loop {
+                let mut line = String::new();
+                assert!(reader.read_line(&mut line).unwrap() > 0);
+                let parsed: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
+                if parsed.get("method").and_then(|m| m.as_str()) == Some("roots/list") {
+                    write(&serde_json::json!({
+                        "jsonrpc": "2.0", "id": parsed["id"], "result": { "roots": [] }
+                    }));
+                    continue;
+                }
+                return parsed;
+            }
+        };
+
+        write_json(&serde_json::json!({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "shared-ide", "version": "2.0" } }
+        }));
+        let _ = next_resp(&mut write_json);
+        write_json(&serde_json::json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
+
+        write_json(&serde_json::json!({
+            "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": { "name": "register_session", "arguments": { "role": "mastermind", "model": "claude-opus-4-6" } }
+        }));
+        let r1 = next_resp(&mut write_json);
+        let mm1_rec: serde_json::Value =
+            serde_json::from_str(r1["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        let mm1_sid = mm1_rec["session_id"].as_str().unwrap().to_string();
+
+        // Spawn simulated TUI thread that waits for the pending request and presses 'y'
+        let repo2_path = repo2.path().to_path_buf();
+        let tui_thread = std::thread::spawn(move || {
+            let start = Instant::now();
+            loop {
+                if let Ok(store) = Store::open(&repo2_path)
+                    && let Ok(Some(_req)) = sessions::latest_pending_takeover(&store.conn)
+                {
+                    let mut app = AppState::new_with_config(store, TuiConfig::default()).unwrap();
+                    assert!(matches!(app.modal, Modal::ConfirmTakeover { .. }));
+                    handle_key(&mut app, KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+                    break;
+                }
+                assert!(start.elapsed() < Duration::from_secs(4), "timed out waiting for pending takeover");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        });
+
+        // Challenger calls register_session(force_takeover=true) and blocks until TUI confirms
+        write_json(&serde_json::json!({
+            "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+            "params": {
+                "name": "register_session",
+                "arguments": {
+                    "role": "mastermind",
+                    "model": "gpt-5.3-codex",
+                    "force_takeover": true,
+                    "reason": "mastermind handoff"
+                }
+            }
+        }));
+        let r2 = next_resp(&mut write_json);
+        tui_thread.join().unwrap();
+        assert_ne!(r2["result"]["isError"], true, "r2={r2}");
+        let mm2_rec: serde_json::Value =
+            serde_json::from_str(r2["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(mm2_rec["role"], "mastermind");
+        assert_eq!(mm2_rec["model"], "gpt-5.3-codex");
+        let mm2_sid = mm2_rec["session_id"].as_str().unwrap().to_string();
+        assert_ne!(mm1_sid, mm2_sid);
+
+        // Old Mastermind mm1 is now rejected on sync_state; mm2 succeeds
+        write_json(&serde_json::json!({
+            "jsonrpc": "2.0", "id": 4, "method": "tools/call",
+            "params": { "name": "sync_state", "arguments": { "session_id": mm1_sid } }
+        }));
+        let s1 = next_resp(&mut write_json);
+        assert_eq!(s1["result"]["isError"], true, "demoted mm1 must fail: {s1}");
+
+        write_json(&serde_json::json!({
+            "jsonrpc": "2.0", "id": 5, "method": "tools/call",
+            "params": { "name": "sync_state", "arguments": { "session_id": mm2_sid } }
+        }));
+        let s2 = next_resp(&mut write_json);
+        assert_ne!(s2["result"]["isError"], true, "promoted mm2 must succeed: {s2}");
+
+        drop(stdin);
+        assert!(child.wait().unwrap().success());
     });
 }

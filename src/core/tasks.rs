@@ -11,7 +11,7 @@ use crate::core::brief::{
 use crate::core::config::{self, WorkflowConfig};
 use crate::core::locks;
 use crate::core::mastermind::{self, MastermindDoc, MastermindDocPatch, MastermindLogEntry};
-use crate::core::sessions::{self, Role, SessionRecord};
+use crate::core::sessions::{self, Role, SessionRecord, TakeoverRequest};
 use crate::graph::query::{ActiveLockInfo, GraphSlice, query_graph};
 use crate::store::Store;
 use crate::util::now_ms;
@@ -103,6 +103,7 @@ pub struct SyncStateResult {
     pub waves: Vec<ExecutionWave>,
     pub mastermind_doc: MastermindDoc,
     pub mastermind_log: Vec<MastermindLogEntry>,
+    pub pending_takeover: Option<TakeoverRequest>,
 }
 
 /// Create/update DAG tasks and optional module locks (`Mastermind` only).
@@ -1034,6 +1035,7 @@ pub fn sync_state_with_checkpoint(
     let waves = brief::compute_execution_waves(&all_tasks, workflow_config.max_parallel_workers);
     let mastermind_doc = mastermind::load_doc(&store.conn);
     let mastermind_log = mastermind::list_log(&store.conn, 20)?;
+    let pending_takeover = sessions::latest_pending_takeover(&store.conn)?;
 
     store.set_meta(&meta_key, &now.to_string())?;
 
@@ -1052,6 +1054,7 @@ pub fn sync_state_with_checkpoint(
         waves,
         mastermind_doc,
         mastermind_log,
+        pending_takeover,
     })
 }
 

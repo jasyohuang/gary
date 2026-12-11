@@ -18,11 +18,11 @@ use serde::Deserialize;
 use crate::core::brief;
 use crate::core::liveness;
 use crate::core::mastermind::MastermindDocPatch;
-use crate::core::sessions::{self, Role};
+use crate::core::sessions::{self, RegisterOutcome, Role, TakeoverRequest};
 use crate::core::tasks::{self, LockInput, TaskInput};
 use crate::graph;
 use crate::store::Store;
-use crate::store::paths::{self, StoreMode};
+use crate::store::paths::{self, ProjectPaths, StoreMode};
 
 struct McpState {
     stores: HashMap<PathBuf, Store>,
@@ -53,14 +53,26 @@ pub struct GaryServer {
     ctx: Arc<McpContext>,
 }
 
+enum RegAction {
+    NoProject,
+    Immediate(String),
+    WaitTakeover {
+        paths: ProjectPaths,
+        req: Box<TakeoverRequest>,
+        sid: String,
+    },
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct RegisterSessionParams {
     /// Session role: "mastermind" or "worker"
     pub role: String,
     /// Underlying LLM model identifier (e.g. "claude-sonnet-4-6", "gpt-5.3-codex")
     pub model: String,
-    /// Force-claim the single Mastermind lease if another live session holds it
+    /// Request takeover of the single Mastermind lease if another live session holds it (requires user confirmation in gary tui)
     pub force_takeover: Option<bool>,
+    /// Optional reason displayed to the user in gary tui when requesting a Mastermind overtake
+    pub reason: Option<String>,
     /// Optional absolute path to the target git repository/workspace (binds or switches this session to that project)
     pub repo_path: Option<String>,
     /// Optional existing session_id to re-register/update; omit to obtain a unique session_id for this conversation
@@ -366,7 +378,7 @@ impl GaryServer {
         }
     }
 
-    #[tool(description = "Register this conversation as mastermind (exclusive lease) or worker and bind to repo_path. Always returns a unique session_id to pass to subsequent tools when sharing one MCP process.")]
+    #[tool(description = "Register this conversation as mastermind (exclusive lease) or worker and bind to repo_path. Overtaking a live mastermind requires user confirmation in gary tui. Always returns a unique session_id to pass to subsequent tools when sharing one MCP process.")]
     async fn register_session(
         &self,
         Parameters(p): Parameters<RegisterSessionParams>,
@@ -384,7 +396,7 @@ impl GaryServer {
             .map(|g| g.clone())
             .unwrap_or_else(|_| ("unknown".to_string(), "0".to_string()));
 
-        let res = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<String>> {
+        let res = tokio::task::spawn_blocking(move || -> anyhow::Result<RegAction> {
             let mut state = state_arc
                 .lock()
                 .map_err(|_| anyhow::anyhow!("MCP state mutex poisoned"))?;
@@ -403,7 +415,7 @@ impl GaryServer {
             } else if let Ok(r) = ensure_store_in_state(&mut state, &initial_repo) {
                 r
             } else {
-                return Ok(None);
+                return Ok(RegAction::NoProject);
             };
 
             let (sid, created_fresh_row) = if let Some(explicit_sid) = req_sid {
@@ -482,21 +494,24 @@ impl GaryServer {
                 }
             };
 
-            let reg_res = {
+            let (reg_res, paths) = {
                 let store = state.stores.get_mut(&target_root).ok_or_else(|| {
                     anyhow::anyhow!("store missing for {}", target_root.display())
                 })?;
-                sessions::register(
+                let paths = store.paths.clone();
+                let out = sessions::register_with_tui_gate(
                     store,
                     &sid,
                     role,
                     &p.model,
                     p.force_takeover.unwrap_or(false),
-                )
+                    p.reason.as_deref(),
+                );
+                (out, paths)
             };
 
             match reg_res {
-                Ok(rec) => {
+                Ok(RegisterOutcome::Registered(rec)) => {
                     state.session_repos.insert(sid.clone(), target_root.clone());
                     if state.default_repo.is_none() {
                         state.default_repo = Some(target_root);
@@ -505,7 +520,22 @@ impl GaryServer {
                         state.default_session_registered = true;
                     }
                     let json = serde_json::to_string(&rec)?;
-                    Ok(Some(json))
+                    Ok(RegAction::Immediate(json))
+                }
+                Ok(RegisterOutcome::PendingTakeover(req)) => {
+                    // Keep challenger session mapped & alive while awaiting TUI confirmation.
+                    state.session_repos.insert(sid.clone(), target_root.clone());
+                    if state.default_repo.is_none() {
+                        state.default_repo = Some(target_root);
+                    }
+                    if sid == default_sid {
+                        state.default_session_registered = true;
+                    }
+                    Ok(RegAction::WaitTakeover {
+                        paths,
+                        req: Box::new(req),
+                        sid,
+                    })
                 }
                 Err(e) => {
                     if created_fresh_row && let Some(store) = state.stores.get_mut(&target_root) {
@@ -522,10 +552,15 @@ impl GaryServer {
         .map_err(|e| McpError::internal_error(format!("worker join error: {e}"), None))?;
 
         match res {
-            Ok(Some(json)) => Ok(CallToolResult::success(vec![ContentBlock::text(json)])),
-            Ok(None) => Ok(CallToolResult::error(vec![ContentBlock::text(
+            Ok(RegAction::NoProject) => Ok(CallToolResult::error(vec![ContentBlock::text(
                 "no project resolved; pass repo_path=\"/absolute/path/to/repo\" to register_session, or start gary mcp inside a git repository",
             )])),
+            Ok(RegAction::Immediate(json)) => {
+                Ok(CallToolResult::success(vec![ContentBlock::text(json)]))
+            }
+            Ok(RegAction::WaitTakeover { paths, req, sid }) => {
+                wait_for_takeover_confirmation(paths, *req, sid).await
+            }
             Err(e) => Ok(CallToolResult::error(vec![ContentBlock::text(format!("{e:#}"))])),
         }
     }
@@ -788,6 +823,98 @@ fn normalize_opt(opt: Option<String>) -> Option<String> {
             Some(t.to_string())
         }
     })
+}
+
+async fn wait_for_takeover_confirmation(
+    paths: ProjectPaths,
+    req: TakeoverRequest,
+    sid: String,
+) -> Result<CallToolResult, McpError> {
+    let wait_secs: u64 = std::env::var("GARY_TAKEOVER_WAIT_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(20);
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(wait_secs);
+
+    loop {
+        let p = paths.clone();
+        let req_id = req.request_id;
+        let sid_lookup = sid.clone();
+        let check = tokio::task::spawn_blocking(
+            move || -> anyhow::Result<(Option<TakeoverRequest>, Option<sessions::SessionRecord>)> {
+                let conn = Store::open_secondary_conn(&p)?;
+                let cur = sessions::get_takeover_request(&conn, req_id)?;
+                let sess = if cur.as_ref().is_some_and(|r| r.status == "approved") {
+                    sessions::get_session(&conn, &sid_lookup)?
+                } else {
+                    None
+                };
+                Ok((cur, sess))
+            },
+        )
+        .await
+        .map_err(|e| McpError::internal_error(format!("takeover check join error: {e}"), None))?;
+
+        match check {
+            Ok((Some(cur), sess)) => match cur.status.as_str() {
+                "approved" => {
+                    if let Some(rec) = sess {
+                        let json = serde_json::to_string(&rec).map_err(|e| {
+                            McpError::internal_error(format!("json encode error: {e}"), None)
+                        })?;
+                        return Ok(CallToolResult::success(vec![ContentBlock::text(json)]));
+                    }
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
+                        "takeover request #{} approved, but session '{}' was not found",
+                        req.request_id, sid
+                    ))]));
+                }
+                "denied" => {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
+                        "mastermind overtake request #{} was denied by user in gary tui; existing mastermind retains the lease",
+                        req.request_id
+                    ))]));
+                }
+                "cancelled" | "expired" => {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
+                        "mastermind overtake request #{} was {}",
+                        req.request_id, cur.status
+                    ))]));
+                }
+                _ => {}
+            },
+            Ok((None, _)) => {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
+                    "mastermind overtake request #{} vanished",
+                    req.request_id
+                ))]));
+            }
+            Err(e) => {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(format!("{e:#}"))]));
+            }
+        }
+
+        if tokio::time::Instant::now() >= deadline {
+            let payload = serde_json::json!({
+                "status": "pending_tui_confirmation",
+                "request_id": req.request_id,
+                "session_id": sid,
+                "challenger_model": req.challenger_model,
+                "current_mastermind_session_id": req.current_session_id,
+                "current_mastermind_model": req.current_model,
+                "reason": req.reason,
+                "message": format!(
+                    "Mastermind overtake request #{} requires user confirmation in `gary tui`. Ask the user to press `y` to approve (or `n` to deny) in `gary tui`, then retry `register_session(role=\"mastermind\", model=\"{}\", session_id=\"{}\", force_takeover=true)` or call `sync_state(session_id=\"{}\")`.",
+                    req.request_id, req.challenger_model, sid, sid
+                ),
+            });
+            return Ok(CallToolResult::success(vec![ContentBlock::text(
+                payload.to_string(),
+            )]));
+        }
+
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
 }
 
 fn open_repo_store(start: &Path) -> anyhow::Result<Store> {

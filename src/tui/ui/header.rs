@@ -92,6 +92,13 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
         ));
     }
 
+    if app.snapshot.pending_takeover.is_some() {
+        top_spans.push(Span::styled(
+            format!("{} TAKEOVER(O) ", g.warn),
+            Style::default().fg(pal.amber).add_modifier(Modifier::BOLD),
+        ));
+    }
+
     if col_count > 0 {
         top_spans.push(Span::styled(
             format!("{} {col_count} col ", g.warn),
