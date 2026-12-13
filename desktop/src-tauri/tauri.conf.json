@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "G.A.R.Y.",
+  "productName": "gary",
   "version": "0.1.0",
   "identifier": "dev.gary.desktop",
   "build": {
