@@ -1,0 +1,871 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type {
+  DesktopSnapshot,
+  DiffPayloadDto,
+  GraphSliceDto,
+  PetDto,
+  ProjectEntryDto,
+  StarterPromptDto,
+  TakeoverRequestDto,
+  TaskDto,
+  WorkflowConfigDto,
+} from "../types/gary";
+
+const PREVIEW_HATS: ReadonlyArray<readonly [string, string]> = [
+  ["none", ""],
+  ["leaf", "🌿"],
+  ["cap", "🧢"],
+  ["goggles", "🥽"],
+  ["wizard", "🧙"],
+  ["crown", "👑"],
+];
+
+export function isTauriRuntime(): boolean {
+  if (typeof window === "undefined") return false;
+  const win = window as unknown as Record<string, unknown>;
+  return "__TAURI_INTERNALS__" in win && Boolean(win.__TAURI_INTERNALS__);
+}
+
+export function createMockSnapshot(): DesktopSnapshot {
+  const now = Date.now();
+  return {
+    generated_at: now,
+    project_name: "G.A.R.Y. (Preview)",
+    repo_root: "/Users/preview/Projects/GARY",
+    repo_hash: "6be5fdd4226005f2",
+    store_mode: "global",
+    tasks: [
+      {
+        task_id: "T001",
+        title: "Bootstrap Tauri v2 workspace & IPC types",
+        spec: "Scaffold desktop/ workspace and mirrored DTO structs.",
+        acceptance_criteria: "cargo check and npm run build succeed.",
+        status: "done",
+        depends_on: [],
+        modules: ["desktop/src-tauri/src/types.rs", "desktop/src/types/gary.ts"],
+        assigned_session_id: "sess-worker-1",
+        worktree_path: null,
+        branch_name: "gary/T001",
+        priority: 300,
+        wave: 1,
+        attempts: [],
+        created_at: now - 3600_000,
+        updated_at: now - 1800_000,
+      },
+      {
+        task_id: "T003",
+        title: "Build frontend shell, Pulse view, Gary Pet, and Project Switcher",
+        spec: "Implement useGary hook and shell UI components.",
+        acceptance_criteria: "npm run build succeeds with zero TypeScript errors.",
+        status: "in_progress",
+        depends_on: ["T001"],
+        modules: [
+          "desktop/src/hooks/useGary.ts",
+          "desktop/src/components/PulseView.tsx",
+          "desktop/src/components/GaryPet.tsx",
+        ],
+        assigned_session_id: "sess-worker-2",
+        worktree_path: "/tmp/gary/worktrees/T003",
+        branch_name: "gary/T003",
+        priority: 200,
+        wave: 2,
+        attempts: [],
+        created_at: now - 1500_000,
+        updated_at: now - 120_000,
+      },
+      {
+        task_id: "T004",
+        title: "Build Board, Radar, Gate, DiffViewer, and GraphExplorer views",
+        spec: "Implement Kanban board, CodeGraph radar, and review gate.",
+        acceptance_criteria: "All views render snapshot data cleanly.",
+        status: "review",
+        depends_on: ["T001"],
+        modules: [
+          "desktop/src/components/BoardView.tsx",
+          "desktop/src/components/GateView.tsx",
+        ],
+        assigned_session_id: "sess-worker-3",
+        worktree_path: "/tmp/gary/worktrees/T004",
+        branch_name: "gary/T004",
+        priority: 200,
+        wave: 2,
+        attempts: [],
+        created_at: now - 1400_000,
+        updated_at: now - 60_000,
+      },
+    ],
+    sessions: [
+      {
+        session_id: "sess-mastermind-1",
+        client_name: "Claude Code",
+        client_version: "2.1",
+        model: "claude-opus-4-6",
+        pid: 41200,
+        ppid: 41180,
+        role: "mastermind",
+        status: "active",
+        current_task_id: null,
+        started_at: now - 3600_000,
+        last_seen: now - 5_000,
+        proc_start_time: now - 3600_000,
+        is_alive: true,
+      },
+      {
+        session_id: "sess-worker-2",
+        client_name: "Antigravity",
+        client_version: "1.0",
+        model: "gary-desktop-shell-ui",
+        pid: 74736,
+        ppid: 74685,
+        role: "worker",
+        status: "working",
+        current_task_id: "T003",
+        started_at: now - 900_000,
+        last_seen: now - 2_000,
+        proc_start_time: now - 900_000,
+        is_alive: true,
+      },
+      {
+        session_id: "sess-worker-3",
+        client_name: "Codex",
+        client_version: "0.9",
+        model: "gpt-5.3-codex",
+        pid: 75112,
+        ppid: 75001,
+        role: "worker",
+        status: "idle",
+        current_task_id: "T004",
+        started_at: now - 1200_000,
+        last_seen: now - 45_000,
+        proc_start_time: now - 1200_000,
+        is_alive: true,
+      },
+    ],
+    locks: [
+      {
+        lock_id: 1,
+        module_path: "src",
+        owner_session_id: "sess-mastermind-1",
+        task_id: null,
+        locked_by: "mastermind",
+        reason: "Keep core library untouched while building desktop cockpit",
+        expires_at: null,
+        created_at: now - 3600_000,
+      },
+    ],
+    waves: [
+      {
+        wave_number: 1,
+        mode: "serial",
+        task_ids: ["T001"],
+        blocked_by_waves: [],
+      },
+      {
+        wave_number: 2,
+        mode: "parallel",
+        task_ids: ["T003", "T004"],
+        blocked_by_waves: [1],
+      },
+    ],
+    radar_nodes: [],
+    collisions: [],
+    counts: {
+      ready: 0,
+      in_progress: 1,
+      review: 1,
+      done: 1,
+      orphaned: 0,
+    },
+    pet: {
+      name: "Gary",
+      xp: 35,
+      level: 2,
+      xp_for_next_level: 100,
+      happiness: 85,
+      hunger: 75,
+      hat_index: 1,
+      hat_id: "leaf",
+      hat_emoji: "🌿",
+      unlocked_hat_count: 3,
+      tasks_celebrated: 4,
+      last_interaction_ms: now - 120_000,
+    },
+    workflow_config: {
+      review_mode: "human_triggered",
+      merge_policy: "tui_gate",
+      max_parallel_workers: 2,
+      preferred_llms: ["Claude Code", "Codex"],
+      test_command: "cargo test",
+      project_notes: "Browser preview fallback snapshot (no Tauri runtime detected).",
+    },
+    mastermind_doc: {
+      revision: 3,
+      updated_by_session_id: "sess-mastermind-1",
+      updated_by_model: "claude-opus-4-6",
+      updated_at: now - 300_000,
+      project_goal: "Ship G.A.R.Y. Desktop Cockpit with live ATC telemetry.",
+      architecture_overview: "Tauri v2 Rust backend + React 19 TypeScript frontend.",
+      decisions: ["Mirror Rust DTOs 1:1 in desktop/src/types/gary.ts"],
+      conventions: ["Use semantic gary-* CSS class names"],
+      dispatch_mode: "parallel",
+      current_phase: "Wave 2 — Frontend Shell & Feature Views",
+      completed_summary: "T001 scaffolding merged.",
+      open_questions: [],
+      next_steps: [
+        "Verify T003 shell components build cleanly",
+        "Integrate App.tsx and global theme in T005",
+      ],
+      risks_and_constraints: ["Keep src/ locked during desktop UI build"],
+      takeover_notes: "",
+    },
+    mastermind_log: [
+      {
+        entry_id: 1,
+        session_id: "sess-mastermind-1",
+        model: "claude-opus-4-6",
+        event_kind: "sync",
+        from_session_id: null,
+        from_model: null,
+        summary: "Planned Wave 2 frontend tasks T003 and T004.",
+        doc_revision: 3,
+        created_at: now - 300_000,
+      },
+    ],
+    pending_takeover: null,
+    projects: [
+      {
+        repo_hash: "6be5fdd4226005f2",
+        path: "/Users/preview/Projects/GARY",
+        name: "G.A.R.Y. (Preview)",
+        mode: "global",
+        last_opened_ms: now,
+        is_active: true,
+      },
+    ],
+  };
+}
+
+function applyPetXp(pet: PetDto, deltaXp: number): PetDto {
+  let xp = pet.xp + deltaXp;
+  let level = Math.max(1, pet.level);
+  let xpForNext = level * 50;
+  while (xp >= xpForNext) {
+    xp -= xpForNext;
+    level += 1;
+    xpForNext = level * 50;
+  }
+  const unlockedHatCount = Math.min(PREVIEW_HATS.length, Math.max(2, level + 1));
+  return {
+    ...pet,
+    xp,
+    level,
+    xp_for_next_level: xpForNext,
+    unlocked_hat_count: unlockedHatCount,
+  };
+}
+
+function recomputeCounts(tasks: TaskDto[]): Record<string, number> {
+  const counts: Record<string, number> = {
+    ready: 0,
+    in_progress: 0,
+    review: 0,
+    done: 0,
+    orphaned: 0,
+  };
+  for (const task of tasks) {
+    counts[task.status] = (counts[task.status] ?? 0) + 1;
+  }
+  return counts;
+}
+
+export interface UseGaryResult {
+  snapshot: DesktopSnapshot | null;
+  loading: boolean;
+  error: string | null;
+  isTauri: boolean;
+  clearError: () => void;
+  refreshSnapshot: () => Promise<DesktopSnapshot>;
+  listProjects: () => Promise<ProjectEntryDto[]>;
+  selectProject: (repoPath: string) => Promise<DesktopSnapshot>;
+  getGraphSlice: (target: string, depth?: number) => Promise<GraphSliceDto>;
+  getTaskDiff: (taskId: string) => Promise<DiffPayloadDto>;
+  approveTask: (taskId: string, notes?: string | null) => Promise<TaskDto>;
+  rejectTask: (taskId: string, notes: string) => Promise<TaskDto>;
+  rethinkTask: (taskId: string, note: string) => Promise<TaskDto>;
+  toggleHumanLock: (modulePath: string, reason?: string | null) => Promise<boolean>;
+  reindexGraph: () => Promise<DesktopSnapshot>;
+  feedGary: () => Promise<PetDto>;
+  patGary: () => Promise<PetDto>;
+  cycleGaryHat: () => Promise<PetDto>;
+  updateWorkflowConfig: (config: WorkflowConfigDto) => Promise<WorkflowConfigDto>;
+  getStarterPrompt: (taskId: string) => Promise<StarterPromptDto>;
+  approveTakeover: (requestId: number) => Promise<TakeoverRequestDto>;
+  denyTakeover: (requestId: number) => Promise<TakeoverRequestDto>;
+}
+
+export function useGary(): UseGaryResult {
+  const tauriAvailable = isTauriRuntime();
+  const [snapshot, setSnapshot] = useState<DesktopSnapshot | null>(() =>
+    tauriAvailable ? null : createMockSnapshot(),
+  );
+  const [loading, setLoading] = useState<boolean>(tauriAvailable);
+  const [error, setError] = useState<string | null>(null);
+
+  const snapshotRef = useRef<DesktopSnapshot | null>(snapshot);
+  snapshotRef.current = snapshot;
+
+  const updateMockSnapshot = useCallback(
+    (updater: (prev: DesktopSnapshot) => DesktopSnapshot): DesktopSnapshot => {
+      const base = snapshotRef.current ?? createMockSnapshot();
+      const next = updater({ ...base, generated_at: Date.now() });
+      snapshotRef.current = next;
+      setSnapshot(next);
+      return next;
+    },
+    [],
+  );
+
+  const clearError = useCallback(() => {
+    setError(null);
+  }, []);
+
+  const runIpc = useCallback(
+    async <T,>(fn: () => Promise<T>): Promise<T> => {
+      try {
+        setError(null);
+        return await fn();
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        setError(message);
+        throw err;
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!tauriAvailable) {
+      setLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    let unlisten: UnlistenFn | null = null;
+
+    async function bootstrap() {
+      try {
+        const initial = await invoke<DesktopSnapshot>("get_snapshot");
+        if (!cancelled) {
+          setSnapshot(initial);
+          setError(null);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : String(err));
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+
+      try {
+        const fn = await listen<DesktopSnapshot>("gary://snapshot", (event) => {
+          if (!cancelled) {
+            setSnapshot(event.payload);
+          }
+        });
+        if (cancelled) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : String(err));
+        }
+      }
+    }
+
+    void bootstrap();
+
+    return () => {
+      cancelled = true;
+      if (unlisten) {
+        unlisten();
+      }
+    };
+  }, [tauriAvailable]);
+
+  const refreshSnapshot = useCallback(async (): Promise<DesktopSnapshot> => {
+    if (!tauriAvailable) {
+      return updateMockSnapshot((prev) => prev);
+    }
+    return runIpc(async () => {
+      const next = await invoke<DesktopSnapshot>("get_snapshot");
+      setSnapshot(next);
+      return next;
+    });
+  }, [tauriAvailable, runIpc, updateMockSnapshot]);
+
+  const listProjects = useCallback(async (): Promise<ProjectEntryDto[]> => {
+    if (!tauriAvailable) {
+      const cur = snapshotRef.current ?? createMockSnapshot();
+      return cur.projects;
+    }
+    return runIpc(() => invoke<ProjectEntryDto[]>("list_projects"));
+  }, [tauriAvailable, runIpc]);
+
+  const selectProject = useCallback(
+    async (repoPath: string): Promise<DesktopSnapshot> => {
+      if (!tauriAvailable) {
+        return updateMockSnapshot((prev) => ({
+          ...prev,
+          repo_root: repoPath,
+          projects: prev.projects.map((p) => ({
+            ...p,
+            is_active: p.path === repoPath,
+          })),
+        }));
+      }
+      return runIpc(async () => {
+        const next = await invoke<DesktopSnapshot>("select_project", {
+          repo_path: repoPath,
+        });
+        setSnapshot(next);
+        return next;
+      });
+    },
+    [tauriAvailable, runIpc, updateMockSnapshot],
+  );
+
+  const getGraphSlice = useCallback(
+    async (target: string, depth?: number): Promise<GraphSliceDto> => {
+      if (!tauriAvailable) {
+        return {
+          target,
+          matches: [],
+          callers: [],
+          callees: [],
+          imports: [],
+          imported_by: [],
+          hop2: depth === 2 ? { callers: [], callees: [], imported_by: [] } : null,
+          locks: [],
+          coupling: { fan_in: 0, fan_out: 0 },
+          truncated: false,
+        };
+      }
+      return runIpc(() =>
+        invoke<GraphSliceDto>("get_graph_slice", { target, depth }),
+      );
+    },
+    [tauriAvailable, runIpc],
+  );
+
+  const getTaskDiff = useCallback(
+    async (taskId: string): Promise<DiffPayloadDto> => {
+      if (!tauriAvailable) {
+        return {
+          task_id: taskId,
+          branch_name: `gary/${taskId}`,
+          base_branch: "main",
+          raw_diff: "",
+          diff_summary: "Preview mode: no git diff available.",
+          files_changed: 0,
+          insertions: 0,
+          deletions: 0,
+          files: [],
+          lock_violations: [],
+        };
+      }
+      return runIpc(() =>
+        invoke<DiffPayloadDto>("get_task_diff", { task_id: taskId }),
+      );
+    },
+    [tauriAvailable, runIpc],
+  );
+
+  const approveTask = useCallback(
+    async (taskId: string, notes?: string | null): Promise<TaskDto> => {
+      if (!tauriAvailable) {
+        let updated: TaskDto | undefined;
+        updateMockSnapshot((prev) => {
+          const tasks = prev.tasks.map((t) => {
+            if (t.task_id !== taskId) return t;
+            updated = { ...t, status: "done", updated_at: Date.now() };
+            return updated;
+          });
+          return {
+            ...prev,
+            tasks,
+            counts: recomputeCounts(tasks),
+          };
+        });
+        if (!updated) {
+          throw new Error(`Task ${taskId} not found`);
+        }
+        return updated;
+      }
+      return runIpc(async () => {
+        const task = await invoke<TaskDto>("approve_task", {
+          task_id: taskId,
+          notes: notes ?? null,
+        });
+        setSnapshot((prev) => {
+          if (!prev) return prev;
+          const tasks = prev.tasks.map((t) =>
+            t.task_id === task.task_id ? task : t,
+          );
+          return { ...prev, tasks, counts: recomputeCounts(tasks) };
+        });
+        return task;
+      });
+    },
+    [tauriAvailable, runIpc, updateMockSnapshot],
+  );
+
+  const rejectTask = useCallback(
+    async (taskId: string, notes: string): Promise<TaskDto> => {
+      if (!tauriAvailable) {
+        let updated: TaskDto | undefined;
+        updateMockSnapshot((prev) => {
+          const tasks = prev.tasks.map((t) => {
+            if (t.task_id !== taskId) return t;
+            updated = { ...t, status: "ready", updated_at: Date.now() };
+            return updated;
+          });
+          return {
+            ...prev,
+            tasks,
+            counts: recomputeCounts(tasks),
+          };
+        });
+        if (!updated) {
+          throw new Error(`Task ${taskId} not found`);
+        }
+        return updated;
+      }
+      return runIpc(async () => {
+        const task = await invoke<TaskDto>("reject_task", {
+          task_id: taskId,
+          notes,
+        });
+        setSnapshot((prev) => {
+          if (!prev) return prev;
+          const tasks = prev.tasks.map((t) =>
+            t.task_id === task.task_id ? task : t,
+          );
+          return { ...prev, tasks, counts: recomputeCounts(tasks) };
+        });
+        return task;
+      });
+    },
+    [tauriAvailable, runIpc, updateMockSnapshot],
+  );
+
+  const rethinkTask = useCallback(
+    async (taskId: string, note: string): Promise<TaskDto> => {
+      if (!tauriAvailable) {
+        let updated: TaskDto | undefined;
+        updateMockSnapshot((prev) => {
+          const tasks = prev.tasks.map((t) => {
+            if (t.task_id !== taskId) return t;
+            updated = { ...t, status: "orphaned", updated_at: Date.now() };
+            return updated;
+          });
+          return {
+            ...prev,
+            tasks,
+            counts: recomputeCounts(tasks),
+          };
+        });
+        if (!updated) {
+          throw new Error(`Task ${taskId} not found`);
+        }
+        return updated;
+      }
+      return runIpc(async () => {
+        const task = await invoke<TaskDto>("rethink_task", {
+          task_id: taskId,
+          note,
+        });
+        setSnapshot((prev) => {
+          if (!prev) return prev;
+          const tasks = prev.tasks.map((t) =>
+            t.task_id === task.task_id ? task : t,
+          );
+          return { ...prev, tasks, counts: recomputeCounts(tasks) };
+        });
+        return task;
+      });
+    },
+    [tauriAvailable, runIpc, updateMockSnapshot],
+  );
+
+  const toggleHumanLock = useCallback(
+    async (modulePath: string, reason?: string | null): Promise<boolean> => {
+      if (!tauriAvailable) {
+        let locked = false;
+        updateMockSnapshot((prev) => {
+          const existing = prev.locks.find(
+            (l) => l.module_path === modulePath && l.locked_by === "human",
+          );
+          if (existing) {
+            locked = false;
+            return {
+              ...prev,
+              locks: prev.locks.filter((l) => l.lock_id !== existing.lock_id),
+            };
+          }
+          locked = true;
+          return {
+            ...prev,
+            locks: [
+              ...prev.locks,
+              {
+                lock_id: Date.now(),
+                module_path: modulePath,
+                owner_session_id: null,
+                task_id: null,
+                locked_by: "human",
+                reason: reason ?? "Locked from preview UI",
+                expires_at: null,
+                created_at: Date.now(),
+              },
+            ],
+          };
+        });
+        return locked;
+      }
+      return runIpc(() =>
+        invoke<boolean>("toggle_human_lock", {
+          module_path: modulePath,
+          reason: reason ?? null,
+        }),
+      );
+    },
+    [tauriAvailable, runIpc, updateMockSnapshot],
+  );
+
+  const reindexGraph = useCallback(async (): Promise<DesktopSnapshot> => {
+    if (!tauriAvailable) {
+      return updateMockSnapshot((prev) => prev);
+    }
+    return runIpc(async () => {
+      const next = await invoke<DesktopSnapshot>("reindex_graph");
+      setSnapshot(next);
+      return next;
+    });
+  }, [tauriAvailable, runIpc, updateMockSnapshot]);
+
+  const feedGary = useCallback(async (): Promise<PetDto> => {
+    if (!tauriAvailable) {
+      let nextPet!: PetDto;
+      updateMockSnapshot((prev) => {
+        nextPet = applyPetXp(
+          {
+            ...prev.pet,
+            hunger: Math.min(100, prev.pet.hunger + 25),
+            happiness: Math.min(100, prev.pet.happiness + 10),
+            last_interaction_ms: Date.now(),
+          },
+          5,
+        );
+        return { ...prev, pet: nextPet };
+      });
+      return nextPet;
+    }
+    return runIpc(async () => {
+      const pet = await invoke<PetDto>("feed_gary");
+      setSnapshot((prev) => (prev ? { ...prev, pet } : prev));
+      return pet;
+    });
+  }, [tauriAvailable, runIpc, updateMockSnapshot]);
+
+  const patGary = useCallback(async (): Promise<PetDto> => {
+    if (!tauriAvailable) {
+      let nextPet!: PetDto;
+      updateMockSnapshot((prev) => {
+        nextPet = applyPetXp(
+          {
+            ...prev.pet,
+            happiness: Math.min(100, prev.pet.happiness + 15),
+            last_interaction_ms: Date.now(),
+          },
+          5,
+        );
+        return { ...prev, pet: nextPet };
+      });
+      return nextPet;
+    }
+    return runIpc(async () => {
+      const pet = await invoke<PetDto>("pat_gary");
+      setSnapshot((prev) => (prev ? { ...prev, pet } : prev));
+      return pet;
+    });
+  }, [tauriAvailable, runIpc, updateMockSnapshot]);
+
+  const cycleGaryHat = useCallback(async (): Promise<PetDto> => {
+    if (!tauriAvailable) {
+      let nextPet!: PetDto;
+      updateMockSnapshot((prev) => {
+        const unlocked = Math.max(2, prev.pet.unlocked_hat_count);
+        const hatIndex = (prev.pet.hat_index + 1) % unlocked;
+        const [hatId, hatEmoji] = PREVIEW_HATS[hatIndex] ?? PREVIEW_HATS[0];
+        nextPet = {
+          ...prev.pet,
+          hat_index: hatIndex,
+          hat_id: hatId,
+          hat_emoji: hatEmoji,
+          last_interaction_ms: Date.now(),
+        };
+        return { ...prev, pet: nextPet };
+      });
+      return nextPet;
+    }
+    return runIpc(async () => {
+      const pet = await invoke<PetDto>("cycle_gary_hat");
+      setSnapshot((prev) => (prev ? { ...prev, pet } : prev));
+      return pet;
+    });
+  }, [tauriAvailable, runIpc, updateMockSnapshot]);
+
+  const updateWorkflowConfig = useCallback(
+    async (config: WorkflowConfigDto): Promise<WorkflowConfigDto> => {
+      if (!tauriAvailable) {
+        updateMockSnapshot((prev) => ({
+          ...prev,
+          workflow_config: config,
+        }));
+        return config;
+      }
+      return runIpc(async () => {
+        const updated = await invoke<WorkflowConfigDto>(
+          "update_workflow_config",
+          { config },
+        );
+        setSnapshot((prev) =>
+          prev ? { ...prev, workflow_config: updated } : prev,
+        );
+        return updated;
+      });
+    },
+    [tauriAvailable, runIpc, updateMockSnapshot],
+  );
+
+  const getStarterPrompt = useCallback(
+    async (taskId: string): Promise<StarterPromptDto> => {
+      if (!tauriAvailable) {
+        const task = snapshotRef.current?.tasks.find(
+          (t) => t.task_id === taskId,
+        );
+        return {
+          task_id: taskId,
+          title: task?.title ?? taskId,
+          wave: task?.wave ?? 1,
+          execution_mode: "parallel",
+          can_start_now: task?.status === "ready",
+          depends_on: task?.depends_on ?? [],
+          prompt_text: `Claim and implement ${taskId} using gary-worker MCP workflow.`,
+        };
+      }
+      return runIpc(() =>
+        invoke<StarterPromptDto>("get_starter_prompt", { task_id: taskId }),
+      );
+    },
+    [tauriAvailable, runIpc],
+  );
+
+  const approveTakeover = useCallback(
+    async (requestId: number): Promise<TakeoverRequestDto> => {
+      if (!tauriAvailable) {
+        const cur = snapshotRef.current?.pending_takeover;
+        const decided: TakeoverRequestDto = {
+          request_id: requestId,
+          challenger_session_id: cur?.challenger_session_id ?? "challenger",
+          challenger_client: cur?.challenger_client ?? "Client",
+          challenger_model: cur?.challenger_model ?? "model",
+          current_session_id: cur?.current_session_id ?? "current",
+          current_client: cur?.current_client ?? "Client",
+          current_model: cur?.current_model ?? null,
+          reason: cur?.reason ?? "",
+          status: "approved",
+          created_at: cur?.created_at ?? Date.now(),
+          decided_at: Date.now(),
+        };
+        updateMockSnapshot((prev) => ({ ...prev, pending_takeover: null }));
+        return decided;
+      }
+      return runIpc(async () => {
+        const decided = await invoke<TakeoverRequestDto>("approve_takeover", {
+          request_id: requestId,
+        });
+        setSnapshot((prev) =>
+          prev ? { ...prev, pending_takeover: null } : prev,
+        );
+        return decided;
+      });
+    },
+    [tauriAvailable, runIpc, updateMockSnapshot],
+  );
+
+  const denyTakeover = useCallback(
+    async (requestId: number): Promise<TakeoverRequestDto> => {
+      if (!tauriAvailable) {
+        const cur = snapshotRef.current?.pending_takeover;
+        const decided: TakeoverRequestDto = {
+          request_id: requestId,
+          challenger_session_id: cur?.challenger_session_id ?? "challenger",
+          challenger_client: cur?.challenger_client ?? "Client",
+          challenger_model: cur?.challenger_model ?? "model",
+          current_session_id: cur?.current_session_id ?? "current",
+          current_client: cur?.current_client ?? "Client",
+          current_model: cur?.current_model ?? null,
+          reason: cur?.reason ?? "",
+          status: "denied",
+          created_at: cur?.created_at ?? Date.now(),
+          decided_at: Date.now(),
+        };
+        updateMockSnapshot((prev) => ({ ...prev, pending_takeover: null }));
+        return decided;
+      }
+      return runIpc(async () => {
+        const decided = await invoke<TakeoverRequestDto>("deny_takeover", {
+          request_id: requestId,
+        });
+        setSnapshot((prev) =>
+          prev ? { ...prev, pending_takeover: null } : prev,
+        );
+        return decided;
+      });
+    },
+    [tauriAvailable, runIpc, updateMockSnapshot],
+  );
+
+  return {
+    snapshot,
+    loading,
+    error,
+    isTauri: tauriAvailable,
+    clearError,
+    refreshSnapshot,
+    listProjects,
+    selectProject,
+    getGraphSlice,
+    getTaskDiff,
+    approveTask,
+    rejectTask,
+    rethinkTask,
+    toggleHumanLock,
+    reindexGraph,
+    feedGary,
+    patGary,
+    cycleGaryHat,
+    updateWorkflowConfig,
+    getStarterPrompt,
+    approveTakeover,
+    denyTakeover,
+  };
+}
