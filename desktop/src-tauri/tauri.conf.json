@@ -14,10 +14,12 @@
       {
         "label": "main",
         "title": "G.A.R.Y. — Agent Cockpit",
-        "width": 1280,
-        "height": 840,
+        "width": 1340,
+        "height": 860,
         "minWidth": 960,
-        "minHeight": 640
+        "minHeight": 640,
+        "resizable": true,
+        "center": true
       }
     ],
     "security": {
@@ -27,6 +29,11 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "category": "DeveloperTool",
+    "copyright": "Copyright © 2026 G.A.R.Y.",
+    "license": "MIT",
+    "shortDescription": "G.A.R.Y. Agent Cockpit",
+    "longDescription": "Visual Air Traffic Control, CodeGraph Collision Radar, Wave/DAG Board, and Merge Gate desktop cockpit for multi-agent coding workflows.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -35,7 +42,33 @@
       "icons/icon.ico"
     ],
     "macOS": {
-      "minimumSystemVersion": "10.15"
+      "minimumSystemVersion": "10.15",
+      "dmg": {
+        "windowSize": {
+          "width": 660,
+          "height": 400
+        },
+        "appPosition": {
+          "x": 180,
+          "y": 170
+        },
+        "applicationFolderPosition": {
+          "x": 480,
+          "y": 170
+        }
+      }
+    },
+    "linux": {
+      "deb": {
+        "section": "devel",
+        "priority": "optional"
+      }
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      },
+      "allowDowngrades": true
     }
   }
 }
