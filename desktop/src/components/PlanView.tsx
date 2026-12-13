@@ -1,0 +1,682 @@
+import { useMemo, useState } from "react";
+import type {
+  DesktopSnapshot,
+  SessionDto,
+  StarterPromptDto,
+  TaskDto,
+  WaveDto,
+} from "../types/gary";
+import type { DesktopTab } from "./Sidebar";
+
+export interface PlanViewProps {
+  snapshot: DesktopSnapshot;
+  onFetchStarterPrompt?: (taskId: string) => Promise<StarterPromptDto>;
+  onNavigateTab?: (tab: DesktopTab) => void;
+}
+
+type PlanStatusFilter =
+  | "all"
+  | "in_progress"
+  | "review"
+  | "ready"
+  | "done"
+  | "blocked_orphaned";
+
+interface ResolvedWorker {
+  label: string;
+  model: string;
+  client: string | null;
+  status: string;
+  isLive: boolean;
+}
+
+function resolveWorkerForTask(
+  task: TaskDto,
+  sessionById: Map<string, SessionDto>,
+): ResolvedWorker | null {
+  if (task.assigned_session_id) {
+    const sess = sessionById.get(task.assigned_session_id);
+    if (sess) {
+      const model = sess.model ?? sess.client_name ?? "worker";
+      const client =
+        sess.client_name && sess.client_name !== "unknown"
+          ? sess.client_name
+          : null;
+      return {
+        label: client ? `${client} · ${model}` : model,
+        model,
+        client,
+        status: sess.status,
+        isLive: sess.is_alive && sess.status !== "disconnected",
+      };
+    }
+    return {
+      label: `session ${task.assigned_session_id.slice(0, 8)}`,
+      model: "assigned",
+      client: null,
+      status: "assigned",
+      isLive: false,
+    };
+  }
+
+  for (let i = task.attempts.length - 1; i >= 0; i--) {
+    const att = task.attempts[i];
+    if (att.model || att.session_id) {
+      const sess = att.session_id ? sessionById.get(att.session_id) : undefined;
+      const model = att.model ?? sess?.model ?? "worker";
+      const client =
+        sess?.client_name && sess.client_name !== "unknown"
+          ? sess.client_name
+          : null;
+      return {
+        label: client ? `${client} · ${model}` : model,
+        model,
+        client,
+        status: att.outcome,
+        isLive: false,
+      };
+    }
+  }
+
+  return null;
+}
+
+function taskStatusClass(status: string): string {
+  switch (status) {
+    case "done":
+      return "gary-status-pill--done";
+    case "in_progress":
+      return "gary-status-pill--progress";
+    case "review":
+      return "gary-status-pill--review";
+    case "blocked":
+    case "orphaned":
+      return "gary-status-pill--alert";
+    default:
+      return "gary-status-pill--ready";
+  }
+}
+
+export function PlanView({
+  snapshot,
+  onFetchStarterPrompt,
+  onNavigateTab,
+}: PlanViewProps) {
+  const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<PlanStatusFilter>("all");
+  const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
+  const [copiedTaskId, setCopiedTaskId] = useState<string | null>(null);
+  const [copyError, setCopyError] = useState<string | null>(null);
+
+  const sessionById = useMemo(() => {
+    const map = new Map<string, SessionDto>();
+    for (const s of snapshot.sessions) {
+      map.set(s.session_id, s);
+    }
+    return map;
+  }, [snapshot.sessions]);
+
+  const taskById = useMemo(() => {
+    const map = new Map<string, TaskDto>();
+    for (const t of snapshot.tasks) {
+      map.set(t.task_id, t);
+    }
+    return map;
+  }, [snapshot.tasks]);
+
+  const summary = useMemo(() => {
+    const total = snapshot.tasks.length;
+    let done = 0;
+    let inProgress = 0;
+    let review = 0;
+    let ready = 0;
+    let blocked = 0;
+    let orphaned = 0;
+
+    for (const t of snapshot.tasks) {
+      switch (t.status) {
+        case "done":
+          done++;
+          break;
+        case "in_progress":
+          inProgress++;
+          break;
+        case "review":
+          review++;
+          break;
+        case "ready":
+          ready++;
+          break;
+        case "blocked":
+          blocked++;
+          break;
+        case "orphaned":
+          orphaned++;
+          break;
+      }
+    }
+
+    const percentDone = total > 0 ? Math.round((done / total) * 100) : 0;
+    const percentInFlight =
+      total > 0 ? Math.round(((inProgress + review) / total) * 100) : 0;
+
+    return {
+      total,
+      done,
+      inProgress,
+      review,
+      ready,
+      blocked,
+      orphaned,
+      percentDone,
+      percentInFlight,
+    };
+  }, [snapshot.tasks]);
+
+  const activeWorkers = useMemo(
+    () =>
+      snapshot.sessions.filter(
+        (s) =>
+          s.is_alive &&
+          s.status !== "disconnected" &&
+          (s.role === "worker" || s.current_task_id !== null),
+      ),
+    [snapshot.sessions],
+  );
+
+  const normalizedWaves = useMemo<
+    Array<{
+      wave: WaveDto;
+      tasks: TaskDto[];
+      done: number;
+      total: number;
+      percent: number;
+    }>
+  >(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const wavesSource: WaveDto[] =
+      snapshot.waves.length > 0
+        ? snapshot.waves
+        : snapshot.tasks.length > 0
+          ? [
+              {
+                wave_number: 1,
+                mode: "serial",
+                task_ids: snapshot.tasks.map((t) => t.task_id),
+                blocked_by_waves: [],
+              },
+            ]
+          : [];
+
+    return wavesSource
+      .map((wave) => {
+        const allWaveTasks = wave.task_ids
+          .map((tid) => taskById.get(tid))
+          .filter((t): t is TaskDto => Boolean(t));
+        const done = allWaveTasks.filter((t) => t.status === "done").length;
+        const total = allWaveTasks.length;
+        const percent = total > 0 ? Math.round((done / total) * 100) : 0;
+
+        const filteredTasks = allWaveTasks.filter((t) => {
+          if (statusFilter !== "all") {
+            if (statusFilter === "blocked_orphaned") {
+              if (t.status !== "blocked" && t.status !== "orphaned") return false;
+            } else if (t.status !== statusFilter) {
+              return false;
+            }
+          }
+          if (!q) return true;
+          const worker = resolveWorkerForTask(t, sessionById);
+          return (
+            t.task_id.toLowerCase().includes(q) ||
+            t.title.toLowerCase().includes(q) ||
+            t.spec.toLowerCase().includes(q) ||
+            t.modules.some((m) => m.toLowerCase().includes(q)) ||
+            (worker ? worker.label.toLowerCase().includes(q) : false)
+          );
+        });
+
+        return { wave, tasks: filteredTasks, done, total, percent };
+      })
+      .filter(
+        (group) =>
+          group.tasks.length > 0 || (statusFilter === "all" && !searchQuery.trim()),
+      );
+  }, [snapshot.waves, snapshot.tasks, taskById, sessionById, statusFilter, searchQuery]);
+
+  async function handleCopyStarterPrompt(task: TaskDto) {
+    setCopyError(null);
+    try {
+      let promptText = "";
+      if (onFetchStarterPrompt) {
+        const dto = await onFetchStarterPrompt(task.task_id);
+        promptText = dto.prompt_text;
+      } else {
+        promptText = [
+          `Use the gary-worker skill for repository ${snapshot.repo_root}.`,
+          `Task ${task.task_id} (Wave ${task.wave}): ${task.title}`,
+          task.spec ? `\nSpec:\n${task.spec}` : "",
+          task.acceptance_criteria
+            ? `\nAcceptance Criteria:\n${task.acceptance_criteria}`
+            : "",
+        ]
+          .filter(Boolean)
+          .join("\n");
+      }
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(promptText);
+      }
+      setCopiedTaskId(task.task_id);
+      window.setTimeout(() => {
+        setCopiedTaskId((cur) => (cur === task.task_id ? null : cur));
+      }, 2200);
+    } catch (err) {
+      setCopyError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  const doc = snapshot.mastermind_doc;
+
+  return (
+    <div className="gary-plan-view">
+      {/* 1. Hero Overview & Overall Build Progress */}
+      <section className="gary-card gary-plan-hero" aria-label="Development plan overview">
+        <div className="gary-plan-hero__top">
+          <div className="gary-plan-hero__headline">
+            <div className="gary-plan-hero__eyebrow">
+              <span className="gary-tag gary-tag--accent">Development Plan</span>
+              <span className="gary-tag gary-tag--muted">
+                Doc Rev #{doc.revision}
+              </span>
+              {doc.dispatch_mode ? (
+                <span className="gary-tag gary-tag--info">
+                  Dispatch: {doc.dispatch_mode}
+                </span>
+              ) : null}
+              {doc.current_phase ? (
+                <span className="gary-tag gary-tag--phase">{doc.current_phase}</span>
+              ) : null}
+            </div>
+            <h2 className="gary-plan-hero__title">
+              {doc.project_goal.trim() ||
+                `${snapshot.project_name} — Build Roadmap & Progress`}
+            </h2>
+            {doc.architecture_overview.trim() ? (
+              <p className="gary-plan-hero__arch">{doc.architecture_overview}</p>
+            ) : null}
+          </div>
+
+          <div className="gary-plan-pct-callout" aria-label={`${summary.percentDone}% complete`}>
+            <span className="gary-plan-pct-callout__value">{summary.percentDone}%</span>
+            <span className="gary-plan-pct-callout__label">
+              {summary.done} / {summary.total} shipped
+            </span>
+          </div>
+        </div>
+
+        <div
+          className="gary-plan-progress-track"
+          role="progressbar"
+          aria-valuenow={summary.percentDone}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-label="Overall task completion percentage"
+        >
+          <div
+            className="gary-plan-progress-fill gary-plan-progress-fill--done"
+            style={{ width: `${summary.percentDone}%` }}
+          />
+          <div
+            className="gary-plan-progress-fill gary-plan-progress-fill--active"
+            style={{ width: `${summary.percentInFlight}%` }}
+          />
+        </div>
+
+        <div className="gary-plan-metrics">
+          <div className="gary-plan-metric">
+            <span className="gary-plan-metric__dot gary-plan-metric__dot--done" />
+            <span>
+              <strong>{summary.done}</strong> Done
+            </span>
+          </div>
+          <div className="gary-plan-metric">
+            <span className="gary-plan-metric__dot gary-plan-metric__dot--active" />
+            <span>
+              <strong>{summary.inProgress}</strong> In Progress
+            </span>
+          </div>
+          <div className="gary-plan-metric">
+            <span className="gary-plan-metric__dot gary-plan-metric__dot--review" />
+            <span>
+              <strong>{summary.review}</strong> In Review
+            </span>
+          </div>
+          <div className="gary-plan-metric">
+            <span className="gary-plan-metric__dot gary-plan-metric__dot--ready" />
+            <span>
+              <strong>{summary.ready}</strong> Ready
+            </span>
+          </div>
+          <div className="gary-plan-metric">
+            <span className="gary-plan-metric__dot gary-plan-metric__dot--alert" />
+            <span>
+              <strong>{summary.blocked + summary.orphaned}</strong> Blocked / Orphaned
+            </span>
+          </div>
+        </div>
+
+        {doc.decisions.length > 0 || doc.next_steps.length > 0 ? (
+          <div className="gary-plan-context-grid">
+            {doc.decisions.length > 0 ? (
+              <div className="gary-plan-context-card">
+                <h3 className="gary-plan-context-card__title">Key Decisions</h3>
+                <ul className="gary-plan-context-list">
+                  {doc.decisions.slice(0, 4).map((d, i) => (
+                    <li key={i}>{d}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+            {doc.next_steps.length > 0 ? (
+              <div className="gary-plan-context-card">
+                <h3 className="gary-plan-context-card__title">Next Steps</h3>
+                <ol className="gary-plan-context-list gary-plan-context-list--ordered">
+                  {doc.next_steps.slice(0, 4).map((step, i) => (
+                    <li key={i}>{step}</li>
+                  ))}
+                </ol>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </section>
+
+      {/* 2. Who Is Working Right Now */}
+      <section className="gary-card gary-plan-workers" aria-label="Active workers">
+        <div className="gary-card-header">
+          <div>
+            <h3 className="gary-card-title">Who Is Building Right Now</h3>
+            <p className="gary-card-subtitle">
+              Live worker attribution mapped to assigned tasks and worktrees
+            </p>
+          </div>
+          <span className="gary-tag gary-tag--muted">
+            {activeWorkers.length} live worker{activeWorkers.length === 1 ? "" : "s"}
+          </span>
+        </div>
+
+        {activeWorkers.length === 0 ? (
+          <div className="gary-plan-empty-workers">
+            <span>No workers are currently executing tasks.</span>
+            {onNavigateTab ? (
+              <button
+                type="button"
+                className="gary-btn gary-btn--xs gary-btn--secondary"
+                onClick={() => onNavigateTab("board")}
+              >
+                Open Board for Starter Prompts
+              </button>
+            ) : null}
+          </div>
+        ) : (
+          <div className="gary-plan-worker-grid">
+            {activeWorkers.map((worker) => {
+              const assigned = worker.current_task_id
+                ? taskById.get(worker.current_task_id)
+                : undefined;
+              return (
+                <div key={worker.session_id} className="gary-plan-worker-card">
+                  <div className="gary-plan-worker-card__head">
+                    <span className="gary-status-dot gary-status-dot--live" aria-hidden="true" />
+                    <span className="gary-plan-worker-card__model">
+                      {worker.model ?? worker.client_name}
+                    </span>
+                    <span className="gary-badge gary-badge--info">{worker.status}</span>
+                  </div>
+                  <div className="gary-plan-worker-card__meta">
+                    <span>{worker.client_name}</span>
+                    <span>PID {worker.pid}</span>
+                  </div>
+                  <div className="gary-plan-worker-card__task">
+                    {assigned ? (
+                      <>
+                        <code>{assigned.task_id}</code>
+                        <span>{assigned.title}</span>
+                      </>
+                    ) : worker.current_task_id ? (
+                      <code>{worker.current_task_id}</code>
+                    ) : (
+                      <span className="gary-muted-text">Idle / awaiting claim_task()</span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* 3. Wave-by-Wave Roadmap & Progress Timeline */}
+      <section className="gary-plan-roadmap" aria-label="Wave roadmap">
+        <div className="gary-plan-toolbar">
+          <div className="gary-plan-filters" role="group" aria-label="Filter plan by status">
+            {(
+              [
+                ["all", "All"],
+                ["in_progress", "In Progress"],
+                ["review", "Review"],
+                ["ready", "Ready"],
+                ["done", "Done"],
+                ["blocked_orphaned", "Blocked / Orphaned"],
+              ] as const
+            ).map(([val, label]) => (
+              <button
+                key={val}
+                type="button"
+                className={`gary-chip-btn ${statusFilter === val ? "gary-chip-btn--active" : ""}`}
+                onClick={() => setStatusFilter(val)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <input
+            type="search"
+            className="gary-input gary-plan-search"
+            placeholder="Filter tasks, specs, modules, or workers..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            aria-label="Filter development plan items"
+          />
+        </div>
+
+        {copyError ? (
+          <div className="gary-inline-alert" role="alert">
+            Clipboard copy failed: {copyError}
+          </div>
+        ) : null}
+
+        {normalizedWaves.length === 0 ? (
+          <div className="gary-card gary-empty-state">
+            <p>No plan items match the current filter.</p>
+          </div>
+        ) : (
+          <div className="gary-plan-waves">
+            {normalizedWaves.map(({ wave, tasks, done, total, percent }) => (
+              <article key={wave.wave_number} className="gary-card gary-plan-wave-card">
+                <header className="gary-plan-wave-card__header">
+                  <div className="gary-plan-wave-card__title-group">
+                    <h3 className="gary-plan-wave-card__title">
+                      Wave {wave.wave_number}
+                    </h3>
+                    <span
+                      className={`gary-mode-tag gary-mode-tag--${wave.mode === "parallel" ? "parallel" : "serial"}`}
+                    >
+                      {wave.mode.toUpperCase()}
+                    </span>
+                    {wave.blocked_by_waves.length > 0 ? (
+                      <span className="gary-plan-wave-card__deps">
+                        After Wave {wave.blocked_by_waves.join(", ")}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="gary-plan-wave-card__progress">
+                    <span>
+                      {done}/{total} done ({percent}%)
+                    </span>
+                    <div className="gary-plan-wave-bar" aria-hidden="true">
+                      <div
+                        className="gary-plan-wave-bar__fill"
+                        style={{ width: `${percent}%` }}
+                      />
+                    </div>
+                  </div>
+                </header>
+
+                <div className="gary-plan-task-list">
+                  {tasks.map((task) => {
+                    const worker = resolveWorkerForTask(task, sessionById);
+                    const expanded = expandedTaskId === task.task_id;
+                    return (
+                      <div
+                        key={task.task_id}
+                        className={`gary-plan-task-row ${expanded ? "gary-plan-task-row--expanded" : ""}`}
+                      >
+                        <div
+                          className="gary-plan-task-row__main"
+                          role="button"
+                          tabIndex={0}
+                          aria-expanded={expanded}
+                          onClick={() =>
+                            setExpandedTaskId((cur) =>
+                              cur === task.task_id ? null : task.task_id,
+                            )
+                          }
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              setExpandedTaskId((cur) =>
+                                cur === task.task_id ? null : task.task_id,
+                              );
+                            }
+                          }}
+                        >
+                          <div className="gary-plan-task-row__left">
+                            <span className={`gary-status-pill ${taskStatusClass(task.status)}`}>
+                              {task.status.replace("_", " ")}
+                            </span>
+                            <code className="gary-plan-task-id">{task.task_id}</code>
+                            <span className="gary-plan-task-title">{task.title}</span>
+                          </div>
+
+                          <div className="gary-plan-task-row__right">
+                            <span
+                              className={`gary-plan-worker-pill ${
+                                worker?.isLive
+                                  ? "gary-plan-worker-pill--live"
+                                  : worker
+                                    ? "gary-plan-worker-pill--past"
+                                    : "gary-plan-worker-pill--none"
+                              }`}
+                            >
+                              {worker ? (
+                                <>
+                                  {worker.isLive ? (
+                                    <span
+                                      className="gary-status-dot gary-status-dot--live"
+                                      aria-hidden="true"
+                                    />
+                                  ) : null}
+                                  <span>
+                                    {worker.isLive
+                                      ? `${worker.label} (${worker.status})`
+                                      : `by ${worker.label} (${worker.status})`}
+                                  </span>
+                                </>
+                              ) : (
+                                <span>Unassigned</span>
+                              )}
+                            </span>
+                            <span className="gary-plan-task-chevron" aria-hidden="true">
+                              {expanded ? "▾" : "▸"}
+                            </span>
+                          </div>
+                        </div>
+
+                        {expanded ? (
+                          <div className="gary-plan-task-details">
+                            <div className="gary-plan-task-details__meta">
+                              <span>Priority: P{task.priority}</span>
+                              {task.depends_on.length > 0 ? (
+                                <span>Depends on: {task.depends_on.join(", ")}</span>
+                              ) : null}
+                              {task.branch_name ? (
+                                <span>
+                                  Branch: <code>{task.branch_name}</code>
+                                </span>
+                              ) : null}
+                              {task.modules.length > 0 ? (
+                                <span>Modules: {task.modules.join(", ")}</span>
+                              ) : null}
+                            </div>
+
+                            {task.spec ? (
+                              <div className="gary-plan-detail-block">
+                                <strong>What we are building</strong>
+                                <p>{task.spec}</p>
+                              </div>
+                            ) : null}
+
+                            {task.acceptance_criteria ? (
+                              <div className="gary-plan-detail-block">
+                                <strong>Acceptance criteria</strong>
+                                <p>{task.acceptance_criteria}</p>
+                              </div>
+                            ) : null}
+
+                            <div className="gary-plan-task-actions">
+                              {task.status !== "done" ? (
+                                <button
+                                  type="button"
+                                  className="gary-btn gary-btn--xs gary-btn--secondary"
+                                  onClick={() => void handleCopyStarterPrompt(task)}
+                                >
+                                  {copiedTaskId === task.task_id
+                                    ? "Copied Prompt ✓"
+                                    : "Copy Starter Prompt"}
+                                </button>
+                              ) : null}
+                              {task.status === "review" && onNavigateTab ? (
+                                <button
+                                  type="button"
+                                  className="gary-btn gary-btn--xs gary-btn--primary"
+                                  onClick={() => onNavigateTab("gate")}
+                                >
+                                  Review in Gate
+                                </button>
+                              ) : null}
+                              {onNavigateTab ? (
+                                <button
+                                  type="button"
+                                  className="gary-btn gary-btn--xs gary-btn--ghost"
+                                  onClick={() => onNavigateTab("board")}
+                                >
+                                  Open in Board
+                                </button>
+                              ) : null}
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

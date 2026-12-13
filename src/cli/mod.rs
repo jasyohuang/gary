@@ -6,6 +6,7 @@ pub mod index;
 pub mod init;
 pub mod install;
 pub mod mcp;
+pub mod plan;
 pub mod rethink;
 pub mod setup;
 pub mod tui;
@@ -60,6 +61,8 @@ pub enum Command {
     Index(index::IndexArgs),
     /// Deterministic, zero-token lookup against CodeGraph and the task ledger
     Ask(ask::AskArgs),
+    /// Show the full development plan, wave progress, and assigned workers
+    Plan(plan::PlanArgs),
     /// Freeze a stalled attempt, capture diff/error into ledger, and reset task to ready
     Rethink(rethink::RethinkArgs),
     /// Provision MCP configs and embedded skills across AI coding CLIs
@@ -136,6 +139,7 @@ pub fn run() -> ExitCode {
         },
         Command::Index(a) => index::run(&cli.repo, a),
         Command::Ask(a) => ask::run(&cli.repo, a),
+        Command::Plan(a) => plan::run(&cli.repo, a),
         Command::Rethink(a) => rethink::run(&cli.repo, a),
         Command::Setup(a) => setup::run(&cli.repo, a),
         Command::Install(a) => install::run(a),

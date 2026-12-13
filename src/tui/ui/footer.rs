@@ -77,6 +77,12 @@ pub fn footer_pairs(app: &AppState) -> Vec<(&'static str, &'static str)> {
                 pairs.push(("[/]", "hunk"));
                 pairs.push(("Enter", "diff"));
             }
+            Tab::Plan => {
+                pairs.push(("s", "prompt"));
+                pairs.push(("y", "brief"));
+                pairs.push(("r", "rethink"));
+                pairs.push(("Enter", "inspect"));
+            }
         }
         pairs.push(("/", "filter"));
     }

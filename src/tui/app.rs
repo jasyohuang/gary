@@ -35,10 +35,11 @@ pub enum Tab {
     Board,
     Radar,
     Gate,
+    Plan,
 }
 
 impl Tab {
-    pub const ALL: &'static [Tab] = &[Tab::Pulse, Tab::Board, Tab::Radar, Tab::Gate];
+    pub const ALL: &'static [Tab] = &[Tab::Pulse, Tab::Board, Tab::Radar, Tab::Gate, Tab::Plan];
 
     pub fn title(&self) -> &'static str {
         match self {
@@ -46,6 +47,7 @@ impl Tab {
             Tab::Board => "2 Board",
             Tab::Radar => "3 Radar",
             Tab::Gate => "4 Gate",
+            Tab::Plan => "5 Plan",
         }
     }
 
@@ -54,16 +56,18 @@ impl Tab {
             Tab::Pulse => Tab::Board,
             Tab::Board => Tab::Radar,
             Tab::Radar => Tab::Gate,
-            Tab::Gate => Tab::Pulse,
+            Tab::Gate => Tab::Plan,
+            Tab::Plan => Tab::Pulse,
         }
     }
 
     pub fn prev(self) -> Self {
         match self {
-            Tab::Pulse => Tab::Gate,
+            Tab::Pulse => Tab::Plan,
             Tab::Board => Tab::Pulse,
             Tab::Radar => Tab::Board,
             Tab::Gate => Tab::Radar,
+            Tab::Plan => Tab::Gate,
         }
     }
 }
@@ -160,6 +164,7 @@ pub enum PaletteAction {
     TabBoard,
     TabRadar,
     TabGate,
+    TabPlan,
     ToggleInspector,
     TogglePause,
     ToggleMouse,
@@ -196,6 +201,7 @@ pub const PALETTE_ITEMS: &[PaletteItem] = &[
     PaletteItem { label: "Switch to Board tab", shortcut: "2", action: PaletteAction::TabBoard },
     PaletteItem { label: "Switch to Radar tab", shortcut: "3", action: PaletteAction::TabRadar },
     PaletteItem { label: "Switch to Gate tab", shortcut: "4", action: PaletteAction::TabGate },
+    PaletteItem { label: "Switch to Plan tab (Roadmap & Progress)", shortcut: "5", action: PaletteAction::TabPlan },
     PaletteItem { label: "Toggle inspector drawer", shortcut: "i", action: PaletteAction::ToggleInspector },
     PaletteItem { label: "Pause / resume live polling", shortcut: "z", action: PaletteAction::TogglePause },
     PaletteItem { label: "Open session message log", shortcut: "L", action: PaletteAction::ShowMessages },
@@ -267,11 +273,13 @@ pub struct AppState {
     pub selected_board: usize,
     pub selected_radar: usize,
     pub selected_gate: usize,
+    pub selected_plan: usize,
     pub collapsed_radar_dirs: HashSet<String>,
     tracked_pulse_id: Option<String>,
     tracked_board_id: Option<String>,
     tracked_radar_path: Option<String>,
     tracked_gate_id: Option<String>,
+    tracked_plan_id: Option<String>,
     pub modal: Modal,
     pub snoozed_takeover_id: Option<i64>,
     pub active_notice: Option<Notice>,
@@ -311,11 +319,13 @@ impl AppState {
             selected_board: 0,
             selected_radar: 0,
             selected_gate: 0,
+            selected_plan: 0,
             collapsed_radar_dirs: HashSet::new(),
             tracked_pulse_id: None,
             tracked_board_id: None,
             tracked_radar_path: None,
             tracked_gate_id: None,
+            tracked_plan_id: None,
             modal: Modal::None,
             snoozed_takeover_id: None,
             active_notice: None,
@@ -722,6 +732,44 @@ impl AppState {
             .collect()
     }
 
+    pub fn ordered_plan_tasks(&self) -> Vec<&TaskRecord> {
+        let q = self.filter_text.trim().to_ascii_lowercase();
+        let sess_map: HashMap<&str, &SessionRecord> = self
+            .snapshot
+            .sessions
+            .iter()
+            .map(|s| (s.session_id.as_str(), s))
+            .collect();
+        let mut items: Vec<&TaskRecord> = self
+            .snapshot
+            .tasks
+            .iter()
+            .filter(|t| {
+                if q.is_empty() {
+                    return true;
+                }
+                let worker_match = t
+                    .assigned_session_id
+                    .as_deref()
+                    .and_then(|sid| sess_map.get(sid))
+                    .is_some_and(|s| {
+                        s.client_name.to_ascii_lowercase().contains(&q)
+                            || s.model.as_deref().unwrap_or("").to_ascii_lowercase().contains(&q)
+                    });
+                t.task_id.to_ascii_lowercase().contains(&q)
+                    || t.title.to_ascii_lowercase().contains(&q)
+                    || t.status.to_ascii_lowercase().contains(&q)
+                    || t.spec.to_ascii_lowercase().contains(&q)
+                    || worker_match
+            })
+            .collect();
+        items.sort_by_key(|t| {
+            let wave = self.snapshot.task_wave.get(&t.task_id).copied().unwrap_or(1);
+            (wave, std::cmp::Reverse(t.priority), t.task_id.clone())
+        });
+        items
+    }
+
     pub fn selected_task_id(&self) -> Option<String> {
         match self.tab {
             Tab::Pulse => self
@@ -739,6 +787,10 @@ impl AppState {
             Tab::Radar => self
                 .radar_selected_entry()
                 .and_then(|e| e.touching_tasks.first().cloned()),
+            Tab::Plan => self
+                .ordered_plan_tasks()
+                .get(self.selected_plan)
+                .map(|t| t.task_id.clone()),
         }
     }
 
@@ -788,6 +840,7 @@ impl AppState {
             Tab::Board => self.ordered_board_tasks().len(),
             Tab::Radar => self.radar_tree_entries().len(),
             Tab::Gate => self.filtered_gate_tasks().len(),
+            Tab::Plan => self.ordered_plan_tasks().len(),
         }
     }
 
@@ -797,6 +850,7 @@ impl AppState {
             Tab::Board => &mut self.selected_board,
             Tab::Radar => &mut self.selected_radar,
             Tab::Gate => &mut self.selected_gate,
+            Tab::Plan => &mut self.selected_plan,
         }
     }
 
@@ -921,6 +975,10 @@ impl AppState {
             .filtered_gate_tasks()
             .get(self.selected_gate)
             .map(|t| t.task_id.clone());
+        self.tracked_plan_id = self
+            .ordered_plan_tasks()
+            .get(self.selected_plan)
+            .map(|t| t.task_id.clone());
     }
 
     pub fn clamp_selections(&mut self) {
@@ -955,6 +1013,14 @@ impl AppState {
             .collect();
         self.selected_gate =
             reconcile_selection(&g_ids, self.selected_gate, &mut self.tracked_gate_id);
+
+        let pl_ids: Vec<String> = self
+            .ordered_plan_tasks()
+            .iter()
+            .map(|t| t.task_id.clone())
+            .collect();
+        self.selected_plan =
+            reconcile_selection(&pl_ids, self.selected_plan, &mut self.tracked_plan_id);
     }
 
     pub fn switch_project(&mut self, entry: &RegistryEntry) -> anyhow::Result<()> {
@@ -967,6 +1033,7 @@ impl AppState {
         self.selected_board = 0;
         self.selected_radar = 0;
         self.selected_gate = 0;
+        self.selected_plan = 0;
         self.collapsed_radar_dirs.clear();
         self.recompute_collisions()?;
         self.refresh_snapshot()?;
@@ -1143,6 +1210,10 @@ impl AppState {
                 self.tab = Tab::Gate;
                 self.inspector_focused = false;
                 self.ensure_selected_gate_diff();
+            }
+            PaletteAction::TabPlan => {
+                self.tab = Tab::Plan;
+                self.inspector_focused = false;
             }
             PaletteAction::ToggleInspector => {
                 self.show_inspector = !self.show_inspector;

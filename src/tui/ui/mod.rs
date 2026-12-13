@@ -6,6 +6,7 @@ pub mod header;
 pub mod help;
 pub mod modal;
 pub mod palette;
+pub mod plan;
 pub mod pulse;
 pub mod radar;
 
@@ -49,6 +50,7 @@ pub fn draw(frame: &mut Frame, app: &AppState) {
         Tab::Board => board::render(frame, chunks[1], app),
         Tab::Radar => radar::render(frame, chunks[1], app),
         Tab::Gate => gate::render(frame, chunks[1], app),
+        Tab::Plan => plan::render(frame, chunks[1], app),
     }
 
     footer::render(frame, chunks[2], app);

@@ -5,6 +5,7 @@ use clap::Args;
 
 use crate::core::brief::{self, HandoffBrief, TaskRecord};
 use crate::core::mastermind::{self, MastermindDoc, MastermindLogEntry};
+use crate::core::plan;
 use crate::graph::ensure_fresh;
 use crate::graph::query::{ActiveLockInfo, GraphSlice, SymbolMatch, fts_search, query_graph};
 use crate::store::Store;
@@ -12,7 +13,7 @@ use crate::util::clipboard;
 
 #[derive(Debug, Args)]
 pub struct AskArgs {
-    /// Query text (e.g. "callers of foo", "impact bar", "brief T001", "takeover", "mastermind log")
+    /// Query text (e.g. "callers of foo", "impact bar", "brief T001", "plan", "takeover", "mastermind log")
     #[arg(required = true)]
     pub query: Vec<String>,
 
@@ -33,6 +34,7 @@ enum AskRoute {
     Locks(Option<String>),
     Tasks,
     Waves,
+    Plan,
     Prompts,
     Prompt(String),
     MastermindTakeover,
@@ -107,6 +109,13 @@ fn run_inner(repo: &Path, args: AskArgs) -> anyhow::Result<()> {
             (
                 format_waves(&waves, &tasks),
                 serde_json::to_string_pretty(&waves)?,
+            )
+        }
+        AskRoute::Plan => {
+            let dp = plan::build_development_plan(&store)?;
+            (
+                plan::format_development_plan_text(&dp, None, None),
+                serde_json::to_string_pretty(&dp)?,
             )
         }
         AskRoute::Prompts => {
@@ -215,6 +224,12 @@ fn route_query(raw: &str) -> AskRoute {
     }
     if lower == "waves" {
         return AskRoute::Waves;
+    }
+    if matches!(
+        lower.as_str(),
+        "plan" | "roadmap" | "progress" | "dev plan" | "development plan"
+    ) {
+        return AskRoute::Plan;
     }
     if lower == "prompts" {
         return AskRoute::Prompts;

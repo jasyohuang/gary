@@ -1,6 +1,6 @@
 import type { DesktopSnapshot } from "../types/gary";
 
-export type DesktopTab = "pulse" | "board" | "radar" | "gate";
+export type DesktopTab = "pulse" | "board" | "radar" | "gate" | "plan";
 
 export interface SidebarProps {
   activeTab: DesktopTab;
@@ -20,6 +20,7 @@ const NAV_ITEMS: readonly NavItemConfig[] = [
   { id: "board", label: "Board", hotkey: "2", description: "Waves & Tasks" },
   { id: "radar", label: "Radar", hotkey: "3", description: "CodeGraph & Locks" },
   { id: "gate", label: "Gate", hotkey: "4", description: "Diff & Merge" },
+  { id: "plan", label: "Plan", hotkey: "5", description: "Roadmap & Progress" },
 ];
 
 function getCount(snapshot: DesktopSnapshot, status: string): number {
@@ -31,6 +32,8 @@ function getCount(snapshot: DesktopSnapshot, status: string): number {
 
 export function Sidebar({ activeTab, onSelectTab, snapshot }: SidebarProps) {
   const reviewCount = getCount(snapshot, "review");
+  const doneCount = getCount(snapshot, "done");
+  const totalCount = snapshot.tasks.length;
   const inProgressCount = getCount(snapshot, "in_progress");
   const collisionCount = snapshot.collisions.length;
   const aliveSessionsCount = snapshot.sessions.filter((s) => s.is_alive).length;
@@ -57,6 +60,10 @@ export function Sidebar({ activeTab, onSelectTab, snapshot }: SidebarProps) {
       case "gate":
         return reviewCount > 0
           ? { text: `${reviewCount}`, tone: "warn" }
+          : null;
+      case "plan":
+        return totalCount > 0
+          ? { text: `${doneCount}/${totalCount}`, tone: "info" }
           : null;
     }
   };

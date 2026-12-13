@@ -379,6 +379,11 @@ pub fn handle_key(app: &mut AppState, key: KeyEvent) {
             app.inspector_scroll = 0;
             app.ensure_selected_gate_diff();
         }
+        KeyCode::Char('5') => {
+            app.tab = Tab::Plan;
+            app.inspector_focused = false;
+            app.inspector_scroll = 0;
+        }
         KeyCode::Tab | KeyCode::Right => {
             app.tab = app.tab.next();
             app.inspector_focused = false;

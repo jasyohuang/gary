@@ -1,0 +1,359 @@
+use std::collections::HashMap;
+
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Direction, Layout, Margin, Rect};
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{
+    List, ListItem, ListState, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap,
+};
+
+use crate::core::plan::{percent, progress_bar, resolve_task_worker};
+use crate::core::sessions::SessionRecord;
+use crate::tui::anim;
+use crate::tui::app::{AppState, split_main_layout};
+use crate::tui::theme;
+
+pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
+    let cfg = &app.config;
+    let pal = cfg.palette();
+    let g = cfg.glyphs();
+
+    let banner_h = if area.height >= 16 { 4 } else { 2 };
+    let vchunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(banner_h), Constraint::Min(3)])
+        .split(area);
+
+    render_progress_banner(frame, vchunks[0], app);
+
+    let tasks = app.ordered_plan_tasks();
+    let (list_area, insp_area) = if vchunks[1].width >= 80 {
+        split_main_layout(vchunks[1], app.show_inspector)
+    } else if app.inspector_focused && app.show_inspector {
+        (Rect::default(), Some(vchunks[1]))
+    } else {
+        (vchunks[1], None)
+    };
+
+    let sess_map: HashMap<&str, &SessionRecord> = app
+        .snapshot
+        .sessions
+        .iter()
+        .map(|s| (s.session_id.as_str(), s))
+        .collect();
+
+    if list_area.width > 0 && list_area.height > 0 {
+        let focused = !app.inspector_focused;
+        let inner_w = list_area.width.saturating_sub(4) as usize;
+        let items: Vec<ListItem> = if tasks.is_empty() {
+            vec![ListItem::new(Line::from(Span::styled(
+                "No development plan items yet. Mastermind creates waves via plan_tasks.",
+                theme::muted_style_cfg(cfg),
+            )))]
+        } else {
+            tasks
+                .iter()
+                .map(|t| {
+                    let wave_num = app.snapshot.task_wave.get(&t.task_id).copied().unwrap_or(1);
+                    let is_parallel = app
+                        .snapshot
+                        .waves
+                        .iter()
+                        .find(|w| w.wave_number == wave_num)
+                        .is_some_and(|w| w.mode == "parallel");
+                    let wave_badge = if is_parallel {
+                        format!("W{wave_num}{} ", g.par)
+                    } else {
+                        format!("W{wave_num}{} ", g.ser)
+                    };
+                    let wave_fg = if is_parallel { pal.mint } else { pal.amber };
+
+                    let attempts = app
+                        .snapshot
+                        .attempts_by_task
+                        .get(&t.task_id)
+                        .map(Vec::as_slice)
+                        .unwrap_or(&[]);
+                    let worker_ref = resolve_task_worker(t, &sess_map, attempts);
+                    let worker_tag = match &worker_ref {
+                        Some(w) => {
+                            let model = w.model.as_deref().unwrap_or("worker");
+                            if w.is_active {
+                                let spin = anim::status_spinner_cfg(&w.status, app.tick_count, cfg);
+                                format!(" {spin}{model}")
+                            } else {
+                                format!(" by:{model}")
+                            }
+                        }
+                        None => " unassigned".to_string(),
+                    };
+                    let worker_short = theme::truncate_end(&worker_tag, 18, cfg.ascii);
+                    let worker_fg = match &worker_ref {
+                        Some(w) if w.is_active => pal.cyan,
+                        Some(_) => pal.text_muted,
+                        None => pal.text_muted,
+                    };
+
+                    let reserved = 18 + worker_short.chars().count();
+                    let title_budget = inner_w.saturating_sub(reserved).max(8);
+                    let title_trunc = theme::truncate_end(&t.title, title_budget, cfg.ascii);
+
+                    ListItem::new(Line::from(vec![
+                        Span::styled(wave_badge, Style::default().fg(wave_fg)),
+                        Span::styled(
+                            format!("{:<11} ", t.status.to_ascii_uppercase()),
+                            theme::task_status_style_cfg(&t.status, cfg),
+                        ),
+                        Span::styled(
+                            format!("{:<5} ", t.task_id),
+                            Style::default()
+                                .fg(pal.text_primary)
+                                .add_modifier(Modifier::BOLD),
+                        ),
+                        Span::styled(title_trunc, Style::default().fg(pal.text_primary)),
+                        Span::styled(worker_short, Style::default().fg(worker_fg)),
+                    ]))
+                })
+                .collect()
+        };
+
+        let pos_lbl = if tasks.is_empty() {
+            "0".to_string()
+        } else {
+            format!("{}/{}", app.selected_plan + 1, tasks.len())
+        };
+        let list_block = theme::panel_block(
+            &format!(
+                "Development Plan ({pos_lbl} {} {} waves)",
+                g.sep.trim(),
+                app.snapshot.waves.len()
+            ),
+            focused,
+            cfg,
+        );
+        let list = List::new(items)
+            .block(list_block)
+            .highlight_style(theme::selection_style(focused, cfg));
+        let mut state = ListState::default();
+        if !tasks.is_empty() {
+            state.select(Some(app.selected_plan.min(tasks.len() - 1)));
+        }
+        frame.render_stateful_widget(list, list_area, &mut state);
+    }
+
+    if let Some(insp) = insp_area {
+        let mut lines = Vec::new();
+        let doc = &app.snapshot.mastermind_doc;
+
+        if let Some(t) = tasks.get(app.selected_plan) {
+            let wave_num = app.snapshot.task_wave.get(&t.task_id).copied().unwrap_or(1);
+            let wave_info = app
+                .snapshot
+                .waves
+                .iter()
+                .find(|w| w.wave_number == wave_num);
+            let mode_str = wave_info.map(|w| w.mode.as_str()).unwrap_or("serial");
+            let attempts = app
+                .snapshot
+                .attempts_by_task
+                .get(&t.task_id)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            let worker = resolve_task_worker(t, &sess_map, attempts);
+
+            lines.push(Line::from(vec![
+                Span::styled(
+                    format!("{} ", t.task_id),
+                    Style::default().fg(pal.cyan).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    &t.title,
+                    Style::default()
+                        .fg(pal.text_primary)
+                        .add_modifier(Modifier::BOLD),
+                ),
+            ]));
+            lines.push(Line::from(vec![
+                Span::styled("Status: ", theme::muted_style_cfg(cfg)),
+                Span::styled(&t.status, theme::task_status_style_cfg(&t.status, cfg)),
+                Span::styled(
+                    format!("  Wave {wave_num} ({mode_str})  P{}", t.priority),
+                    theme::muted_style_cfg(cfg),
+                ),
+            ]));
+
+            match &worker {
+                Some(w) => {
+                    let client = w.client_name.as_deref().unwrap_or("unknown");
+                    let model = w.model.as_deref().unwrap_or("unknown");
+                    let role_txt = if w.is_active {
+                        format!("{client} · {model} [{}]", w.status.to_ascii_uppercase())
+                    } else {
+                        format!("last: {client} · {model} ({})", w.status)
+                    };
+                    lines.push(Line::from(vec![
+                        Span::styled("Worker: ", theme::muted_style_cfg(cfg)),
+                        Span::styled(
+                            role_txt,
+                            Style::default().fg(if w.is_active { pal.mint } else { pal.text_muted }),
+                        ),
+                    ]));
+                }
+                None => {
+                    lines.push(Line::from(vec![
+                        Span::styled("Worker: ", theme::muted_style_cfg(cfg)),
+                        Span::styled("unassigned", theme::muted_style_cfg(cfg)),
+                    ]));
+                }
+            }
+            if let Some(br) = &t.branch_name {
+                lines.push(Line::from(vec![
+                    Span::styled("Branch: ", theme::muted_style_cfg(cfg)),
+                    Span::styled(br, Style::default().fg(pal.cyan)),
+                ]));
+            }
+            if !t.depends_on.is_empty() {
+                lines.push(Line::from(vec![
+                    Span::styled("Deps:   ", theme::muted_style_cfg(cfg)),
+                    Span::raw(t.depends_on.join(", ")),
+                ]));
+            }
+            if !t.modules.is_empty() {
+                lines.push(Line::from(vec![
+                    Span::styled("Modules:", theme::muted_style_cfg(cfg)),
+                    Span::raw(format!(" {}", t.modules.join(", "))),
+                ]));
+            }
+            if !t.spec.is_empty() {
+                lines.push(Line::from(""));
+                lines.push(Line::from(Span::styled(
+                    "What We're Building (Spec):",
+                    Style::default().fg(pal.blue).add_modifier(Modifier::BOLD),
+                )));
+                for l in t.spec.lines() {
+                    lines.push(Line::from(l.to_string()));
+                }
+            }
+            if !t.acceptance_criteria.is_empty() {
+                lines.push(Line::from(""));
+                lines.push(Line::from(Span::styled(
+                    "Acceptance Criteria:",
+                    Style::default().fg(pal.green).add_modifier(Modifier::BOLD),
+                )));
+                for l in t.acceptance_criteria.lines() {
+                    lines.push(Line::from(l.to_string()));
+                }
+            }
+        } else {
+            lines.push(Line::from(Span::styled(
+                "Select a task to inspect spec, criteria, and assigned worker.",
+                theme::muted_style_cfg(cfg),
+            )));
+        }
+
+        if !doc.is_empty() {
+            lines.push(Line::from(""));
+            lines.push(Line::from(Span::styled(
+                format!("Mastermind Architecture & Next Steps (rev #{})", doc.revision),
+                Style::default().fg(pal.magenta).add_modifier(Modifier::BOLD),
+            )));
+            if !doc.architecture_overview.trim().is_empty() {
+                lines.push(Line::from(format!("Arch: {}", doc.architecture_overview.trim())));
+            }
+            for step in &doc.next_steps {
+                lines.push(Line::from(format!("  -> {step}")));
+            }
+        }
+
+        let total_lines = lines.len();
+        let insp_block = theme::panel_block("Plan Item & Worker Inspector", app.inspector_focused, cfg);
+        let para = Paragraph::new(lines)
+            .block(insp_block)
+            .wrap(Wrap { trim: false })
+            .scroll((app.inspector_scroll, 0));
+        frame.render_widget(para, insp);
+
+        if total_lines > insp.height.saturating_sub(2) as usize {
+            let mut sb_state = ScrollbarState::new(total_lines).position(app.inspector_scroll as usize);
+            frame.render_stateful_widget(
+                Scrollbar::default().orientation(ScrollbarOrientation::VerticalRight),
+                insp.inner(Margin {
+                    vertical: 1,
+                    horizontal: 0,
+                }),
+                &mut sb_state,
+            );
+        }
+    }
+}
+
+fn render_progress_banner(frame: &mut Frame, area: Rect, app: &AppState) {
+    let cfg = &app.config;
+    let pal = cfg.palette();
+    let total = app.snapshot.tasks.len();
+    let done = app.snapshot.tasks.iter().filter(|t| t.status == "done").count();
+    let active = app.snapshot.tasks.iter().filter(|t| t.status == "in_progress").count();
+    let review = app.snapshot.tasks.iter().filter(|t| t.status == "review").count();
+    let ready = app.snapshot.tasks.iter().filter(|t| t.status == "ready").count();
+    let blocked = app
+        .snapshot
+        .tasks
+        .iter()
+        .filter(|t| matches!(t.status.as_str(), "blocked" | "orphaned"))
+        .count();
+    let pct = percent(done, total);
+    let bar = progress_bar(done, total, 18);
+
+    let active_workers = app
+        .snapshot
+        .sessions
+        .iter()
+        .filter(|s| s.status != "disconnected" && s.current_task_id.is_some())
+        .count();
+
+    let doc = &app.snapshot.mastermind_doc;
+    let goal = if !doc.project_goal.trim().is_empty() {
+        doc.project_goal.trim()
+    } else if !doc.current_phase.trim().is_empty() {
+        doc.current_phase.trim()
+    } else {
+        "Track roadmap progress, execution waves, and assigned workers."
+    };
+
+    let progress_line = Line::from(vec![
+        Span::styled(
+            format!(" {bar} "),
+            Style::default().fg(pal.green).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            format!("{done}/{total} done ({pct}%) "),
+            Style::default()
+                .fg(pal.text_primary)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            format!("| {active} active · {review} review · {ready} ready · {blocked} blk/orph · {active_workers} busy workers"),
+            theme::muted_style_cfg(cfg),
+        ),
+    ]);
+
+    if area.height <= 2 {
+        let lines = vec![progress_line];
+        frame.render_widget(Paragraph::new(lines), area);
+        return;
+    }
+
+    let goal_line = Line::from(vec![
+        Span::styled(" Goal: ", theme::muted_style_cfg(cfg)),
+        Span::styled(
+            theme::truncate_end(goal, area.width.saturating_sub(12) as usize, cfg.ascii),
+            Style::default().fg(pal.cyan),
+        ),
+    ]);
+    let block = theme::panel_block("Overall Build Progress", false, cfg);
+    frame.render_widget(
+        Paragraph::new(vec![progress_line, goal_line]).block(block),
+        area,
+    );
+}

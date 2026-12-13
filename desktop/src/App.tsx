@@ -10,6 +10,7 @@ import "./index.css";
 import { BoardView } from "./components/BoardView";
 import { GateView } from "./components/GateView";
 import { Header } from "./components/Header";
+import { PlanView } from "./components/PlanView";
 import { PulseView } from "./components/PulseView";
 import { RadarView } from "./components/RadarView";
 import { SettingsModal } from "./components/SettingsModal";
@@ -200,6 +201,9 @@ export function App() {
       } else if (key === "4") {
         event.preventDefault();
         setActiveTab("gate");
+      } else if (key === "5") {
+        event.preventDefault();
+        setActiveTab("plan");
       }
     }
 
@@ -251,6 +255,15 @@ export function App() {
         shortcut: "4",
         keywords: "gate diff merge review approve reject rethink",
         perform: () => setActiveTab("gate"),
+      },
+      {
+        id: "nav-plan",
+        category: "Navigation",
+        title: "Go to Plan",
+        subtitle: "Development roadmap, progress & assigned workers",
+        shortcut: "5",
+        keywords: "plan roadmap progress build workers milestones",
+        perform: () => setActiveTab("plan"),
       },
       {
         id: "workspace-theme",
@@ -537,6 +550,14 @@ export function App() {
                   }}
                 />
               ) : null}
+
+              {activeTab === "plan" ? (
+                <PlanView
+                  snapshot={snapshot}
+                  onFetchStarterPrompt={getStarterPrompt}
+                  onNavigateTab={setActiveTab}
+                />
+              ) : null}
             </main>
 
             <footer className="gary-statusbar">
@@ -562,7 +583,7 @@ export function App() {
 
               <div className="gary-statusbar__right">
                 <span className="gary-statusbar__hint">
-                  <kbd className="gary-kbd">1</kbd>–<kbd className="gary-kbd">4</kbd> views
+                  <kbd className="gary-kbd">1</kbd>–<kbd className="gary-kbd">5</kbd> views
                 </span>
                 <button
                   type="button"

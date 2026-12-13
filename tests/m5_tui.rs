@@ -168,7 +168,7 @@ fn test_backend_renders_all_views_at_wide_and_narrow() {
             let backend = TestBackend::new(w, h);
             let mut terminal = Terminal::new(backend).unwrap();
 
-            for tab in [Tab::Pulse, Tab::Board, Tab::Radar, Tab::Gate] {
+            for tab in [Tab::Pulse, Tab::Board, Tab::Radar, Tab::Gate, Tab::Plan] {
                 app.tab = tab;
                 if tab == Tab::Radar {
                     app.ensure_selected_radar_graph();
@@ -296,7 +296,7 @@ fn breakpoint_and_accessibility_modes_render_cleanly() {
             let backend = TestBackend::new(w, h);
             let mut terminal = Terminal::new(backend).unwrap();
 
-            for tab in [Tab::Pulse, Tab::Board, Tab::Radar, Tab::Gate] {
+            for tab in [Tab::Pulse, Tab::Board, Tab::Radar, Tab::Gate, Tab::Plan] {
                 app.tab = tab;
                 if tab == Tab::Radar {
                     app.ensure_selected_radar_graph();

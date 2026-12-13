@@ -94,6 +94,7 @@ Prefix and keyword matching is case-insensitive (`to_ascii_lowercase()`); traili
 | `locks`<br>`locks on <path>`<br>`locks <path>` | `Locks` | `list_active_locks(filter)` | List of active locks (filtered by path/prefix when given) | `Vec<ActiveLockInfo>` |
 | `tasks`<br>`status` | `Tasks` | `list_tasks` | `task_id [status] (p=priority) title` lines | `Vec<TaskRecord>` |
 | `waves` | `Waves` | `compute_execution_waves` | Topological waves labeled `[PARALLEL]` or `[SERIAL]` with dependencies | `Vec<ExecutionWave>` |
+| `plan`<br>`roadmap`<br>`progress`<br>`dev plan`<br>`development plan` | `Plan` | `plan::build_development_plan` | Project goal, overall & per-wave progress bar, active workers, and wave-by-wave task + worker attribution | `DevelopmentPlan` |
 | `prompts` | `Prompts` | `build_all_starter_prompts` | All non-done tasks' Starter Prompts ordered by `(wave, !can_start_now)` | `Vec<StarterPrompt>` |
 | `prompt <ID>` | `Prompt` | `build_starter_prompt(ID)` | Copy-paste-ready Worker Starter Prompt text for `<ID>` | `StarterPrompt` |
 | `takeover`<br>`mastermind`<br>`mastermind brief`<br>`mastermind prompt`<br>`mastermind takeover`<br>`handoff mastermind` | `MastermindTakeover` | `mastermind::build_takeover_brief` | Self-contained Mastermind Takeover Prompt (bootstrap call, living `mastermind_doc`, waves, tasks, locks, failures, `mastermind_log`) | `MastermindTakeoverBrief` |
@@ -103,6 +104,19 @@ Prefix and keyword matching is case-insensitive (`to_ascii_lowercase()`); traili
 | Any other query | `Fts` (fallback) | `fts_search(query, 50)` | Up to 50 matching symbols (`[kind] symbol (file:start-end)`) | `Vec<SymbolMatch>` |
 
 > **Target resolution in `query_graph`:** Targets are resolved in order: (1) exact `file_path`, (2) path suffix `%/<target>`, (3) exact `symbol_name`, (4) FTS5 prefix match (capped at 50 matches).
+
+---
+
+### `gary plan`
+
+Inspect the full project development plan: Mastermind goal & architecture summary, overall completion bar, active workers ("who is building what right now"), and wave-by-wave tasks with assigned/last contributor attribution.
+
+| Flag | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--json` | `bool` | `false` | Output `DevelopmentPlan` JSON instead of formatted terminal text. |
+| `--wave <N>` | `Option<usize>` | `None` | Filter output to a specific execution wave number. |
+| `--status <STATUS>` | `Option<String>` | `None` | Filter tasks by status (`ready`, `in_progress`, `review`, `done`, `blocked`, `orphaned`). |
+| `--copy` | `bool` | `false` | Copy formatted output to clipboard (OSC 52 / OS clipboard). |
 
 ---
 

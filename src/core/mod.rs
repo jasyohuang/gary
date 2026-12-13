@@ -6,5 +6,6 @@ pub mod liveness;
 pub mod locks;
 pub mod mastermind;
 pub mod pet;
+pub mod plan;
 pub mod sessions;
 pub mod tasks;

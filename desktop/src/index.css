@@ -2482,12 +2482,12 @@ kbd,
   position: relative;
   z-index: 2;
   display: flex;
-  gap: 56px;
+  gap: 36px;
   align-items: flex-start;
 }
 
 .gary-wave-column {
-  width: 268px;
+  width: 256px;
   flex-shrink: 0;
   background: var(--gary-bg-elevated);
   border: 1px solid var(--gary-border);
@@ -4052,5 +4052,484 @@ dialog.gary-modal::backdrop {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* ==========================================================================
+   Development Plan & Progress View
+   ========================================================================== */
+
+.gary-plan-view {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.gary-plan-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.gary-plan-hero__top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.gary-plan-hero__headline {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.gary-plan-hero__eyebrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.gary-tag--phase {
+  background: rgba(56, 189, 248, 0.14);
+  color: var(--gary-accent, #38bdf8);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+}
+
+.gary-plan-hero__title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--gary-text);
+  line-height: 1.3;
+}
+
+.gary-plan-hero__arch {
+  margin: 0;
+  font-size: 13px;
+  color: var(--gary-text-muted);
+  line-height: 1.5;
+}
+
+.gary-plan-pct-callout {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  padding: 10px 14px;
+  border-radius: var(--gary-radius-md);
+  background: var(--gary-bg-elevated);
+  border: 1px solid var(--gary-border);
+  flex-shrink: 0;
+}
+
+.gary-plan-pct-callout__value {
+  font-size: 24px;
+  font-weight: 800;
+  color: var(--gary-green, #34d399);
+  line-height: 1.1;
+}
+
+.gary-plan-pct-callout__label {
+  font-size: 11.5px;
+  color: var(--gary-text-muted);
+  margin-top: 2px;
+}
+
+.gary-plan-progress-track {
+  height: 10px;
+  border-radius: 999px;
+  background: var(--gary-bg-elevated);
+  border: 1px solid var(--gary-border-subtle);
+  overflow: hidden;
+  display: flex;
+}
+
+.gary-plan-progress-fill {
+  height: 100%;
+  transition: width 220ms ease;
+}
+
+.gary-plan-progress-fill--done {
+  background: var(--gary-green, #34d399);
+}
+
+.gary-plan-progress-fill--active {
+  background: var(--gary-amber, #f59e0b);
+}
+
+.gary-plan-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 12.5px;
+  color: var(--gary-text-muted);
+}
+
+.gary-plan-metric {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gary-plan-metric strong {
+  color: var(--gary-text);
+}
+
+.gary-plan-metric__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  display: inline-block;
+}
+
+.gary-plan-metric__dot--done {
+  background: var(--gary-green, #34d399);
+}
+
+.gary-plan-metric__dot--active {
+  background: var(--gary-amber, #f59e0b);
+}
+
+.gary-plan-metric__dot--review {
+  background: var(--gary-accent, #38bdf8);
+}
+
+.gary-plan-metric__dot--ready {
+  background: var(--gary-text-muted);
+}
+
+.gary-plan-metric__dot--alert {
+  background: var(--gary-red, #f87171);
+}
+
+.gary-plan-context-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.gary-plan-context-card {
+  background: var(--gary-bg-elevated);
+  border: 1px solid var(--gary-border-subtle);
+  border-radius: var(--gary-radius-sm);
+  padding: 10px 12px;
+}
+
+.gary-plan-context-card__title {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--gary-text-muted);
+}
+
+.gary-plan-context-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12.5px;
+  color: var(--gary-text);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.gary-plan-empty-workers {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--gary-radius-sm);
+  background: var(--gary-bg-elevated);
+  color: var(--gary-text-muted);
+  font-size: 12.5px;
+}
+
+.gary-plan-worker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 10px;
+}
+
+.gary-plan-worker-card {
+  background: var(--gary-bg-elevated);
+  border: 1px solid var(--gary-border);
+  border-radius: var(--gary-radius-sm);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gary-plan-worker-card__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gary-plan-worker-card__model {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--gary-text);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gary-plan-worker-card__meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--gary-text-muted);
+}
+
+.gary-plan-worker-card__task {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--gary-text);
+  min-width: 0;
+}
+
+.gary-plan-worker-card__task span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gary-plan-roadmap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.gary-plan-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.gary-plan-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.gary-plan-search {
+  width: 280px;
+  max-width: 100%;
+}
+
+.gary-plan-waves {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.gary-plan-wave-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gary-plan-wave-card__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--gary-border-subtle);
+}
+
+.gary-plan-wave-card__title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gary-plan-wave-card__title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--gary-text);
+}
+
+.gary-plan-wave-card__deps {
+  font-size: 12px;
+  color: var(--gary-text-muted);
+}
+
+.gary-plan-wave-card__progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--gary-text-muted);
+}
+
+.gary-plan-wave-bar {
+  width: 96px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--gary-bg-elevated);
+  overflow: hidden;
+}
+
+.gary-plan-wave-bar__fill {
+  height: 100%;
+  background: var(--gary-green, #34d399);
+}
+
+.gary-plan-task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gary-plan-task-row {
+  border: 1px solid var(--gary-border-subtle);
+  border-radius: var(--gary-radius-sm);
+  background: var(--gary-bg-elevated);
+  transition: border-color 140ms ease;
+}
+
+.gary-plan-task-row--expanded {
+  border-color: var(--gary-accent, #38bdf8);
+}
+
+.gary-plan-task-row__main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 12px;
+  cursor: pointer;
+}
+
+.gary-plan-task-row__main:hover {
+  background: var(--gary-surface-hover, rgba(255, 255, 255, 0.03));
+}
+
+.gary-plan-task-row__left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.gary-plan-task-id {
+  font-weight: 700;
+  font-size: 12px;
+  color: var(--gary-accent, #38bdf8);
+  flex-shrink: 0;
+}
+
+.gary-plan-task-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--gary-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gary-plan-task-row__right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.gary-plan-worker-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  border: 1px solid var(--gary-border-subtle);
+}
+
+.gary-plan-worker-pill--live {
+  background: rgba(52, 211, 153, 0.12);
+  color: var(--gary-green, #34d399);
+  border-color: rgba(52, 211, 153, 0.32);
+}
+
+.gary-plan-worker-pill--past {
+  background: var(--gary-surface);
+  color: var(--gary-text-muted);
+}
+
+.gary-plan-worker-pill--none {
+  background: transparent;
+  color: var(--gary-text-muted);
+}
+
+.gary-plan-task-chevron {
+  font-size: 12px;
+  color: var(--gary-text-muted);
+}
+
+.gary-plan-task-details {
+  border-top: 1px solid var(--gary-border-subtle);
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.gary-plan-task-details__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 11.5px;
+  color: var(--gary-text-muted);
+}
+
+.gary-plan-detail-block strong {
+  display: block;
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--gary-text-muted);
+  margin-bottom: 3px;
+}
+
+.gary-plan-detail-block p {
+  margin: 0;
+  color: var(--gary-text);
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+
+.gary-plan-task-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+@media (max-width: 840px) {
+  .gary-plan-hero__top,
+  .gary-plan-task-row__main {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .gary-plan-pct-callout {
+    align-items: flex-start;
   }
 }

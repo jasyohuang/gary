@@ -29,9 +29,9 @@ Global flag `--repo <PATH>` (default `.`) resolves from any repository subdirect
 
 ---
 
-## The 4 Views (Tabs)
+## The 5 Views (Tabs)
 
-Switch tabs with `1`–`4`, `Tab` / `Shift+Tab`, `Left` / `Right`, or the Command Palette (`Ctrl+P` / `:`).
+Switch tabs with `1`–`5`, `Tab` / `Shift+Tab`, `Left` / `Right`, or the Command Palette (`Ctrl+P` / `:`).
 
 ### `[1] Pulse` — Air-Traffic Control & Gary's Terrarium
 
@@ -105,6 +105,14 @@ Switch tabs with `1`–`4`, `Tab` / `Shift+Tab`, `Left` / `Right`, or the Comman
 - **Safe `[y/N]` Merge (`M`):** Opens the **Gate Merge** modal (`Merge <task_id> (<branch>) into main? [y/N]`). Only `y` or `Y` executes `git merge --no-ff` in the main repo and marks the task `done`; `Enter`, `n`, `N`, and `Esc` all cancel safely.
 - **Reject with Guidance (`X`):** Opens the **Gate Reject** modal with a text prompt for guidance notes. Press `Enter` to reject (returns the task to `ready` with notes recorded, or automatically marks it `blocked` on the 3rd rejection), or `Esc` to cancel.
 
+### `[5] Plan` — Development Roadmap, Progress & Worker Attribution
+
+`[5] Plan` gives a milestone-first overview of what is being built, how far along it is, and who is doing each task:
+
+- **Overall Build Progress Banner:** Shows a visual progress bar (`[########..........] done/total (X%)`), active/review/ready/blocked counts, busy worker count, and `mastermind_doc.project_goal`.
+- **Wave Roadmap List:** Tasks sorted by Wave (`W1`, `W2`, ...), status pill, priority, and live **worker attribution** (spinner + assigned model when active, `by:<last_model>` when completed/reviewed, or `unassigned`).
+- **Plan Item & Worker Inspector:** Displays assigned/last worker details (`client · model · status`), branch, dependencies, target modules, full spec & acceptance criteria, plus `mastermind_doc` architecture overview and next steps.
+
 ---
 
 ## Responsive Breakpoints
@@ -169,7 +177,7 @@ Note: The helper `split_main_layout` splits horizontally `60/40` at `width >= 80
 
 | Key | Action |
 | :--- | :--- |
-| `1`, `2`, `3`, `4` | Jump directly to `Pulse`, `Board`, `Radar`, or `Gate` |
+| `1`, `2`, `3`, `4`, `5` | Jump directly to `Pulse`, `Board`, `Radar`, `Gate`, or `Plan` |
 | `Tab` / `Right` | Next tab |
 | `Shift+Tab` / `Left` | Previous tab |
 | `j` / `Down` | Move selection down (or scroll focused Inspector down) |

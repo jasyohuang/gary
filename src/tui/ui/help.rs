@@ -27,7 +27,7 @@ pub fn render(frame: &mut Frame, size: Rect, cfg: &TuiConfig) {
             "Navigation & Layout",
             Style::default().fg(pal.mint).add_modifier(Modifier::BOLD),
         )),
-        key("1 - 4 / Tab", "Switch views (Pulse, Board, Radar, Gate)"),
+        key("1 - 5 / Tab", "Switch views (Pulse, Board, Radar, Gate, Plan)"),
         key("Up/Dn / j/k", "Move selection (or scroll focused inspector)"),
         key("g/G / Home/End", "Jump to top or bottom of list/inspector"),
         key("Ctrl+U / Ctrl+D", "Scroll half-page up / down"),
