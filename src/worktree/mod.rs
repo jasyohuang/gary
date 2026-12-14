@@ -240,7 +240,8 @@ pub fn install_hook_with_bin(paths: &ProjectPaths, bin_path: &Path) -> anyhow::R
         }
     }
 
-    let rendered = PRE_COMMIT_TEMPLATE.replace("__GARY_BIN__", &bin_path.to_string_lossy());
+    let bin_posix = format_hook_bin_path(bin_path);
+    let rendered = PRE_COMMIT_TEMPLATE.replace("__GARY_BIN__", &bin_posix);
     if hook_path.exists()
         && let Ok(cur) = fs::read_to_string(&hook_path)
         && cur == rendered
@@ -264,4 +265,38 @@ pub fn install_hook_with_bin(paths: &ProjectPaths, bin_path: &Path) -> anyhow::R
     let _ = persisted;
 
     Ok(hook_path)
+}
+
+fn format_hook_bin_path(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    let stripped = if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        raw.into_owned()
+    };
+    stripped.replace('\\', "/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_hook_bin_path;
+    use std::path::Path;
+
+    #[test]
+    fn hook_bin_path_normalizes_windows_verbatim_and_backslashes() {
+        assert_eq!(
+            format_hook_bin_path(Path::new("/usr/local/bin/gary")),
+            "/usr/local/bin/gary"
+        );
+        assert_eq!(
+            format_hook_bin_path(Path::new(r"\\?\C:\Users\dev\.local\bin\gary.exe")),
+            "C:/Users/dev/.local/bin/gary.exe"
+        );
+        assert_eq!(
+            format_hook_bin_path(Path::new(r"\\?\UNC\server\share\gary.exe")),
+            "//server/share/gary.exe"
+        );
+    }
 }

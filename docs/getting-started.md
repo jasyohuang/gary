@@ -3,13 +3,15 @@
 G.A.R.Y. (**Get Agents Ready for You**) coordinates multiple AI coding agents on a single Git repository without file collisions, lost context, or tangled branches. It ships as a single standalone binary (`gary`) with SQLite (WAL + FTS5), 10 `tree-sitter` language grammars, embedded agent skills, and git hooks compiled in.
 
 - **Only prerequisite:** `git` available on your `PATH`.
-- **Supported platforms:** macOS (`arm64`, `x86_64`) and Linux (`arm64`, `x86_64`).
+- **Supported platforms:** macOS (`arm64`, `x86_64`), Linux (`arm64`, `x86_64` CLI; `x86_64` desktop), and Windows (`x86_64`).
 
 ---
 
 ## 1. Install `gary`
 
-### Option A: One-Line Installer (macOS / Linux)
+### Option A: One-Line CLI Installer (macOS / Linux / Windows)
+
+**macOS / Linux:**
 
 Run [`scripts/install.sh`](../scripts/install.sh) to download the release archive for your OS/architecture (`darwin`/`linux`, `arm64`/`x86_64`), extract `gary`, and run `gary install --add-to-path`:
 
@@ -25,19 +27,53 @@ GARY_VERSION=v0.1.0 curl -fsSL https://raw.githubusercontent.com/jasyohuang/gary
 
 *(Note: `scripts/install.sh` requires `tar` and either `curl` or `wget` on `PATH`.)*
 
-### Option B: Manual Download from GitHub Releases
+**Windows (PowerShell):**
 
-1. Download `gary-<os>-<arch>.tar.gz` (for example, `gary-darwin-arm64.tar.gz` or `gary-linux-x86_64.tar.gz`) from [GitHub Releases](https://github.com/jasyohuang/gary/releases).
+Run [`scripts/install.ps1`](../scripts/install.ps1) to download `gary-windows-x86_64.zip`, extract `gary.exe`, install it under `%USERPROFILE%\.local\bin`, and add it to your Windows User `PATH`:
+
+```powershell
+irm https://raw.githubusercontent.com/jasyohuang/gary/main/scripts/install.ps1 | iex
+```
+
+To pin a specific version on Windows:
+
+```powershell
+$env:GARY_VERSION = 'v0.1.0'; irm https://raw.githubusercontent.com/jasyohuang/gary/main/scripts/install.ps1 | iex
+```
+
+### Option B: Desktop App (`gary` GUI)
+
+Download the native desktop installer from [GitHub Releases](https://github.com/jasyohuang/gary/releases):
+
+- **macOS (`arm64` / `x86_64`):** `gary_<version>_aarch64.dmg` or `gary_<version>_x64.dmg` — open the `.dmg` and drag `gary.app` into `/Applications`.
+- **Linux (`x86_64`):** `.AppImage` (make executable and run directly) or `.deb` (`sudo dpkg -i gary_*.deb`).
+- **Windows (`x86_64`):** `.msi` or `-setup.exe` installer.
+
+> **First Launch Note (Unsigned Binaries):** Release `v0.1.0` binaries are unsigned.
+> - On **macOS**, right-click `gary.app` -> **Open**, or run `xattr -cr /Applications/gary.app` if Gatekeeper prompts.
+> - On **Windows**, click **More info** -> **Run anyway** if SmartScreen prompts.
+
+### Option C: Manual CLI Download from GitHub Releases
+
+1. Download `gary-<os>-<arch>.tar.gz` (macOS/Linux) or `gary-windows-x86_64.zip` (Windows) from [GitHub Releases](https://github.com/jasyohuang/gary/releases).
 2. Extract the binary and install it to `~/.local/bin` (or pass `--dir <PATH>`):
 
 ```sh
+# macOS / Linux
 tar -xzf gary-*.tar.gz
 ./gary install --add-to-path
 ```
 
+```powershell
+# Windows (PowerShell)
+Expand-Archive .\gary-windows-x86_64.zip -DestinationPath .\gary-tmp
+.\gary-tmp\gary.exe install --add-to-path
+```
+
 What `gary install --add-to-path` does:
-- Atomically copies `gary` into `~/.local/bin/gary` (or `<PATH>/gary` with `--dir <PATH>`).
-- Detects your shell (`~/.zshrc` for `zsh`, `~/.bashrc` for `bash`, `~/.config/fish/config.fish` for `fish`, or `~/.profile` fallback) and appends a marked `PATH` block (`# added by gary install`), creating a `<rc>.gary.bak` backup on first edit.
+- Atomically copies `gary` (or `gary.exe`) into `~/.local/bin/` (or `<PATH>/` with `--dir <PATH>`).
+- On macOS/Linux, detects your shell (`~/.zshrc`, `~/.bashrc`, `~/.config/fish/config.fish`, or `~/.profile`) and appends a marked `PATH` block (`# added by gary install`), creating a `<rc>.gary.bak` backup on first edit.
+- On Windows, appends the install directory to your User `Path` environment variable if not already present.
 - Checks whether any previously provisioned AI CLI configs point to an old binary path and reminds you to re-run `gary setup` if needed.
 
 Reload your shell (for example, `source ~/.zshrc`) and verify:
@@ -52,7 +88,7 @@ To remove the installed binary later:
 gary install --uninstall
 ```
 
-### Option C: Build from Source
+### Option D: Build from Source
 
 Requires **Rust 1.85+** (edition 2024) and a C compiler toolchain (Xcode Command Line Tools on macOS, `build-essential` on Linux):
 
@@ -208,11 +244,12 @@ Start the cockpit:
 gary tui
 ```
 
-Switch views with `1`–`4` or `Tab`:
-- **`[1] Pulse`:** ATC topology (`TOWER -> WORKERS -> GATE`), Gary the Snail's terrarium, active session roster, workflow summary, and orphan alerts.
+Switch views with `1`–`5` or `Tab`:
+- **`[1] Pulse`:** ATC topology (`TOWER -> WORKERS -> GATE`), Gary the Snail's terrarium, active session roster, workflow summary, Mastermind continuity/takeover alerts, and orphan alerts.
 - **`[2] Board`:** Tasks grouped by status (`Ready`, `In Progress`, `Blocked / Orphaned`, `Review`, `Done`) and tagged by Wave (`W1∥` parallel vs `W2→` serial).
 - **`[3] Radar`:** Collapsible Code Tree with roll-up locks (`L`), active worker badges (`@T001`), collision warnings (`!`), and 1-hop dependency flow.
 - **`[4] Gate`:** Review queue with syntax-highlighted diffs against merge-base (`M` merges, `X` rejects).
+- **`[5] Plan`:** Development roadmap, progress bars, wave grouping, and worker attribution (also available on the CLI via `gary plan`).
 
 *(Mouse capture is OFF by default in `gary tui` so terminal copy/paste works normally; press `m` if you want to toggle mouse capture.)*
 

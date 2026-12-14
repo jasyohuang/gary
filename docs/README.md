@@ -1,6 +1,6 @@
 # G.A.R.Y. Documentation Index
 
-Welcome to the documentation for **G.A.R.Y.** (*Get Agents Ready for You*) — the single-binary multi-agent orchestrator, offline `tree-sitter` CodeGraph, MCP air-traffic controller, and passive side-pane TUI cockpit.
+Welcome to the documentation for **G.A.R.Y.** (*Get Agents Ready for You*) — the single-binary multi-agent orchestrator, offline `tree-sitter` CodeGraph, MCP air-traffic controller, passive side-pane TUI cockpit, and native Desktop App.
 
 ---
 
@@ -10,7 +10,7 @@ Welcome to the documentation for **G.A.R.Y.** (*Get Agents Ready for You*) — t
 | :--- | :--- |
 | [**Getting Started**](getting-started.md) | Install `gary`, provision AI CLIs with `gary setup`, initialize a repository, and run your first multi-agent session. |
 | [**Multi-Agent Workflows**](workflows.md) | Learn topological execution waves, Starter Prompts vs. subagent dispatch, `gary watch`, `gary rethink` handoffs, module locks, and orphan recovery. |
-| [**TUI Cockpit (`gary tui`)**](tui-cockpit.md) | Explore the 4 passive side-pane views (`Pulse`, `Board`, `Radar`, `Gate`), Gary the Snail's terrarium, responsive breakpoints, accessibility modes, and all keybindings. |
+| [**TUI Cockpit (`gary tui`)**](tui-cockpit.md) | Explore the 5 passive side-pane views (`Pulse`, `Board`, `Radar`, `Gate`, `Plan`), Gary the Snail's terrarium, takeover approval modal, responsive breakpoints, accessibility modes, and all keybindings. |
 | [**CLI Reference**](cli-reference.md) | Complete flag, query-pattern, exit-code, and environment-variable reference for every `gary` subcommand and retro alias. |
 | [**MCP Server & Skills**](mcp-and-skills.md) | Reference for `gary mcp`'s 7 JSON-RPC tools, shared-process `session_id` isolation, Mastermind lease rules, and `gary-mastermind` / `gary-worker` contracts. |
 | [**System Architecture**](architecture.md) | Deep dive into the static binary layout, Global vs. Local storage, SQLite WAL + FTS5 schema, CodeGraph engine, linked worktrees, and PID/PPID liveness. |
@@ -32,5 +32,6 @@ Welcome to the documentation for **G.A.R.Y.** (*Get Agents Ready for You*) — t
 ## Project Root Files
 
 - [Project README](../README.md) — Landing page, 3-step quickstart, and visual feature tour
+- [Changelog](../CHANGELOG.md) — Version history and release notes
 - [Third-Party Notices](../THIRD_PARTY_NOTICES) — Open-source inspirations and bundled dependency attributions (`gary --credits`)
 - [MIT License](../LICENSE) — Project license
