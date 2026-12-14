@@ -10,6 +10,7 @@ use tempfile::NamedTempFile;
 use crate::provision;
 use crate::store::paths;
 
+#[cfg(not(windows))]
 const PATH_MARKER: &str = "# added by gary install";
 
 #[derive(Debug, Args)]
