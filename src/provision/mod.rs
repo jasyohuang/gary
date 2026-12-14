@@ -81,9 +81,9 @@ fn save_provisioned(data_dir: &Path, records: &[ProvisionRecord]) -> anyhow::Res
 
 /// Apply or remove G.A.R.Y. MCP configs and embedded skills across AI CLIs.
 pub fn run_setup(repo: &Path, opts: SetupOptions) -> anyhow::Result<SetupReport> {
-    let exe = std::env::current_exe()
-        .context("failed to determine current executable path")?
-        .canonicalize()
+    let exe_raw =
+        std::env::current_exe().context("failed to determine current executable path")?;
+    let exe = paths::canonicalize_clean(&exe_raw)
         .context("failed to canonicalize current executable path")?;
     let exe_str = exe.to_string_lossy().into_owned();
     let home = paths::gary_home_dir()?;
@@ -92,7 +92,7 @@ pub fn run_setup(repo: &Path, opts: SetupOptions) -> anyhow::Result<SetupReport>
     let local_root = match opts.mode {
         StoreMode::Local => Some(
             paths::resolve_repo_root(repo)
-                .or_else(|_| repo.canonicalize())
+                .or_else(|_| paths::canonicalize_clean(repo))
                 .with_context(|| format!("failed to resolve local repo path {}", repo.display()))?,
         ),
         StoreMode::Global => None,

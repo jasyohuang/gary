@@ -97,7 +97,10 @@ fn paths_local_vs_global_resolution() {
         let subdir = repo_local.path().join("nested/dir");
         std::fs::create_dir_all(&subdir).expect("mkdir");
         let root = resolve_repo_root(&subdir).expect("resolve root");
-        assert_eq!(root, repo_local.path().canonicalize().expect("canon"));
+        assert_eq!(
+            root,
+            gary::store::paths::canonicalize_clean(repo_local.path()).expect("canon")
+        );
         let resolved_l = ProjectPaths::resolve(&subdir).expect("resolve local");
         assert_eq!(resolved_l.mode, StoreMode::Local);
     });

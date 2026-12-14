@@ -70,19 +70,13 @@ fn run_inner(args: InstallArgs) -> anyhow::Result<()> {
 
     fs::create_dir_all(&target_dir)
         .with_context(|| format!("failed to create install dir {}", target_dir.display()))?;
-    let canon_dir = strip_windows_verbatim_prefix(
-        &target_dir
-            .canonicalize()
-            .unwrap_or_else(|_| target_dir.clone()),
-    );
+    let canon_dir = paths::canonicalize_clean(&target_dir)
+        .unwrap_or_else(|_| paths::strip_windows_verbatim(&target_dir));
     let dest = canon_dir.join(bin_filename());
 
-    let src = strip_windows_verbatim_prefix(
-        &std::env::current_exe()
-            .context("failed to determine current executable path")?
-            .canonicalize()
-            .context("failed to canonicalize current executable path")?,
-    );
+    let src_raw = std::env::current_exe().context("failed to determine current executable path")?;
+    let src = paths::canonicalize_clean(&src_raw)
+        .context("failed to canonicalize current executable path")?;
 
     if src == dest {
         println!("gary is already installed at {}", dest.display());
@@ -137,7 +131,7 @@ fn run_inner(args: InstallArgs) -> anyhow::Result<()> {
     {
         let stale = records
             .iter()
-            .any(|r| r.exe_path.canonicalize().ok().as_ref() != Some(&dest));
+            .any(|r| paths::canonicalize_clean(&r.exe_path).ok().as_ref() != Some(&dest));
         if stale {
             println!(
                 "  note: provisioned AI CLI configs point to another binary path; run `gary setup` to update them"
@@ -175,25 +169,16 @@ fn atomic_copy_executable(src: &Path, dest: &Path) -> anyhow::Result<()> {
 }
 
 pub fn is_dir_on_path(dir: &Path) -> bool {
-    let target = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    let target = paths::canonicalize_clean(dir)
+        .unwrap_or_else(|_| paths::strip_windows_verbatim(dir));
     let Some(path_var) = std::env::var_os("PATH") else {
         return false;
     };
     std::env::split_paths(&path_var).any(|entry| {
-        let canon = entry.canonicalize().unwrap_or(entry);
+        let canon = paths::canonicalize_clean(&entry)
+            .unwrap_or_else(|_| paths::strip_windows_verbatim(&entry));
         canon == target
     })
-}
-
-fn strip_windows_verbatim_prefix(path: &Path) -> PathBuf {
-    let raw = path.to_string_lossy();
-    if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
-        PathBuf::from(format!(r"\\{rest}"))
-    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
-        PathBuf::from(rest)
-    } else {
-        path.to_path_buf()
-    }
 }
 
 #[cfg(windows)]
@@ -278,21 +263,21 @@ fn ensure_rc_contains_path(rc_path: &Path, dir: &Path, kind: ShellKind) -> anyho
 
 #[cfg(test)]
 mod tests {
-    use super::strip_windows_verbatim_prefix;
+    use super::paths::strip_windows_verbatim;
     use std::path::Path;
 
     #[test]
     fn strip_verbatim_handles_drive_unc_and_unix_paths() {
         assert_eq!(
-            strip_windows_verbatim_prefix(Path::new("/Users/dev/.local/bin")),
+            strip_windows_verbatim(Path::new("/Users/dev/.local/bin")),
             Path::new("/Users/dev/.local/bin")
         );
         assert_eq!(
-            strip_windows_verbatim_prefix(Path::new(r"\\?\C:\Users\dev\.local\bin")),
+            strip_windows_verbatim(Path::new(r"\\?\C:\Users\dev\.local\bin")),
             Path::new(r"C:\Users\dev\.local\bin")
         );
         assert_eq!(
-            strip_windows_verbatim_prefix(Path::new(r"\\?\UNC\server\share\bin")),
+            strip_windows_verbatim(Path::new(r"\\?\UNC\server\share\bin")),
             Path::new(r"\\server\share\bin")
         );
     }

@@ -167,15 +167,16 @@ pub fn list_project_entries(active_root: Option<&Path>) -> Vec<ProjectEntryDto> 
     let Ok(reg) = registry::load(&data_dir) else {
         return Vec::new();
     };
-    let active_canon = active_root.map(|p| p.canonicalize().unwrap_or_else(|_| p.to_path_buf()));
+    let active_canon = active_root.map(|p| {
+        gary::store::paths::canonicalize_clean(p)
+            .unwrap_or_else(|_| gary::store::paths::strip_windows_verbatim(p))
+    });
 
     let mut entries: Vec<ProjectEntryDto> = reg
         .into_iter()
         .map(|(repo_hash, entry)| {
-            let entry_canon = entry
-                .path
-                .canonicalize()
-                .unwrap_or_else(|_| entry.path.clone());
+            let entry_canon = gary::store::paths::canonicalize_clean(&entry.path)
+                .unwrap_or_else(|_| gary::store::paths::strip_windows_verbatim(&entry.path));
             let is_active = active_canon
                 .as_ref()
                 .is_some_and(|a| *a == entry_canon || *a == entry.path);

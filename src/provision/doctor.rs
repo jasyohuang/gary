@@ -155,7 +155,7 @@ fn check_worktrees(store: &Store, checks: &mut Vec<DoctorCheck>) {
                 .filter_map(|l| l.strip_prefix("worktree "))
                 .map(|p| {
                     let pb = PathBuf::from(p.trim());
-                    pb.canonicalize().unwrap_or(pb)
+                    paths::canonicalize_clean(&pb).unwrap_or(pb)
                 })
                 .collect(),
             Err(e) => {
@@ -183,7 +183,7 @@ fn check_worktrees(store: &Store, checks: &mut Vec<DoctorCheck>) {
     let mut mismatches = Vec::new();
     for (tid, wt_str) in &db_wts {
         let p = PathBuf::from(wt_str);
-        let canon = p.canonicalize().unwrap_or_else(|_| p.clone());
+        let canon = paths::canonicalize_clean(&p).unwrap_or_else(|_| p.clone());
         if !p.exists() || !git_wts.contains(&canon) {
             mismatches.push(format!("{tid} ({wt_str})"));
         }
@@ -264,7 +264,7 @@ fn check_providers(repo: &Path, checks: &mut Vec<DoctorCheck>) {
     };
     let current_exe = std::env::current_exe()
         .ok()
-        .and_then(|p| p.canonicalize().ok());
+        .and_then(|p| paths::canonicalize_clean(&p).ok());
     let repo_root = paths::resolve_repo_root(repo).ok();
 
     let prov_map = active_provisioned_map(&data_dir);
@@ -329,7 +329,7 @@ fn check_providers(repo: &Path, checks: &mut Vec<DoctorCheck>) {
                 if !is_executable_file(cmd_path) {
                     warnings.push(format!("configured command '{cmd}' does not exist or is not executable"));
                 } else if let Some(cur) = &current_exe
-                    && cmd_path.canonicalize().ok().as_ref() != Some(cur)
+                    && paths::canonicalize_clean(cmd_path).ok().as_ref() != Some(cur)
                 {
                     warnings.push(format!(
                         "configured command '{cmd}' differs from current exe '{}'",

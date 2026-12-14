@@ -1059,7 +1059,17 @@ fn init_store_and_session(
 fn file_uri_to_path(uri: &str) -> Option<PathBuf> {
     let rest = uri.strip_prefix("file://")?;
     let decoded = rest.replace("%20", " ");
-    Some(PathBuf::from(decoded))
+    let bytes = decoded.as_bytes();
+    let trimmed = if bytes.len() >= 3
+        && bytes[0] == b'/'
+        && bytes[1].is_ascii_alphabetic()
+        && bytes[2] == b':'
+    {
+        &decoded[1..]
+    } else {
+        decoded.as_str()
+    };
+    Some(PathBuf::from(trimmed))
 }
 
 fn current_ppid() -> u32 {

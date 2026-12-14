@@ -89,7 +89,8 @@ fn gary_install_add_to_path_and_uninstall() {
 
 #[test]
 fn embedded_skills_have_complete_contracts_and_guardrails() {
-    assert!(MASTERMIND_SKILL_MD.starts_with("---\nname: gary-mastermind\n"));
+    let mm_norm = MASTERMIND_SKILL_MD.replace("\r\n", "\n");
+    assert!(mm_norm.starts_with("---\nname: gary-mastermind\n"));
     for required in [
         "register_session",
         "query_graph",
@@ -120,7 +121,8 @@ fn embedded_skills_have_complete_contracts_and_guardrails() {
         );
     }
 
-    assert!(WORKER_SKILL_MD.starts_with("---\nname: gary-worker\n"));
+    let wk_norm = WORKER_SKILL_MD.replace("\r\n", "\n");
+    assert!(wk_norm.starts_with("---\nname: gary-worker\n"));
     for required in [
         "register_session",
         "claim_task",

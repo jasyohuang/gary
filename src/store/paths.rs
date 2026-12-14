@@ -106,10 +106,27 @@ pub fn resolve_repo_root(start: &Path) -> anyhow::Result<PathBuf> {
         .parent()
         .with_context(|| format!("invalid git common dir: {}", common_dir.display()))?;
 
-    let canonical = main_root
-        .canonicalize()
+    let canonical = canonicalize_clean(main_root)
         .with_context(|| format!("failed to canonicalize repo root {}", main_root.display()))?;
     Ok(canonical)
+}
+
+/// Strip Windows verbatim path prefixes (`\\?\` / `\\?\UNC\`) that break
+/// tools such as Git for Windows (`git worktree add`).
+pub fn strip_windows_verbatim(path: &Path) -> PathBuf {
+    let raw = path.to_string_lossy();
+    if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        path.to_path_buf()
+    }
+}
+
+/// Canonicalize `path` while stripping any Windows `\\?\` verbatim prefix.
+pub fn canonicalize_clean(path: &Path) -> std::io::Result<PathBuf> {
+    path.canonicalize().map(|p| strip_windows_verbatim(&p))
 }
 
 /// Compute the 16-char hex BLAKE3 prefix for a canonical repository root path.
@@ -141,4 +158,26 @@ pub fn gary_home_dir() -> anyhow::Result<PathBuf> {
     }
     let base = BaseDirs::new().context("unable to determine user home directory")?;
     Ok(base.home_dir().to_path_buf())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_windows_verbatim;
+    use std::path::Path;
+
+    #[test]
+    fn strip_windows_verbatim_handles_drive_unc_and_unix_paths() {
+        assert_eq!(
+            strip_windows_verbatim(Path::new("/Users/dev/repo")),
+            Path::new("/Users/dev/repo")
+        );
+        assert_eq!(
+            strip_windows_verbatim(Path::new(r"\\?\C:\Users\dev\repo")),
+            Path::new(r"C:\Users\dev\repo")
+        );
+        assert_eq!(
+            strip_windows_verbatim(Path::new(r"\\?\UNC\server\share\repo")),
+            Path::new(r"\\server\share\repo")
+        );
+    }
 }

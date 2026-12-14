@@ -70,7 +70,7 @@ pub(crate) mod test_support {
     }
 
     pub fn with_isolated_data_dir<F: FnOnce(&Path)>(f: F) {
-        let _guard = ENV_LOCK.lock().expect("env lock");
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let data_dir = TempDir::new("data");
         let prev = std::env::var_os("GARY_DATA_DIR");
         // SAFETY: serialized by ENV_LOCK across all tests in this crate.

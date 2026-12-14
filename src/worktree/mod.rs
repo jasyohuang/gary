@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, bail};
 use tempfile::NamedTempFile;
 
-use crate::store::ProjectPaths;
+use crate::store::{ProjectPaths, paths};
 use crate::util::git::{git, git_raw, git_stdout_exact};
 
 const PRE_COMMIT_TEMPLATE: &str = include_str!("../../assets/hooks/pre-commit.sh");
@@ -36,7 +36,7 @@ pub fn ensure_worktree(paths: &ProjectPaths, task_id: &str) -> anyhow::Result<(P
     fs::create_dir_all(&paths.worktrees_dir)?;
 
     if wt_path.exists() {
-        let canon_wt = wt_path.canonicalize().unwrap_or_else(|_| wt_path.clone());
+        let canon_wt = paths::canonicalize_clean(&wt_path).unwrap_or_else(|_| wt_path.clone());
         let registered = list_registered_worktrees(&paths.root)?;
         if registered.iter().any(|p| p == &canon_wt) {
             return Ok((wt_path, branch));
@@ -64,7 +64,7 @@ fn list_registered_worktrees(root: &Path) -> anyhow::Result<Vec<PathBuf>> {
     for line in out.lines() {
         if let Some(rest) = line.strip_prefix("worktree ") {
             let p = PathBuf::from(rest.trim());
-            paths.push(p.canonicalize().unwrap_or(p));
+            paths.push(paths::canonicalize_clean(&p).unwrap_or(p));
         }
     }
     Ok(paths)
@@ -211,9 +211,8 @@ pub fn hooks_dir(root: &Path) -> anyhow::Result<PathBuf> {
 
 /// Install the G.A.R.Y. pre-commit hook pointing at the current executable.
 pub fn install_hook(paths: &ProjectPaths) -> anyhow::Result<PathBuf> {
-    let exe = std::env::current_exe()
-        .context("failed to determine current executable path")?
-        .canonicalize()
+    let exe_raw = std::env::current_exe().context("failed to determine current executable path")?;
+    let exe = paths::canonicalize_clean(&exe_raw)
         .context("failed to canonicalize current executable path")?;
     install_hook_with_bin(paths, &exe)
 }
@@ -241,7 +240,9 @@ pub fn install_hook_with_bin(paths: &ProjectPaths, bin_path: &Path) -> anyhow::R
     }
 
     let bin_posix = format_hook_bin_path(bin_path);
-    let rendered = PRE_COMMIT_TEMPLATE.replace("__GARY_BIN__", &bin_posix);
+    let rendered = PRE_COMMIT_TEMPLATE
+        .replace("\r\n", "\n")
+        .replace("__GARY_BIN__", &bin_posix);
     if hook_path.exists()
         && let Ok(cur) = fs::read_to_string(&hook_path)
         && cur == rendered
@@ -268,15 +269,9 @@ pub fn install_hook_with_bin(paths: &ProjectPaths, bin_path: &Path) -> anyhow::R
 }
 
 fn format_hook_bin_path(path: &Path) -> String {
-    let raw = path.to_string_lossy();
-    let stripped = if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
-        format!(r"\\{rest}")
-    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
-        rest.to_string()
-    } else {
-        raw.into_owned()
-    };
-    stripped.replace('\\', "/")
+    paths::strip_windows_verbatim(path)
+        .to_string_lossy()
+        .replace('\\', "/")
 }
 
 #[cfg(test)]
