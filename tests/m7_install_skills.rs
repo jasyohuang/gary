@@ -13,20 +13,22 @@ fn gary_install_add_to_path_and_uninstall() {
     let bin_dir = home.path().join("custom_bin");
     let gary_bin = env!("CARGO_BIN_EXE_gary");
 
-    // Pre-create a .zshrc with existing user config
+    // Pre-create a .zshrc with existing user config on Unix; on Windows omit --add-to-path
+    // so tests never mutate the runner's real User PATH registry.
+    #[cfg(not(windows))]
     std::fs::write(home.path().join(".zshrc"), "# existing zsh config\n").unwrap();
 
-    // 1. Install into custom dir with --add-to-path
+    // 1. Install into custom dir
+    let install_args: &[&str] = if cfg!(windows) {
+        &["install", "--dir", bin_dir.to_str().unwrap()]
+    } else {
+        &["install", "--dir", bin_dir.to_str().unwrap(), "--add-to-path"]
+    };
     let out1 = Command::new(gary_bin)
         .env("GARY_HOME_DIR", home.path())
         .env("GARY_DATA_DIR", data.path())
         .env("SHELL", "/bin/zsh")
-        .args([
-            "install",
-            "--dir",
-            bin_dir.to_str().unwrap(),
-            "--add-to-path",
-        ])
+        .args(install_args)
         .output()
         .expect("gary install");
     assert!(
@@ -47,29 +49,32 @@ fn gary_install_add_to_path_and_uninstall() {
     assert!(ver.status.success());
     assert!(String::from_utf8_lossy(&ver.stdout).contains("gary"));
 
-    // Verify .zshrc backup & PATH marker
-    assert!(home.path().join(".zshrc.gary.bak").exists());
-    let zshrc1 = std::fs::read_to_string(home.path().join(".zshrc")).unwrap();
-    assert!(zshrc1.contains("# existing zsh config"));
-    assert!(zshrc1.contains("# added by gary install"));
-    assert!(zshrc1.contains(&bin_dir.canonicalize().unwrap().display().to_string()));
+    #[cfg(not(windows))]
+    {
+        // Verify .zshrc backup & PATH marker
+        assert!(home.path().join(".zshrc.gary.bak").exists());
+        let zshrc1 = std::fs::read_to_string(home.path().join(".zshrc")).unwrap();
+        assert!(zshrc1.contains("# existing zsh config"));
+        assert!(zshrc1.contains("# added by gary install"));
+        assert!(zshrc1.contains(&bin_dir.canonicalize().unwrap().display().to_string()));
 
-    // 2. Run install --add-to-path again -> idempotent (no duplicate block)
-    let out2 = Command::new(gary_bin)
-        .env("GARY_HOME_DIR", home.path())
-        .env("GARY_DATA_DIR", data.path())
-        .env("SHELL", "/bin/zsh")
-        .args([
-            "install",
-            "--dir",
-            bin_dir.to_str().unwrap(),
-            "--add-to-path",
-        ])
-        .output()
-        .expect("gary install 2");
-    assert!(out2.status.success());
-    let zshrc2 = std::fs::read_to_string(home.path().join(".zshrc")).unwrap();
-    assert_eq!(zshrc1, zshrc2, "second install should not duplicate PATH lines");
+        // 2. Run install --add-to-path again -> idempotent (no duplicate block)
+        let out2 = Command::new(gary_bin)
+            .env("GARY_HOME_DIR", home.path())
+            .env("GARY_DATA_DIR", data.path())
+            .env("SHELL", "/bin/zsh")
+            .args([
+                "install",
+                "--dir",
+                bin_dir.to_str().unwrap(),
+                "--add-to-path",
+            ])
+            .output()
+            .expect("gary install 2");
+        assert!(out2.status.success());
+        let zshrc2 = std::fs::read_to_string(home.path().join(".zshrc")).unwrap();
+        assert_eq!(zshrc1, zshrc2, "second install should not duplicate PATH lines");
+    }
 
     // 3. Uninstall removes the binary
     let un = Command::new(gary_bin)
@@ -104,6 +109,9 @@ fn embedded_skills_have_complete_contracts_and_guardrails() {
         "gary ask \"takeover\"",
         "takeover_notes",
         "pending_tui_confirmation",
+        "pending_takeover",
+        "string[]",
+        "REPLACES",
         "gary tui",
     ] {
         assert!(
@@ -122,6 +130,10 @@ fn embedded_skills_have_complete_contracts_and_guardrails() {
         "rejected_approach",
         "error_log",
         "worktree_path",
+        "branch",
+        "\"checkpoint\"",
+        "\"failed\"",
+        "\"abandoned\"",
         "NEVER bypass git hooks",
         "NEVER invent or fabricate tasks",
         "NEVER install, download, build, or compile `gary` itself",

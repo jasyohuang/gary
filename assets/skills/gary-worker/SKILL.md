@@ -14,7 +14,7 @@ Follow this specification literally. Do **not** guess tool names, edit outside y
 
 1. **NEVER edit files outside your assigned `worktree_path`.** Never modify files in the main repository root or any other task's worktree.
 2. **NEVER modify locked files** unless the lock explicitly carries your `task_id` (and `locked_by` is not `"human"`).
-3. **NEVER bypass git hooks** (e.g., `git commit --no-verify`). If the pre-commit hook rejects a commit, you touched a locked module — revert that file immediately.
+3. **NEVER bypass git hooks or manage worktrees manually** (e.g., never run `git commit --no-verify`, `git checkout main`, `git merge`, `git push`, or `git worktree`). Stay on your assigned `branch` (`gary/<task_id>`) inside `worktree_path`; if the pre-commit hook rejects a commit, you touched a locked module — revert that file immediately.
 4. **NEVER call Mastermind-only tools** (`plan_tasks`, `sync_state`, `submit_or_review(action="approve"|"reject")`).
 5. **NEVER invent or fabricate tasks** if `claim_task()` reports no unblocked `ready` or `orphaned` tasks. Stop and tell the user the queue is empty or blocked.
 6. **NEVER claim tests pass unless you actually ran them inside `worktree_path` after your final edit and observed them pass.**
@@ -25,13 +25,43 @@ Follow this specification literally. Do **not** guess tool names, edit outside y
 
 ## 2. Exact MCP Tool Contract (Worker)
 
+The `gary` MCP server exposes **exactly 7 tools total**, and only these **5 tools** are accessible to Workers (**do NOT invent tools** like `unlock_file`, `get_diff`, `create_task`, `approve_task`, `complete_task`, or `rethink_task`):
+
 | Tool | Exact Arguments | Purpose & Constraints |
 | :--- | :--- | :--- |
 | `register_session` | `role`: `"worker"` (required)<br>`model`: exact model string (required)<br>`repo_path`: absolute workspace path (recommended; always pass!)<br>`session_id`: optional existing ID to re-register | Registers this conversation as a distinct worker session, binds to `repo_path`, and returns a unique `session_id`. Save it and pass `session_id` on all subsequent calls! |
-| `claim_task` | `task_id`: string (optional)<br>`session_id`: string (recommended; required when multiple workers share one MCP server) | Claims the requested task or highest-priority unblocked `ready`/`orphaned` task, provisions `worktree_path` on branch `gary/<task_id>`, and returns `task`, `graph_slices`, `locks`, and full `attempts` history. Idempotent if your `session_id` already holds an `in_progress` task. |
+| `claim_task` | `task_id`: string (optional)<br>`session_id`: string (recommended; required when multiple workers share one MCP server) | Claims the requested task or highest-priority unblocked `ready`/`orphaned` task, provisions `worktree_path` on `branch` (`gary/<task_id>`), and returns exact keys: `task`, `worktree_path`, `branch`, `attempts`, `graph_slices`, and `locks`. Idempotent if your `session_id` already holds an `in_progress` task. |
 | `query_graph` | `target`: file path, suffix, or symbol name (required)<br>`depth`: `1` (default) or `2`<br>`session_id`: optional<br>`repo_path`: optional | Queries callers, callees, imports, coupling, and active locks around any symbol or file before/during edits. |
-| `log_checkpoint` | `task_id`: string (required)<br>`outcome`: `"checkpoint"`, `"failed"`, or `"abandoned"` (required)<br>`summary`: string (required)<br>`error_log`: string (optional)<br>`rejected_approach`: string (optional)<br>`session_id`: string (recommended) | Records progress, test failures, or dead ends into the forensic ledger. `"abandoned"` resets the task to `ready` while preserving the worktree for the next model. |
-| `submit_or_review` | `task_id`: string (required)<br>`action`: `"submit"` (required)<br>`notes`: string (optional)<br>`session_id`: string (recommended) | Auto-commits dirty edits in `worktree_path` (running the pre-commit lock hook) and moves the task to `review`. |
+| `log_checkpoint` | `task_id`: string (required)<br>`outcome`: **exact enum** `"checkpoint"`, `"failed"`, or `"abandoned"` (required — never `"error"`, `"blocked"`, or `"done"`)<br>`summary`: string (required)<br>`error_log`: string (optional)<br>`rejected_approach`: string (optional)<br>`session_id`: string (recommended) | Records progress, test failures, or dead ends into the forensic ledger. `"abandoned"` resets the task to `ready` while preserving `worktree_path` for the next model. |
+| `submit_or_review` | `task_id`: string (required)<br>`action`: `"submit"` (required)<br>`notes`: string (optional)<br>`session_id`: string (recommended) | Only valid while `task.status == "in_progress"` for your `session_id`. Auto-stages (`git add -A`) and commits dirty/untracked files inside `worktree_path` (running the pre-commit lock hook) and moves the task to `review`. |
+
+### Concrete Worker Call Sequence
+
+```json
+// 1. register_session
+{ "role": "worker", "model": "<your-actual-model-id>", "repo_path": "<workspace-absolute-path>" }
+
+// 2. claim_task (save worktree_path and branch from response)
+{ "task_id": "T001", "session_id": "<your-session-id>" }
+
+// 3. log_checkpoint (when hitting a test failure or dead end)
+{
+  "task_id": "T001",
+  "outcome": "failed",
+  "summary": "validate_jwt fails on expired leeway check",
+  "error_log": "test auth::jwt::tests::expired_token ... FAILED",
+  "rejected_approach": "Avoid parsing exp as i32; breaks on 64-bit timestamps",
+  "session_id": "<your-session-id>"
+}
+
+// 4. submit_or_review (only after tests pass and scratch files are removed)
+{
+  "task_id": "T001",
+  "action": "submit",
+  "notes": "Ran `cargo test jwt`: 6 passed, 0 failed.",
+  "session_id": "<your-session-id>"
+}
+```
 
 ---
 
@@ -65,10 +95,10 @@ If tests fail, an approach hits a dead end, or you get stuck:
    - Use `outcome="abandoned"` if you cannot finish or need a different model/approach to take over (include `error_log` and a clear `rejected_approach` explaining why that path failed and what remains).
 
 ### Phase 5: Submit & Loop
-1. Confirm `git status` inside `worktree_path` has no unintended files or locked-module edits, and confirm tests pass after your final edit.
+1. Confirm `git status` inside `worktree_path` has no temporary/scratch files, build artifacts, or locked-module edits, and confirm tests pass after your final edit.
 2. Call `submit_or_review(task_id=..., action="submit", session_id="<your-session-id>", notes="<tests run + exact results + summary of changes>")`.
-3. Note: `submit` automatically stages and commits dirty changes inside `worktree_path`, triggering the pre-commit module lock hook. If the hook rejects a locked file, revert that locked file (`git reset HEAD <file> && git checkout -- <file>`) and resubmit only if your task still passes without touching it; otherwise call `log_checkpoint(outcome="failed", ...)` explaining why the lock blocks the task.
-4. Once `submit` succeeds, clearly report the completed `task_id`, `branch`, and exact test results so the user can review/merge in `gary tui` Gate or ask the Mastermind to validate. Claim the next ready task only if the user asked you to continue looping.
+3. Note: `submit` automatically stages (`git add -A`) and commits dirty/untracked changes inside `worktree_path`, triggering the pre-commit module lock hook. If the hook rejects a locked file, revert that locked file (`git reset HEAD <file> && git checkout -- <file>`) and resubmit only if your task still passes without touching it; otherwise call `log_checkpoint(outcome="failed", ...)` explaining why the lock blocks the task.
+4. Once `submit` succeeds, clearly report the completed `task_id`, `branch`, and exact test results so the user can review/merge in `gary tui` Gate, the G.A.R.Y. Desktop App, or ask the Mastermind to validate. Claim the next ready task only if the user asked you to continue looping.
 
 ---
 
