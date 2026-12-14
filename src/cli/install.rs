@@ -198,7 +198,7 @@ fn strip_windows_verbatim_prefix(path: &Path) -> PathBuf {
 
 #[cfg(windows)]
 fn add_dir_to_windows_user_path(dir: &Path) -> anyhow::Result<bool> {
-    let script = r#"
+    let script = r"
 $dir = $env:GARY_INSTALL_DIR.TrimEnd('\')
 $current = [Environment]::GetEnvironmentVariable('Path', 'User')
 if ($null -eq $current) { $current = '' }
@@ -211,7 +211,7 @@ if ($exists) {
 $updated = if ($entries.Count -eq 0) { $dir } else { ($entries + $dir) -join ';' }
 [Environment]::SetEnvironmentVariable('Path', $updated, 'User')
 Write-Output 'ADDED'
-"#;
+";
     let output = std::process::Command::new("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .env("GARY_INSTALL_DIR", dir)
