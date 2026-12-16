@@ -99,22 +99,24 @@ The `gary` MCP server exposes **exactly 7 tools total**: 5 Mastermind-accessible
 
 ### Phase 1: Register & Baseline Sync
 1. If the target workspace is a brand-new folder with no `.git` directory yet (or no commits yet), first run `git init && git commit --allow-empty -m "init"` so linked git worktrees have a `HEAD` commit.
-2. Immediately call `register_session(role="mastermind", model="<your-actual-model-id>", repo_path="<workspace-absolute-path>")` and **save the returned `session_id`**. Always pass `repo_path` on `register_session` and pass `session_id="<your-session-id>"` to `sync_state`, `plan_tasks`, `query_graph`, and `submit_or_review` so concurrent IDE conversations sharing one `gary` MCP process stay isolated.
-3. Immediately call `sync_state(session_id="<your-session-id>")` to inspect existing tasks, locks, orphaned work, active sessions, `workflow_config`, `waves`, `mastermind_doc`, and `mastermind_log`.
+2. Check read-only whether `docs/BLUEPRINT.md` (or a blueprint file referenced by the user) exists in the workspace. If present, read it first so you inherit all settled product goals, architecture boundaries, tech stack, verification bar, and lock candidates.
+3. Immediately call `register_session(role="mastermind", model="<your-actual-model-id>", repo_path="<workspace-absolute-path>")` and **save the returned `session_id`**. Always pass `repo_path` on `register_session` and pass `session_id="<your-session-id>"` to `sync_state`, `plan_tasks`, `query_graph`, and `submit_or_review` so concurrent IDE conversations sharing one `gary` MCP process stay isolated.
+4. Immediately call `sync_state(session_id="<your-session-id>")` to inspect existing tasks, locks, orphaned work, active sessions, `workflow_config`, `waves`, `mastermind_doc`, and `mastermind_log`.
    - **If `mastermind_doc` is already populated (or `mastermind_log` shows you just took over from a prior Mastermind):** Read `mastermind_doc` (`project_goal`, `architecture_overview`, `decisions`, `conventions`, `dispatch_mode`, `current_phase`, `completed_summary`, `open_questions`, `next_steps`, `risks_and_constraints`, `takeover_notes`) and `mastermind_log` carefully before speaking. Summarize what you recovered (revision number, prior model, current phase, and immediate next step) and continue cleanly **without** re-asking questions already recorded in `decisions`/`dispatch_mode`/`workflow_config` or duplicating `done` tasks.
 
 ### Phase 1.5: Interactive Discovery (Always Ask Dispatch Preference First!)
-1. Inspect `workflow_config` returned by `sync_state()` (`review_mode`, `merge_policy`, `max_parallel_workers`, `preferred_llms`, `test_command`, `project_notes`).
+1. Inspect `workflow_config` returned by `sync_state()` (`review_mode`, `merge_policy`, `max_parallel_workers`, `preferred_llms`, `test_command`, `project_notes`) plus any `docs/BLUEPRINT.md` you read in Phase 1.
+   - **High-level / fuzzy idea guard:** If the user arrives with a broad, open-ended idea and has **not** settled core scope/UX/stack (and no `docs/BLUEPRINT.md` or `mastermind_doc` exists yet), briefly suggest running `gary-brainstorm` first to explore tradeoffs and produce `docs/BLUEPRINT.md` — or confirm with the user if they prefer a quick inline technical scoping round right here before calling `plan_tasks`.
 2. **Mandatory Dispatch Question (ALWAYS ASK unless explicitly answered in the user's current prompt — even if `workflow_config` is already populated):**
    Ask the user which worker dispatch mode they want for this run:
    - **Option A — Individual Starter Prompts:** Output a ready-to-copy Starter Prompt per task so the user can paste each into separate LLM coder sessions (Claude Code, Codex, OpenCode, Antigravity, etc.).
    - **Option B — Create sub-threads / subagents directly:** Spawn isolated worker sub-threads/subagents directly for the active wave, passing each its exact Starter Prompt.
-3. Also ask concisely for any missing project/workflow information before calling `plan_tasks`:
+3. Also ask concisely for any missing project/workflow information not already settled in `docs/BLUEPRINT.md`, `mastermind_doc`, or `workflow_config` before calling `plan_tasks`:
    - **Scope & constraints:** Target language/stack, key behaviors, non-goals, and acceptance tests.
    - **Worker distribution:** If using individual prompts, which LLM coder tools/models they plan to open and how many workers can run in parallel (`max_parallel_workers`).
    - **Validation cadence:** Confirm **human-triggered mode (DEFAULT)** — wait until the user asks you to check/validate — vs. starting a background **`gary watch` listener** to auto-trigger validation when a worker submits or fails.
    - **Merge preference:** Human merges via `gary tui` Gate (`tui_gate`, default) or Mastermind approves & merges (`mastermind_approve`).
-4. Once dispatch mode is confirmed and required project details are clear (or already answered in `workflow_config` + prompt), proceed to Phase 2 without redundant questions.
+4. Once dispatch mode is confirmed and required project details are clear (or already answered in `docs/BLUEPRINT.md` / `workflow_config` + prompt), seed `mastermind_doc` and proceed to Phase 2 without redundant questions.
 
 ### Phase 2: CodeGraph Partitioning (Before Planning)
 1. Call `query_graph(target=..., depth=2)` on the modules/symbols relevant to the user's request (skip if the repo has no source files yet).

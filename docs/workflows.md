@@ -1,6 +1,19 @@
 # Multi-Agent Workflows Guide
 
-G.A.R.Y. coordinates multiple AI coding sessions without taking over your terminal or locking you into a single vendor. This guide covers the coordination patterns, handoff mechanics, and recovery tools built into `gary`.
+G.A.R.Y. coordinates multiple AI coding sessions without taking over your terminal or locking you into a single vendor. This guide covers the 3-stage pipeline, coordination patterns, handoff mechanics, and recovery tools built into `gary`.
+
+---
+
+## 0. The 3-Stage Idea-to-Code Pipeline
+
+```text
+1. gary-brainstorm  ──▶  2. gary-mastermind          ──▶  3. gary-worker
+   (Idea -> Spec)           (Spec -> Waves & Locks)          (Task -> Branch)
+```
+
+1. **`gary-brainstorm` (Product & Idea Shaping):** Use at the start of a new project or major feature when requirements are still open. Runs 3–5 focused discovery questions per round, compares 2–3 product/architecture approaches with tradeoffs, writes an approved **`docs/BLUEPRINT.md`**, and outputs a copy-paste **`gary-mastermind` Kickoff Prompt**. Never edits app code or calls mutating MCP tools.
+2. **`gary-mastermind` (Technical Architect & Gatekeeper):** Reads `docs/BLUEPRINT.md` (if present, inheriting settled decisions into `mastermind_doc`), maps the CodeGraph (`query_graph`), freezes shared interfaces via module locks (`plan_tasks`), asks for **Starter Prompts** vs. **Direct Sub-threads**, groups tasks into Execution Waves, and validates submitted branches.
+3. **`gary-worker` (Isolated Implementer):** Claims one task into an isolated git worktree (`gary/<task_id>`), checks prior `attempts` (`rejected_approach`/`error_log`) and active locks before editing, runs tests, and submits to `[4] Gate`.
 
 ---
 

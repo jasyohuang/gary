@@ -155,10 +155,14 @@ args = ["hi"]
     assert!(codex_after.contains("[mcp_servers.gary]"));
 
     // Check exact Antigravity 1-level deep skill path & others
+    assert!(h.join(".gemini/config/skills/gary-brainstorm/SKILL.md").exists());
     assert!(h.join(".gemini/config/skills/gary-mastermind/SKILL.md").exists());
     assert!(h.join(".gemini/config/skills/gary-worker/SKILL.md").exists());
+    assert!(h.join(".claude/skills/gary-brainstorm/SKILL.md").exists());
     assert!(h.join(".claude/skills/gary-worker/SKILL.md").exists());
+    assert!(h.join(".config/opencode/skills/gary-brainstorm/SKILL.md").exists());
     assert!(h.join(".config/opencode/skills/gary-worker/SKILL.md").exists());
+    assert!(h.join(".codex/skills/gary-brainstorm/SKILL.md").exists());
     assert!(h.join(".codex/skills/gary-worker/SKILL.md").exists());
 
     // 2. Run `gary setup --global` again -> idempotent
@@ -232,7 +236,9 @@ args = ["hi"]
     assert!(codex_rm.contains("other_codex"));
     assert!(!codex_rm.contains("mcp_servers.gary"));
 
+    assert!(!h.join(".gemini/config/skills/gary-brainstorm").exists());
     assert!(!h.join(".gemini/config/skills/gary-worker").exists());
+    assert!(!h.join(".claude/skills/gary-brainstorm").exists());
     assert!(!h.join(".claude/skills/gary-worker").exists());
     assert!(Path::new(&h.join(".claude/skills/custom-skill/SKILL.md")).exists());
 }

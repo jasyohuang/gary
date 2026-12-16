@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 use crate::core::liveness;
 use crate::provision::targets::{CliTarget, is_executable_file};
 use crate::provision::{
-    MASTERMIND_SKILL_MD, WORKER_SKILL_MD, active_provisioned_map, jsonedit, tomledit,
+    BRAINSTORM_SKILL_MD, MASTERMIND_SKILL_MD, WORKER_SKILL_MD, active_provisioned_map, jsonedit,
+    tomledit,
 };
 use crate::store::paths;
 use crate::store::Store;
@@ -346,6 +347,7 @@ fn check_providers(repo: &Path, checks: &mut Vec<DoctorCheck>) {
         }
 
         for (sname, expected) in [
+            ("gary-brainstorm", BRAINSTORM_SKILL_MD),
             ("gary-mastermind", MASTERMIND_SKILL_MD),
             ("gary-worker", WORKER_SKILL_MD),
         ] {

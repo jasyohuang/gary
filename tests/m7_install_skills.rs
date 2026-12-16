@@ -1,7 +1,7 @@
 use std::process::Command;
 use std::sync::Mutex;
 
-use gary::provision::{MASTERMIND_SKILL_MD, WORKER_SKILL_MD};
+use gary::provision::{BRAINSTORM_SKILL_MD, MASTERMIND_SKILL_MD, WORKER_SKILL_MD};
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
@@ -89,6 +89,24 @@ fn gary_install_add_to_path_and_uninstall() {
 
 #[test]
 fn embedded_skills_have_complete_contracts_and_guardrails() {
+    let bs_norm = BRAINSTORM_SKILL_MD.replace("\r\n", "\n");
+    assert!(bs_norm.starts_with("---\nname: gary-brainstorm\n"));
+    for required in [
+        "NEVER write implementation source code",
+        "NEVER call G.A.R.Y. mutating MCP tools",
+        "NEVER install, download, build, or compile `gary` itself",
+        "docs/BLUEPRINT.md",
+        "gary-mastermind",
+        "register_session",
+        "plan_tasks",
+        "Individual Starter Prompts",
+    ] {
+        assert!(
+            BRAINSTORM_SKILL_MD.contains(required),
+            "brainstorm skill missing '{required}'"
+        );
+    }
+
     let mm_norm = MASTERMIND_SKILL_MD.replace("\r\n", "\n");
     assert!(mm_norm.starts_with("---\nname: gary-mastermind\n"));
     for required in [
@@ -113,6 +131,8 @@ fn embedded_skills_have_complete_contracts_and_guardrails() {
         "pending_takeover",
         "string[]",
         "REPLACES",
+        "gary-brainstorm",
+        "docs/BLUEPRINT.md",
         "gary tui",
     ] {
         assert!(

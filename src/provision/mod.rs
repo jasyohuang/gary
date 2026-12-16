@@ -19,6 +19,7 @@ use crate::worktree;
 
 pub use targets::CliTarget;
 
+pub const BRAINSTORM_SKILL_MD: &str = include_str!("../../assets/skills/gary-brainstorm/SKILL.md");
 pub const MASTERMIND_SKILL_MD: &str = include_str!("../../assets/skills/gary-mastermind/SKILL.md");
 pub const WORKER_SKILL_MD: &str = include_str!("../../assets/skills/gary-worker/SKILL.md");
 
@@ -141,7 +142,7 @@ pub fn run_setup(repo: &Path, opts: SetupOptions) -> anyhow::Result<SetupReport>
                 }
             }
 
-            for skill_name in ["gary-mastermind", "gary-worker"] {
+            for skill_name in ["gary-brainstorm", "gary-mastermind", "gary-worker"] {
                 let skill_folder = skills_dir.join(skill_name);
                 let skill_file = skill_folder.join("SKILL.md");
                 if skill_file.exists()
@@ -244,6 +245,7 @@ pub fn run_setup(repo: &Path, opts: SetupOptions) -> anyhow::Result<SetupReport>
 
         // Install / update embedded skills
         for (skill_name, content) in [
+            ("gary-brainstorm", BRAINSTORM_SKILL_MD),
             ("gary-mastermind", MASTERMIND_SKILL_MD),
             ("gary-worker", WORKER_SKILL_MD),
         ] {

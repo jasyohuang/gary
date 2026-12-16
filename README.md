@@ -8,13 +8,13 @@
 '---`----'----'
 ```
 
-**Run multiple AI coding agents on the same repository without file collisions, lost context, or tangled branches.**
+**Take a rough idea from brainstorm -> architecture blueprint -> parallel multi-agent code without file collisions, lost context, or tangled branches.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![GitHub Releases](https://img.shields.io/github/v/release/jasyohuang/gary?label=Download%20Release)](https://github.com/jasyohuang/gary/releases)
 [![CI](https://github.com/jasyohuang/gary/actions/workflows/ci.yml/badge.svg)](https://github.com/jasyohuang/gary/actions/workflows/ci.yml)
 
-G.A.R.Y. (`gary`) is a zero-dependency **CLI + terminal cockpit (`gary tui`)** paired with an optional **native Desktop App** (`gary`). Keep using **Claude Code**, **Google Antigravity**, **OpenCode**, and **Codex CLI** normally in your favorite terminals or IDEs — G.A.R.Y. coordinates them in the background with isolated git worktrees, module locks, an offline 10-language CodeGraph, and forensic handoffs when an agent gets stuck or runs out of tokens.
+G.A.R.Y. (`gary`) is a zero-dependency **CLI + terminal cockpit (`gary tui`)** paired with an optional **native Desktop App** (`gary`). Keep using **Claude Code**, **Google Antigravity**, **OpenCode**, and **Codex CLI** normally in your favorite terminals or IDEs — G.A.R.Y. guides projects through a clean 3-stage workflow (`gary-brainstorm` -> `gary-mastermind` -> `gary-worker`) backed by isolated git worktrees, module locks, an offline 10-language CodeGraph, and forensic handoffs.
 
 Only **`git`** is required on your machine (macOS, Linux, or Windows). No Python, Node.js, or database server is needed.
 
@@ -38,7 +38,7 @@ curl -fsSL https://raw.githubusercontent.com/jasyohuang/gary/main/scripts/instal
 irm https://raw.githubusercontent.com/jasyohuang/gary/main/scripts/install.ps1 | iex
 ```
 
-Restart your terminal (or run `source ~/.zshrc` / `source ~/.bashrc`) and check:
+Restart your terminal (or run `source ~/.zshrc` / `source ~/.bashrc`) and verify:
 
 ```sh
 gary --version
@@ -81,23 +81,36 @@ Pre-built release binaries are currently unsigned. If your OS shows a security p
 
 ---
 
-## How to Use G.A.R.Y. (5-Step Walkthrough)
+## How G.A.R.Y. Works: The 3-Stage Idea-to-Code Pipeline
+
+```text
+  1. gary-brainstorm          ──▶  2. gary-mastermind            ──▶  3. gary-worker
+  Shape the idea                   Technical plan & locks              Isolated coding
+  - 3-5 focused questions          - Reads docs/BLUEPRINT.md           - Own git worktree
+  - Compare 2-3 approaches         - Maps CodeGraph & freezes locks    - Respects locks
+  - Saves docs/BLUEPRINT.md        - Splits parallel/serial Waves      - Runs tests
+  - Prints Mastermind prompt       - Asks Starter Prompts vs Subagents - Submits to Gate
+```
+
+---
+
+## User Tutorial (Start a Project in Minutes)
 
 ### Step 1: Connect Your AI Coding CLIs (Once)
 
-Run `gary setup` so G.A.R.Y. automatically registers its MCP server (`gary mcp`) and installs the `gary-mastermind` and `gary-worker` skills into every AI CLI found on your system (**Claude Code**, **Google Antigravity**, **OpenCode**, **Codex CLI**):
+Run `gary setup` so G.A.R.Y. automatically registers its MCP server (`gary mcp`) and installs all 3 skills (**`gary-brainstorm`**, **`gary-mastermind`**, **`gary-worker`**) into every AI CLI found on your system (**Claude Code**, **Google Antigravity**, **OpenCode**, **Codex CLI**):
 
 ```sh
 gary setup
 ```
 
-> **Important:** Restart any AI CLI or IDE that is already open so it picks up the new `gary` MCP tools and skills. Run `gary doctor` anytime to verify everything is wired up cleanly.
+> **Important:** Restart any AI CLI or IDE that is already open so it loads `gary mcp` and the 3 skills. Run `gary doctor` anytime to verify everything is wired up cleanly.
 
 ---
 
 ### Step 2: Initialize Your Repository & Open the Cockpit
 
-Move into the Git repository you want multiple agents to work on, initialize G.A.R.Y., and open either the terminal cockpit or the Desktop App:
+Move into your project directory (or create a new repo with `git init && git commit --allow-empty -m "init"`), initialize G.A.R.Y., and open either the terminal cockpit (`gary tui`) or the Desktop App:
 
 ```sh
 cd /path/to/your/project
@@ -106,13 +119,13 @@ gary tui
 ```
 
 - By default, `gary init` uses **Global mode**: all G.A.R.Y. state and worker worktrees live in your OS app data directory so `git status` in your repository stays **100% clean** (pass `--local` if you prefer `./.gary/` inside the repo).
-- `gary init` indexes your codebase (10 languages via offline `tree-sitter`), installs the pre-commit module lock hook, and optionally walks you through workflow preferences (`review_mode`, `merge_policy`, `max_parallel_workers`).
+- `gary init` indexes your codebase (10 languages via offline `tree-sitter`), installs the pre-commit module lock hook, and lets you configure workflow defaults (`review_mode`, `merge_policy`, `max_parallel_workers`).
 
 ```text
 +--------------------------------------------+-------------------------------+
-|  Pane 1: Mastermind (e.g. Claude / Codex)  |  Side Pane: `gary tui`        |
+|  Pane 1: Brainstorm / Mastermind           |  Side Pane: `gary tui`        |
 |  $ claude                                  |  _@_o G.A.R.Y. [global] app   |
-|  > Use the gary-mastermind skill to...     |  1 Pulse · 2 Board · 3 Radar  |
+|  > Use the gary-brainstorm skill to...     |  1 Pulse · 2 Board · 3 Radar  |
 +--------------------------------------------+-------------------------------+
 |  Pane 2: Worker 1 (e.g. OpenCode)          |  ⠋ [MASTERMIND] CODING        |
 |  $ opencode                                |  ⠙ [WORKER]     CODING  T001  |
@@ -122,18 +135,36 @@ gary tui
 
 ---
 
-### Step 3: Start a Mastermind Session to Plan the Work
+### Step 3A (Starting from an Idea): Brainstorm a Blueprint (`gary-brainstorm`)
 
-Open your planning AI session (Pane 1) and ask it to act as **Mastermind**:
+If you are starting a brand-new project or exploring a major feature, start with **`gary-brainstorm`** before creating tasks (you can even run it before `gary init`!):
 
 ```text
-Use the gary-mastermind skill to plan and coordinate <describe your feature or task>.
+Use the gary-brainstorm skill to help me shape and design: <describe your rough idea>.
 ```
 
-What happens automatically:
-1. Mastermind inspects your codebase's call & import graph (`query_graph`) and locks shared files/interfaces (`plan_tasks`).
-2. Tasks are grouped into **Execution Waves** — showing which tasks can run **in parallel** (`W1∥`) vs. which must wait and run **serially** (`W2→`).
-3. Mastermind **asks how you want to dispatch workers**:
+What `gary-brainstorm` does with you:
+1. Asks **3–5 crisp questions** per round (problem, users, MVP vs. non-goals, platform/UX, constraints) instead of jumping straight into code.
+2. Compares **2–3 architecture/product options** with pros, cons, and a clear recommendation.
+3. Once you approve the design, saves **`docs/BLUEPRINT.md`** and prints a ready-to-paste **`gary-mastermind` Kickoff Prompt**.
+
+*(Already have a detailed spec or issue? Skip straight to Step 3B.)*
+
+---
+
+### Step 3B: Turn the Blueprint into Tasks & Locks (`gary-mastermind`)
+
+Paste the **Kickoff Prompt** from `gary-brainstorm` (or prompt your planning agent directly) in a **`gary-mastermind`** session:
+
+```text
+Use the gary-mastermind skill to plan and coordinate <feature or docs/BLUEPRINT.md>.
+```
+
+What `gary-mastermind` does automatically:
+1. Reads `docs/BLUEPRINT.md` (if present) and seeds `mastermind_doc` without re-asking settled product questions.
+2. Inspects your codebase's call & import graph (`query_graph`) and freezes shared interfaces (`plan_tasks` locks).
+3. Organizes work into **Execution Waves** — showing which tasks can run **in parallel** (`W1∥`) vs. which must wait and run **serially** (`W2→`).
+4. **Asks how you want to dispatch workers:**
    - **Individual Starter Prompts:** Self-contained prompts you paste into separate AI sessions (mix Claude Code, Codex, OpenCode, or Antigravity freely).
    - **Direct Sub-threads / Subagents:** Spawn isolated workers directly inside the same IDE/CLI.
 
@@ -143,12 +174,12 @@ What happens automatically:
 
 If you chose **Individual Starter Prompts**, open a terminal or chat per Wave 1 task and paste each prompt (you can also copy any task's prompt with `s` in `gary tui` `[2] Board`, or `gary ask "prompt T001" --copy`).
 
-Every worker automatically:
+Every **`gary-worker`** session automatically:
 - Claims one task and gets its own isolated linked git worktree on branch `gary/<task_id>` (never colliding with other workers or your `main` branch).
 - Respects module locks enforced by G.A.R.Y.'s pre-commit hook.
 - Runs tests inside its worktree and submits finished work to the **Gate** (`review`).
 
-Track everything in **`gary tui`** (switch tabs with `1`–`5` or `Tab`) or the **Desktop App**:
+Monitor and steer everything in **`gary tui`** (switch tabs with `1`–`5` or `Tab`) or the **Desktop App**:
 1. **`[1] Pulse`** — Air-traffic control overview (`TOWER -> WORKERS -> GATE`), live agent status (`CODING`, `TESTING`, `IDLE`), Mastermind takeover alerts, and Gary the Snail's terrarium (`f` feed, `P` pat, `H` hats).
 2. **`[2] Board`** — Tasks grouped by status and Execution Wave; press `s` to copy any task's Starter Prompt.
 3. **`[3] Radar`** — Collapsible repository tree highlighting locked modules (`L`), active workers (`@T001`), and 1–2 hop collision warnings (`!`/`!!`); press `l` to lock/unlock a file.
@@ -170,16 +201,14 @@ Track everything in **`gary tui`** (switch tabs with `1`–`5` or `Tab`) or the 
 
 | Command | What it does |
 | :--- | :--- |
-| `gary setup` | Register `gary mcp` and install skills across Claude Code, Antigravity, OpenCode, and Codex CLI |
+| `gary setup` | Register `gary mcp` and install `gary-brainstorm`, `gary-mastermind`, and `gary-worker` across CLIs |
 | `gary init` | Initialize G.A.R.Y. in the current git repo (`--global` default, or `--local` for `./.gary/`) |
 | `gary tui` | Open the 5-tab passive terminal cockpit alongside your AI terminals |
 | `gary plan` | Print roadmap progress, execution waves, and worker assignments (`--wave`, `--json`, `--copy`) |
 | `gary ask "<query>"` | Zero-token lookup against CodeGraph and tasks (`"impact <X>"`, `"waves"`, `"prompt T001" --copy`, `"takeover" --copy`) |
 | `gary rethink --task <id>` | Freeze a stalled worker attempt with forensic notes so another model can pick it up |
-| `gary doctor` | Check `git`, SQLite health, provisioned AI CLI configs, and clean up dead sessions |
+| `gary doctor` | Check `git`, SQLite health, provisioned AI CLI configs/skills, and clean up dead sessions |
 | `gary install --uninstall` | Remove the installed `gary` CLI binary from `~/.local/bin` |
-
-*(Need deeper details? See the full [Documentation Index](docs/README.md), [Getting Started](docs/getting-started.md), [Multi-Agent Workflows](docs/workflows.md), [TUI Cockpit](docs/tui-cockpit.md), [CLI Reference](docs/cli-reference.md), [MCP Server & Skills](docs/mcp-and-skills.md), and [Troubleshooting](docs/troubleshooting.md).)*
 
 ---
 
@@ -188,14 +217,14 @@ Track everything in **`gary tui`** (switch tabs with `1`–`5` or `Tab`) or the 
 | Document | Contents |
 | :--- | :--- |
 | [**Documentation Index**](docs/README.md) | Sitemap across all user guides |
-| [**Getting Started**](docs/getting-started.md) | Installers, `gary setup` config paths, `gary init`, and first-run walkthrough |
-| [**Multi-Agent Workflows**](docs/workflows.md) | Waves, Starter Prompts vs. subagents, `gary watch`, `gary rethink`, and takeover handoffs |
+| [**Getting Started**](docs/getting-started.md) | Release installers, `gary setup` config paths, `gary init`, and first-run tutorial |
+| [**Multi-Agent Workflows**](docs/workflows.md) | 3-stage pipeline (`gary-brainstorm` -> `gary-mastermind` -> `gary-worker`), Waves, `gary watch`, `gary rethink`, and takeover |
 | [**TUI Cockpit (`gary tui`)**](docs/tui-cockpit.md) | Detailed guide for `Pulse`, `Board`, `Radar`, `Gate`, `Plan`, Gary's pet system, and keybindings |
 | [**CLI Reference**](docs/cli-reference.md) | Full subcommand flags, `gary ask` queries, exit codes, and environment variables |
-| [**MCP Server & Skills**](docs/mcp-and-skills.md) | All 7 `gary mcp` tools, shared-process `session_id` isolation, and skill contracts |
+| [**MCP Server & Skills**](docs/mcp-and-skills.md) | All 7 `gary mcp` tools, shared-process `session_id` isolation, and all 3 skill contracts |
 | [**System Architecture**](docs/architecture.md) | Storage modes, SQLite WAL + FTS5 schema, CodeGraph engine, worktrees, and liveness checks |
 | [**Troubleshooting**](docs/troubleshooting.md) | `gary doctor` diagnostics, lock hook rejections, orphan recovery, and logs |
-| [**Changelog**](CHANGELOG.md) | Release notes (`v0.1.0`) |
+| [**Changelog**](CHANGELOG.md) | Release notes (`v1.0.0`, `v0.1.0`) |
 | [**Contributing Guide**](CONTRIBUTING.md) | Developer setup, building from source, architecture notes, and PR checklist |
 | [**Third-Party Notices**](THIRD_PARTY_NOTICES) | Open-source inspirations and bundled dependency attributions (`gary --credits`) |
 | [**License**](LICENSE) | MIT License |

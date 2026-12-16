@@ -2,6 +2,22 @@
 
 All notable changes to **G.A.R.Y.** (*Get Agents Ready for You*) are documented in this file.
 
+## [1.0.0] - 2026-12-16
+
+First major release introducing the complete **3-Stage Idea-to-Code Pipeline** (`gary-brainstorm` -> `gary-mastermind` -> `gary-worker`), cross-platform Windows/macOS/Linux support, and newcomer-focused release tutorials.
+
+### Highlights
+- **New `gary-brainstorm` Skill & Blueprint Handoff:**
+  - Guides projects from vague ideas to validated technical specs through 3–5 focused discovery questions per round and 2–3 option/tradeoff comparisons—without writing app code or mutating `state.db`.
+  - Saves an approved **`docs/BLUEPRINT.md`** and prints a self-contained copy-paste **`gary-mastermind` Kickoff Prompt**.
+  - `gary-mastermind` now automatically detects and reads `docs/BLUEPRINT.md` to seed `mastermind_doc` without re-asking settled product questions, and recommends `gary-brainstorm` when starting from an open-ended idea.
+- **Full 3-Skill Provisioning (`gary setup` & `gary doctor`):**
+  - Embeds and provisions `gary-brainstorm`, `gary-mastermind`, and `gary-worker` cleanly across Claude Code, Google Antigravity, OpenCode, and Codex CLI (`--remove` cleans up all three safely).
+- **Windows Support & Clean Path Canonicalization:**
+  - Fixed Windows `\\?\` verbatim path handling across git worktrees, `gary install --add-to-path` (PowerShell User `PATH`), pre-commit hooks, and `file://` MCP workspace URIs, plus `scripts/install.ps1` and LF line-ending rules.
+- **Newcomer Release Docs & Tutorials:**
+  - Refreshed `README.md`, `docs/getting-started.md`, `docs/workflows.md`, and `docs/mcp-and-skills.md` around pre-built GitHub Release binaries/installers and the 3-stage workflow.
+
 ## [0.1.0] - 2026-12-14
 
 First public release of **G.A.R.Y.** — the passive multi-agent orchestrator, offline `tree-sitter` CodeGraph, MCP air-traffic controller, terminal TUI cockpit, and native Tauri v2 desktop application.

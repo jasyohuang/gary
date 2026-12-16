@@ -476,9 +476,28 @@ Every field is optional; omitted/`null` fields preserve previously stored values
 
 ## 6. Skill Contracts (`assets/skills/*/SKILL.md`)
 
-`gary setup` embeds and installs two skills (`MASTERMIND_SKILL_MD` and `WORKER_SKILL_MD`):
+`gary setup` embeds and installs three skills (`BRAINSTORM_SKILL_MD`, `MASTERMIND_SKILL_MD`, and `WORKER_SKILL_MD`):
+- `assets/skills/gary-brainstorm/SKILL.md` (`name: gary-brainstorm`)
 - `assets/skills/gary-mastermind/SKILL.md` (`name: gary-mastermind`)
 - `assets/skills/gary-worker/SKILL.md` (`name: gary-worker`)
+
+### 6.0 Brainstorm Skill Contract (`gary-brainstorm`)
+
+#### Hard Prohibitions (All 6)
+1. **NEVER write implementation source code, scaffold application files, or run `git commit`, `git merge`, or `git worktree`.** Only `docs/BLUEPRINT.md` (or a user-specified `docs/BLUEPRINT-<slug>.md`) may be written, and **only** after explicit user approval.
+2. **NEVER call G.A.R.Y. mutating MCP tools** (`register_session`, `plan_tasks`, `sync_state`, `claim_task`, `log_checkpoint`, `submit_or_review`). *(Read-only workspace inspection and read-only `query_graph` are allowed on existing repos.)*
+3. **NEVER invent non-existent MCP tools, APIs, libraries, or repository files.**
+4. **NEVER rush straight to a final blueprint after one vague prompt.**
+5. **NEVER dump 10+ questions at once.** Ask 3–5 sharp questions per round.
+6. **NEVER install, download, build, or compile `gary` itself.**
+
+#### 4-Phase Operating Loop & Dual Handoff
+- **Phase 1 — Divergent Discovery:** Inspect workspace read-only (works even before `git init`/`gary init`), then ask 3–5 focused questions on core problem/users, platform/UX shape, MVP vs. v2 non-goals, and constraints.
+- **Phase 2 — Options & Tradeoffs Comparison:** Compare 2–3 concrete product/architecture approaches with pros, cons, complexity, risks, and one recommendation.
+- **Phase 3 — Technical Blueprint Synthesis:** Draft all 8 required sections (Goal, Users/Flows, MVP vs. Non-Goals, Tech Stack & Architecture, Shared Interface Lock Candidates, Verification Bar, Milestones, Settled Decisions & Risks) and ask for approval.
+- **Phase 4 — Dual Handoff:** Save **`docs/BLUEPRINT.md`** (asking before overwriting if one exists) **and** print a self-contained copy-paste **`gary-mastermind` Kickoff Prompt**, then stop cleanly.
+
+---
 
 ### 6.1 Mastermind Skill Contract (`gary-mastermind`)
 
@@ -493,8 +512,8 @@ Every field is optional; omitted/`null` fields preserve previously stored values
 8. **NEVER dispatch workers without asking the user first** whether they want **individual Starter Prompts** or **sub-threads/subagents created directly** (unless the user already explicitly stated their choice in the current prompt).
 
 #### Operating Loop
-- **Phase 1 — Register & Baseline Sync:** Ensure `.git` has at least one commit (`git init && git commit --allow-empty -m "init"` if brand-new). Call `register_session(role="mastermind", model=..., repo_path=...)` and save `session_id`. Call `sync_state(session_id=...)`.
-- **Phase 1.5 — Interactive Discovery (Mandatory Dispatch Choice):** Inspect `workflow_config`. **Always ask** (unless already explicitly answered in the user's current prompt, even if `workflow_config` is populated) whether the user wants:
+- **Phase 1 — Register & Baseline Sync:** Ensure `.git` has at least one commit (`git init && git commit --allow-empty -m "init"` if brand-new). Read `docs/BLUEPRINT.md` first if present so settled product goals and decisions seed `mastermind_doc`. Call `register_session(role="mastermind", model=..., repo_path=...)` and save `session_id`. Call `sync_state(session_id=...)`.
+- **Phase 1.5 — Interactive Discovery (Mandatory Dispatch Choice):** Inspect `workflow_config` and any `docs/BLUEPRINT.md`. If a user arrives with an open-ended fuzzy idea and no `docs/BLUEPRINT.md`, suggest `gary-brainstorm` first (or offer quick inline scoping). **Always ask** (unless already explicitly answered in the user's current prompt, even if `workflow_config` is populated) whether the user wants:
   - **Option A — Individual Starter Prompts:** Output ready-to-copy Starter Prompts (`starter_prompts[*].prompt_text`) so the user can launch separate LLM coder sessions (Claude Code, Codex, OpenCode, Antigravity, etc.).
   - **Option B — Create sub-threads / subagents directly:** Spawn isolated worker sub-threads/subagents directly for the active wave, passing each its exact Starter Prompt.
   - Also clarify missing scope/constraints, parallel worker count/LLMs, validation cadence (`human_triggered` default vs background `gary watch` listener), and merge preference (`tui_gate` default vs `mastermind_approve`).

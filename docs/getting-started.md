@@ -22,7 +22,7 @@ curl -fsSL https://raw.githubusercontent.com/jasyohuang/gary/main/scripts/instal
 To pin a specific release tag instead of `latest`:
 
 ```sh
-GARY_VERSION=v0.1.0 curl -fsSL https://raw.githubusercontent.com/jasyohuang/gary/main/scripts/install.sh | sh
+GARY_VERSION=v1.0.0 curl -fsSL https://raw.githubusercontent.com/jasyohuang/gary/main/scripts/install.sh | sh
 ```
 
 *(Note: `scripts/install.sh` requires `tar` and either `curl` or `wget` on `PATH`.)*
@@ -38,7 +38,7 @@ irm https://raw.githubusercontent.com/jasyohuang/gary/main/scripts/install.ps1 |
 To pin a specific version on Windows:
 
 ```powershell
-$env:GARY_VERSION = 'v0.1.0'; irm https://raw.githubusercontent.com/jasyohuang/gary/main/scripts/install.ps1 | iex
+$env:GARY_VERSION = 'v1.0.0'; irm https://raw.githubusercontent.com/jasyohuang/gary/main/scripts/install.ps1 | iex
 ```
 
 ### Option B: Desktop App (`gary` GUI)
@@ -49,7 +49,7 @@ Download the native desktop installer from [GitHub Releases](https://github.com/
 - **Linux (`x86_64`):** `.AppImage` (make executable and run directly) or `.deb` (`sudo dpkg -i gary_*.deb`).
 - **Windows (`x86_64`):** `.msi` or `-setup.exe` installer.
 
-> **First Launch Note (Unsigned Binaries):** Release `v0.1.0` binaries are unsigned.
+> **First Launch Note (Unsigned Binaries):** Pre-built release binaries are unsigned.
 > - On **macOS**, right-click `gary.app` -> **Open**, or run `xattr -cr /Applications/gary.app` if Gatekeeper prompts.
 > - On **Windows**, click **More info** -> **Run anyway** if SmartScreen prompts.
 
@@ -88,22 +88,13 @@ To remove the installed binary later:
 gary install --uninstall
 ```
 
-### Option D: Build from Source
-
-Requires **Rust 1.85+** (edition 2024) and a C compiler toolchain (Xcode Command Line Tools on macOS, `build-essential` on Linux):
-
-```sh
-git clone https://github.com/jasyohuang/gary.git
-cd gary
-cargo build --release
-./target/release/gary install --add-to-path
-```
+*(Contributors who want to compile from source can see the developer setup in [CONTRIBUTING.md](../CONTRIBUTING.md).)*
 
 ---
 
 ## 2. Connect Your AI Coding CLIs (`gary setup`)
 
-Run `gary setup` once to register the `gary mcp` server and install the `gary-mastermind` and `gary-worker` skills across every AI CLI detected on your machine:
+Run `gary setup` once to register the `gary mcp` server and install all three skills (**`gary-brainstorm`**, **`gary-mastermind`**, and **`gary-worker`**) across every AI CLI detected on your machine:
 
 ```sh
 gary setup
@@ -117,16 +108,16 @@ gary setup
 
 | CLI (`--only` name) | Scope | MCP Config Path | Skills Directory |
 | :--- | :--- | :--- | :--- |
-| **Claude Code** (`claude`) | Global | `~/.claude.json` | `~/.claude/skills/gary-{mastermind,worker}/SKILL.md` |
-| **Claude Code** (`claude`) | Local | `<repo>/.mcp.json` | `<repo>/.claude/skills/gary-{mastermind,worker}/SKILL.md` |
-| **Google Antigravity** (`antigravity` / `agy`) | Global | `~/.gemini/config/mcp_config.json` | `~/.gemini/config/skills/gary-{mastermind,worker}/SKILL.md` |
-| **Google Antigravity** (`antigravity` / `agy`) | Local | `<repo>/.agents/mcp_config.json` | `<repo>/.agents/skills/gary-{mastermind,worker}/SKILL.md` |
-| **OpenCode** (`opencode`) | Global | `~/.config/opencode/opencode.json` | `~/.config/opencode/skills/gary-{mastermind,worker}/SKILL.md` |
-| **OpenCode** (`opencode`) | Local | `<repo>/.opencode/opencode.json` | `<repo>/.opencode/skills/gary-{mastermind,worker}/SKILL.md` |
-| **Codex CLI** (`codex`) | Global | `~/.codex/config.toml` | `~/.codex/skills/gary-{mastermind,worker}/SKILL.md` |
-| **Codex CLI** (`codex`) | Local | `<repo>/.codex/config.toml` | `<repo>/.codex/skills/gary-{mastermind,worker}/SKILL.md` |
+| **Claude Code** (`claude`) | Global | `~/.claude.json` | `~/.claude/skills/gary-{brainstorm,mastermind,worker}/SKILL.md` |
+| **Claude Code** (`claude`) | Local | `<repo>/.mcp.json` | `<repo>/.claude/skills/gary-{brainstorm,mastermind,worker}/SKILL.md` |
+| **Google Antigravity** (`antigravity` / `agy`) | Global | `~/.gemini/config/mcp_config.json` | `~/.gemini/config/skills/gary-{brainstorm,mastermind,worker}/SKILL.md` |
+| **Google Antigravity** (`antigravity` / `agy`) | Local | `<repo>/.agents/mcp_config.json` | `<repo>/.agents/skills/gary-{brainstorm,mastermind,worker}/SKILL.md` |
+| **OpenCode** (`opencode`) | Global | `~/.config/opencode/opencode.json` | `~/.config/opencode/skills/gary-{brainstorm,worker}/SKILL.md` & `gary-mastermind/SKILL.md` |
+| **OpenCode** (`opencode`) | Local | `<repo>/.opencode/opencode.json` | `<repo>/.opencode/skills/gary-{brainstorm,mastermind,worker}/SKILL.md` |
+| **Codex CLI** (`codex`) | Global | `~/.codex/config.toml` | `~/.codex/skills/gary-{brainstorm,mastermind,worker}/SKILL.md` |
+| **Codex CLI** (`codex`) | Local | `<repo>/.codex/config.toml` | `<repo>/.codex/skills/gary-{brainstorm,mastermind,worker}/SKILL.md` |
 
-> **Important (Google Antigravity):** Antigravity requires global skills to live **flat, one level deep** directly under `~/.gemini/config/skills/` (i.e. `~/.gemini/config/skills/gary-mastermind/SKILL.md` and `~/.gemini/config/skills/gary-worker/SKILL.md`, not nested inside a subdirectory). `gary setup` writes them in this exact flat layout automatically.
+> **Important (Google Antigravity):** Antigravity requires global skills to live **flat, one level deep** directly under `~/.gemini/config/skills/` (i.e. `~/.gemini/config/skills/gary-brainstorm/SKILL.md`, `gary-mastermind/SKILL.md`, and `gary-worker/SKILL.md`, not nested inside a subdirectory). `gary setup` writes them in this exact flat layout automatically.
 
 #### What `gary setup` Writes into Each Config
 
@@ -253,21 +244,34 @@ Switch views with `1`–`5` or `Tab`:
 
 *(Mouse capture is OFF by default in `gary tui` so terminal copy/paste works normally; press `m` if you want to toggle mouse capture.)*
 
-### Step 2: Launch Your Mastermind Session
+### Step 2: Optional — Brainstorm Your Idea (`gary-brainstorm`)
 
-In Pane 1, start your planning agent (Claude Code, Codex, Antigravity, or OpenCode) and prompt it:
+Starting from a rough concept rather than a settled technical spec? Open Pane 1 and start with **`gary-brainstorm`** before running `gary-mastermind` (this even works before `git init` or `gary init`):
 
 ```text
-Use the gary-mastermind skill to analyze the codebase around <feature-or-module>,
+Use the gary-brainstorm skill to help me shape and design: <describe your rough idea>.
+```
+
+`gary-brainstorm` interviews you in 3–5 focused questions per round, compares 2–3 concrete product/architecture options, writes an approved **`docs/BLUEPRINT.md`**, and prints a copy-paste **`gary-mastermind` Kickoff Prompt**.
+
+*(Already have a settled spec? Skip straight to Step 2B.)*
+
+### Step 2B: Launch Your Mastermind Session
+
+In Pane 1, paste the Kickoff Prompt from `gary-brainstorm`, or prompt your planning agent (Claude Code, Codex, Antigravity, or OpenCode) directly:
+
+```text
+Use the gary-mastermind skill to analyze docs/BLUEPRINT.md (or the codebase around <feature-or-module>),
 break the work into independent tasks with clear acceptance criteria, lock any shared
 interfaces, and coordinate workers.
 ```
 
 Behind the scenes, the Mastermind:
-1. Calls `register_session(role="mastermind", model=..., repo_path=...)` to claim the single-Mastermind lease and `sync_state()` to inspect existing tasks and `workflow_config`.
-2. **Asks how you want to dispatch workers:** either **Individual Starter Prompts** (paste into separate CLI panes) or **direct sub-threads/subagents** (spawned inside the Mastermind's own client), and confirms any missing scope/test constraints.
-3. Queries `query_graph(target=..., depth=2)` to find low-coupling boundaries (`fan_in`/`fan_out`, callers, callees).
-4. Calls `plan_tasks` to create the acyclic task DAG, acquire module locks, and compute topological **Execution Waves** (`parallel` vs `serial`).
+1. Reads `docs/BLUEPRINT.md` (if present) and seeds `mastermind_doc` without re-asking settled product questions.
+2. Calls `register_session(role="mastermind", model=..., repo_path=...)` to claim the single-Mastermind lease and `sync_state()` to inspect existing tasks and `workflow_config`.
+3. **Asks how you want to dispatch workers:** either **Individual Starter Prompts** (paste into separate CLI panes) or **direct sub-threads/subagents** (spawned inside the Mastermind's own client), and confirms any missing scope/test constraints.
+4. Queries `query_graph(target=..., depth=2)` to find low-coupling boundaries (`fan_in`/`fan_out`, callers, callees).
+5. Calls `plan_tasks` to create the acyclic task DAG, acquire module locks, and compute topological **Execution Waves** (`parallel` vs `serial`).
 
 ### Step 3: Launch Workers from Wave 1 Starter Prompts
 
