@@ -5,22 +5,12 @@ import type {
   DesktopSnapshot,
   DiffPayloadDto,
   GraphSliceDto,
-  PetDto,
   ProjectEntryDto,
   StarterPromptDto,
   TakeoverRequestDto,
   TaskDto,
   WorkflowConfigDto,
 } from "../types/gary";
-
-const PREVIEW_HATS: ReadonlyArray<readonly [string, string]> = [
-  ["none", ""],
-  ["leaf", "🌿"],
-  ["cap", "🧢"],
-  ["goggles", "🥽"],
-  ["wizard", "🧙"],
-  ["crown", "👑"],
-];
 
 export function isTauriRuntime(): boolean {
   if (typeof window === "undefined") return false;
@@ -41,7 +31,7 @@ export function createMockSnapshot(): DesktopSnapshot {
       "# G.A.R.Y. Desktop Cockpit Blueprint",
       "",
       "## Vision",
-      "Real-time air-traffic control cockpit for multi-agent software engineering.",
+      "Real-time Watchtower cockpit for multi-agent software engineering.",
       "",
       "## Architecture",
       "- **Backend:** Tauri v2 + Rust `gary` core library & SQLite WAL store",
@@ -68,7 +58,7 @@ export function createMockSnapshot(): DesktopSnapshot {
       },
       {
         task_id: "T003",
-        title: "Build frontend shell, Pulse view, Gary Pet, and Project Switcher",
+        title: "Build frontend shell, Pulse view, and Project Switcher",
         spec: "Implement useGary hook and shell UI components.",
         acceptance_criteria: "npm run build succeeds with zero TypeScript errors.",
         status: "in_progress",
@@ -76,7 +66,6 @@ export function createMockSnapshot(): DesktopSnapshot {
         modules: [
           "desktop/src/hooks/useGary.ts",
           "desktop/src/components/PulseView.tsx",
-          "desktop/src/components/GaryPet.tsx",
         ],
         assigned_session_id: "sess-worker-2",
         worktree_path: "/tmp/gary/worktrees/T003",
@@ -232,7 +221,7 @@ export function createMockSnapshot(): DesktopSnapshot {
       updated_by_session_id: "sess-mastermind-1",
       updated_by_model: "claude-opus-4-6",
       updated_at: now - 300_000,
-      project_goal: "Ship G.A.R.Y. Desktop Cockpit with live ATC telemetry.",
+      project_goal: "Ship G.A.R.Y. Desktop Cockpit with Watchtower telemetry.",
       architecture_overview: "Tauri v2 Rust backend + React 19 TypeScript frontend.",
       decisions: ["Mirror Rust DTOs 1:1 in desktop/src/types/gary.ts"],
       conventions: ["Use semantic gary-* CSS class names"],
@@ -274,25 +263,6 @@ export function createMockSnapshot(): DesktopSnapshot {
   };
 }
 
-function applyPetXp(pet: PetDto, deltaXp: number): PetDto {
-  let xp = pet.xp + deltaXp;
-  let level = Math.max(1, pet.level);
-  let xpForNext = level * 50;
-  while (xp >= xpForNext) {
-    xp -= xpForNext;
-    level += 1;
-    xpForNext = level * 50;
-  }
-  const unlockedHatCount = Math.min(PREVIEW_HATS.length, Math.max(2, level + 1));
-  return {
-    ...pet,
-    xp,
-    level,
-    xp_for_next_level: xpForNext,
-    unlocked_hat_count: unlockedHatCount,
-  };
-}
-
 function recomputeCounts(tasks: TaskDto[]): Record<string, number> {
   const counts: Record<string, number> = {
     ready: 0,
@@ -324,9 +294,6 @@ export interface UseGaryResult {
   rethinkTask: (taskId: string, note: string) => Promise<TaskDto>;
   toggleHumanLock: (modulePath: string, reason?: string | null) => Promise<boolean>;
   reindexGraph: () => Promise<DesktopSnapshot>;
-  feedGary: () => Promise<PetDto>;
-  patGary: () => Promise<PetDto>;
-  cycleGaryHat: () => Promise<PetDto>;
   updateWorkflowConfig: (config: WorkflowConfigDto) => Promise<WorkflowConfigDto>;
   getStarterPrompt: (taskId: string) => Promise<StarterPromptDto>;
   approveTakeover: (requestId: number) => Promise<TakeoverRequestDto>;
@@ -741,78 +708,6 @@ export function useGary(): UseGaryResult {
     });
   }, [tauriAvailable, runIpc, updateMockSnapshot]);
 
-  const feedGary = useCallback(async (): Promise<PetDto> => {
-    if (!tauriAvailable) {
-      let nextPet!: PetDto;
-      updateMockSnapshot((prev) => {
-        nextPet = applyPetXp(
-          {
-            ...prev.pet,
-            hunger: Math.min(100, prev.pet.hunger + 25),
-            happiness: Math.min(100, prev.pet.happiness + 10),
-            last_interaction_ms: Date.now(),
-          },
-          5,
-        );
-        return { ...prev, pet: nextPet };
-      });
-      return nextPet;
-    }
-    return runIpc(async () => {
-      const pet = await invoke<PetDto>("feed_gary");
-      setSnapshot((prev) => (prev ? { ...prev, pet } : prev));
-      return pet;
-    });
-  }, [tauriAvailable, runIpc, updateMockSnapshot]);
-
-  const patGary = useCallback(async (): Promise<PetDto> => {
-    if (!tauriAvailable) {
-      let nextPet!: PetDto;
-      updateMockSnapshot((prev) => {
-        nextPet = applyPetXp(
-          {
-            ...prev.pet,
-            happiness: Math.min(100, prev.pet.happiness + 15),
-            last_interaction_ms: Date.now(),
-          },
-          5,
-        );
-        return { ...prev, pet: nextPet };
-      });
-      return nextPet;
-    }
-    return runIpc(async () => {
-      const pet = await invoke<PetDto>("pat_gary");
-      setSnapshot((prev) => (prev ? { ...prev, pet } : prev));
-      return pet;
-    });
-  }, [tauriAvailable, runIpc, updateMockSnapshot]);
-
-  const cycleGaryHat = useCallback(async (): Promise<PetDto> => {
-    if (!tauriAvailable) {
-      let nextPet!: PetDto;
-      updateMockSnapshot((prev) => {
-        const unlocked = Math.max(2, prev.pet.unlocked_hat_count);
-        const hatIndex = (prev.pet.hat_index + 1) % unlocked;
-        const [hatId, hatEmoji] = PREVIEW_HATS[hatIndex] ?? PREVIEW_HATS[0];
-        nextPet = {
-          ...prev.pet,
-          hat_index: hatIndex,
-          hat_id: hatId,
-          hat_emoji: hatEmoji,
-          last_interaction_ms: Date.now(),
-        };
-        return { ...prev, pet: nextPet };
-      });
-      return nextPet;
-    }
-    return runIpc(async () => {
-      const pet = await invoke<PetDto>("cycle_gary_hat");
-      setSnapshot((prev) => (prev ? { ...prev, pet } : prev));
-      return pet;
-    });
-  }, [tauriAvailable, runIpc, updateMockSnapshot]);
-
   const updateWorkflowConfig = useCallback(
     async (config: WorkflowConfigDto): Promise<WorkflowConfigDto> => {
       if (!tauriAvailable) {
@@ -942,9 +837,6 @@ export function useGary(): UseGaryResult {
     rethinkTask,
     toggleHumanLock,
     reindexGraph,
-    feedGary,
-    patGary,
-    cycleGaryHat,
     updateWorkflowConfig,
     getStarterPrompt,
     approveTakeover,

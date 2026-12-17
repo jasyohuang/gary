@@ -17,7 +17,7 @@ interface NavItemConfig {
 }
 
 const NAV_ITEMS: readonly NavItemConfig[] = [
-  { id: "pulse", label: "Pulse", hotkey: "1", description: "Live ATC & Gary" },
+  { id: "pulse", label: "Pulse", hotkey: "1", description: "Watchtower" },
   { id: "board", label: "Board", hotkey: "2", description: "Waves & Tasks" },
   { id: "radar", label: "Radar", hotkey: "3", description: "CodeGraph & Locks" },
   { id: "gate", label: "Gate", hotkey: "4", description: "Diff & Merge" },
@@ -77,7 +77,7 @@ export function Sidebar({ activeTab, onSelectTab, snapshot }: SidebarProps) {
         </span>
         <div className="gary-brand-text">
           <span className="gary-brand-title">G.A.R.Y.</span>
-          <span className="gary-brand-subtitle">Agent Cockpit</span>
+          <span className="gary-brand-subtitle">Watchtower</span>
         </div>
       </div>
 
