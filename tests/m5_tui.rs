@@ -177,9 +177,6 @@ fn test_backend_renders_all_views_at_wide_and_narrow() {
                 terminal.draw(|f| ui::draw(f, &app)).unwrap();
             }
 
-            app.feed_gary();
-            app.pat_gary();
-            app.cycle_gary_hat();
             app.tab = Tab::Pulse;
             app.modal = Modal::None;
             terminal.draw(|f| ui::draw(f, &app)).unwrap();
@@ -603,7 +600,7 @@ fn narrow_footer_preserves_primary_ctrl_p_and_help_on_65_cols() {
         let mut app = AppState::new(store).unwrap();
 
         let expected_primary = [
-            (Tab::Pulse, "pet"),
+            (Tab::Pulse, "takeover"),
             (Tab::Board, "prompt"),
             (Tab::Radar, "fold"),
             (Tab::Gate, "merge"),
@@ -700,5 +697,85 @@ fn blueprint_indicator_and_empty_task_hints_render_in_pulse_and_plan() {
                 "expected docs/BLUEPRINT.md on {tab:?}:\n{out}"
             );
         }
+    });
+}
+
+#[test]
+fn watchtower_rebrand_and_pet_ui_removed_from_tui() {
+    with_data_dir(|_| {
+        let repo = init_temp_repo();
+        let mut store = Store::init(repo.path(), StoreMode::Global).unwrap();
+        let pid = std::process::id();
+        sessions::create_session(&mut store, "mm", "claude", "1.0", pid, 1, None).unwrap();
+        sessions::register(&mut store, "mm", Role::Mastermind, "opus", false).unwrap();
+
+        let mut app = AppState::new(store).unwrap();
+        app.tab = Tab::Pulse;
+
+        for (w, h, insp_focus) in [
+            (120u16, 40u16, false),
+            (70u16, 28u16, false),
+            (70u16, 28u16, true),
+        ] {
+            app.inspector_focused = insp_focus;
+            app.modal = Modal::None;
+            let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+            terminal.draw(|f| ui::draw(f, &app)).unwrap();
+            let out = buffer_text(&terminal);
+
+            if !insp_focus {
+                assert!(
+                    out.contains("Watchtower"),
+                    "expected Watchtower in Pulse ({w}x{h}):\n{out}"
+                );
+            }
+            assert!(
+                out.contains("Skills:")
+                    && out.contains("gary-brainstorm")
+                    && out.contains("gary-mastermind")
+                    && out.contains("gary-worker"),
+                "expected Skills summary in Pulse ({w}x{h}, focus={insp_focus}):\n{out}"
+            );
+            for forbidden in ["ATC", "Terrarium", "Gary Lv.", "f/P/H", "f:feed"] {
+                assert!(
+                    !out.contains(forbidden),
+                    "unexpected '{forbidden}' in Pulse ({w}x{h}, focus={insp_focus}):\n{out}"
+                );
+            }
+        }
+
+        // Empty sessions state in Pulse also renders Watchtower + Skills without Pet UI
+        app.snapshot.sessions.clear();
+        app.inspector_focused = false;
+        let mut empty_wide = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        empty_wide.draw(|f| ui::draw(f, &app)).unwrap();
+        let empty_out = buffer_text(&empty_wide);
+        assert!(empty_out.contains("Watchtower"));
+        assert!(empty_out.contains("Skills: gary-brainstorm · gary-mastermind · gary-worker"));
+        for forbidden in ["ATC", "Terrarium", "Gary Lv.", "f/P/H"] {
+            assert!(!empty_out.contains(forbidden), "unexpected '{forbidden}':\n{empty_out}");
+        }
+
+        // Help modal has no Gary the Snail Pet section or f/P/H keybindings
+        app.modal = Modal::Help;
+        let mut help_term = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        help_term.draw(|f| ui::draw(f, &app)).unwrap();
+        let help_out = buffer_text(&help_term);
+        assert!(!help_out.contains("Gary the Snail"), "unexpected pet help:\n{help_out}");
+        assert!(!help_out.contains("f / P / H"), "unexpected f / P / H in help:\n{help_out}");
+
+        // Palette items exclude Gary pet actions
+        assert!(
+            !gary::tui::app::PALETTE_ITEMS
+                .iter()
+                .any(|item| item.label.contains("Gary"))
+        );
+
+        // Old pet keys f / P / H do not trigger pet notices
+        app.modal = Modal::None;
+        for ch in ['f', 'P', 'H'] {
+            handle_key(&mut app, KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        assert!(app.active_notice_display().is_none());
     });
 }

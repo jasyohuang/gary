@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::text::Line;
@@ -13,7 +13,7 @@ use crate::core::config::{self, WorkflowConfig};
 use crate::core::liveness;
 use crate::core::locks::{self, LockRecord};
 use crate::core::mastermind::{self, MastermindDoc, MastermindLogEntry};
-use crate::core::pet::{self, PET_HATS, PetState};
+use crate::core::pet::{self, PetState};
 use crate::core::sessions::{self, SessionRecord, TakeoverRequest};
 use crate::core::tasks;
 use crate::graph;
@@ -174,9 +174,6 @@ pub enum PaletteAction {
     CopyStarterPrompt,
     CopyMastermindTakeover,
     ReviewTakeover,
-    FeedGary,
-    PatGary,
-    CycleGaryHat,
     RethinkTask,
     ToggleHumanLock,
     ReindexGraph,
@@ -215,9 +212,6 @@ pub const PALETTE_ITEMS: &[PaletteItem] = &[
     PaletteItem { label: "Copy Starter Prompt for worker LLM", shortcut: "s", action: PaletteAction::CopyStarterPrompt },
     PaletteItem { label: "Copy Mastermind Takeover Prompt (OSC 52)", shortcut: "T", action: PaletteAction::CopyMastermindTakeover },
     PaletteItem { label: "Review pending Mastermind overtake request", shortcut: "O", action: PaletteAction::ReviewTakeover },
-    PaletteItem { label: "Feed Gary the Snail (+XP/hunger)", shortcut: "f", action: PaletteAction::FeedGary },
-    PaletteItem { label: "Pat Gary the Snail (+happiness)", shortcut: "P", action: PaletteAction::PatGary },
-    PaletteItem { label: "Cycle Gary's hat", shortcut: "H", action: PaletteAction::CycleGaryHat },
     PaletteItem { label: "Rethink selected task", shortcut: "r", action: PaletteAction::RethinkTask },
     PaletteItem { label: "Toggle human lock on module", shortcut: "l", action: PaletteAction::ToggleHumanLock },
     PaletteItem { label: "Refresh & re-index CodeGraph", shortcut: "R", action: PaletteAction::ReindexGraph },
@@ -284,7 +278,6 @@ pub struct AppState {
     pub snoozed_takeover_id: Option<i64>,
     pub active_notice: Option<Notice>,
     pub message_log: Vec<Notice>,
-    pub celebrate_until: Option<Instant>,
     pub diff_cache: HashMap<String, CachedDiff>,
     pub tick_count: u64,
     pub should_quit: bool,
@@ -330,7 +323,6 @@ impl AppState {
             snoozed_takeover_id: None,
             active_notice: None,
             message_log: Vec::new(),
-            celebrate_until: None,
             diff_cache: HashMap::new(),
             tick_count: 0,
             should_quit: false,
@@ -466,24 +458,6 @@ impl AppState {
         let prev_cols = std::mem::take(&mut self.snapshot.collisions);
         let prev_col_map = std::mem::take(&mut self.snapshot.collision_by_file);
         self.snapshot = load_snapshot(&mut self.store, &prev_dirty, &prev_cols, &prev_col_map)?;
-        let done_count = self
-            .snapshot
-            .tasks
-            .iter()
-            .filter(|t| t.status == "done")
-            .count() as u64;
-        if let Ok(Some((new_pet, leveled))) = pet::sync_pet_with_tasks(&self.store, done_count) {
-            self.snapshot.pet = new_pet.clone();
-            self.celebrate_until = Some(Instant::now() + Duration::from_secs(5));
-            if leveled {
-                self.notify_success(format!(
-                    "Gary leveled up to Lv.{}! New hat unlocked (H).",
-                    new_pet.level
-                ));
-            } else {
-                self.notify_success("Gary celebrates a completed task! (+25 XP)");
-            }
-        }
         self.clamp_selections();
         if self.tab == Tab::Gate {
             self.ensure_selected_gate_diff();
@@ -509,12 +483,6 @@ impl AppState {
                 self.modal = Modal::None;
             }
         }
-    }
-
-    pub fn is_celebrating(&self) -> bool {
-        self.celebrate_until
-            .map(|until| Instant::now() < until)
-            .unwrap_or(false)
     }
 
     pub fn ensure_selected_radar_graph(&mut self) {
@@ -1107,55 +1075,6 @@ impl AppState {
         }
     }
 
-    pub fn feed_gary(&mut self) {
-        match pet::feed_pet(&self.store) {
-            Ok((p, leveled)) => {
-                self.snapshot.pet = p.clone();
-                if leveled {
-                    self.celebrate_until = Some(Instant::now() + Duration::from_secs(4));
-                    self.notify_success(format!("Yum! Gary leveled up to Lv.{}!", p.level));
-                } else {
-                    self.notify_success(format!(
-                        "Fed Gary! Hunger {}% · Happiness {}% (+5 XP)",
-                        p.hunger, p.happiness
-                    ));
-                }
-            }
-            Err(e) => self.notify_error(format!("Could not feed Gary: {e}")),
-        }
-    }
-
-    pub fn pat_gary(&mut self) {
-        match pet::pat_pet(&self.store) {
-            Ok((p, leveled)) => {
-                self.snapshot.pet = p.clone();
-                if leveled {
-                    self.celebrate_until = Some(Instant::now() + Duration::from_secs(4));
-                    self.notify_success(format!("Gary loves pats! Lv.{} reached!", p.level));
-                } else {
-                    self.notify_success(format!("Patted Gary! Happiness {}% (+5 XP)", p.happiness));
-                }
-            }
-            Err(e) => self.notify_error(format!("Could not pat Gary: {e}")),
-        }
-    }
-
-    pub fn cycle_gary_hat(&mut self) {
-        match pet::cycle_hat(&self.store) {
-            Ok(p) => {
-                let (name, glyph) = PET_HATS.get(p.hat_index).copied().unwrap_or(("none", ""));
-                self.snapshot.pet = p;
-                let g = if self.config.ascii || glyph.is_empty() {
-                    ""
-                } else {
-                    glyph
-                };
-                self.notify_info(format!("Gary's hat: {name} {g}").trim_end().to_string());
-            }
-            Err(e) => self.notify_error(format!("Could not switch hat: {e}")),
-        }
-    }
-
     pub fn toggle_selected_lock(&mut self) {
         if self.tab != Tab::Radar {
             self.notify_warn("Switch to [3 Radar] to toggle a module lock");
@@ -1261,9 +1180,6 @@ impl AppState {
             PaletteAction::CopyStarterPrompt => self.copy_selected_starter_prompt(),
             PaletteAction::CopyMastermindTakeover => self.copy_mastermind_takeover(),
             PaletteAction::ReviewTakeover => self.open_takeover_review(),
-            PaletteAction::FeedGary => self.feed_gary(),
-            PaletteAction::PatGary => self.pat_gary(),
-            PaletteAction::CycleGaryHat => self.cycle_gary_hat(),
             PaletteAction::RethinkTask => {
                 if let Some(tid) = self.selected_task_id() {
                     self.modal = Modal::ConfirmRethink { task_id: tid };

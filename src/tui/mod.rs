@@ -447,9 +447,6 @@ pub fn handle_key(app: &mut AppState, key: KeyEvent) {
         KeyCode::Char('s') => app.copy_selected_starter_prompt(),
         KeyCode::Char('T') => app.copy_mastermind_takeover(),
         KeyCode::Char('O') => app.open_takeover_review(),
-        KeyCode::Char('f') => app.feed_gary(),
-        KeyCode::Char('P') => app.pat_gary(),
-        KeyCode::Char('H') => app.cycle_gary_hat(),
         KeyCode::Char('r') => {
             if let Some(tid) = app.selected_task_id() {
                 app.modal = Modal::ConfirmRethink { task_id: tid };

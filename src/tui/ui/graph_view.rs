@@ -24,13 +24,13 @@ fn short_name(path: &str, max_len: usize, ascii: bool) -> String {
     theme::truncate_start(&joined, max_len, ascii)
 }
 
-/// Crisp box-drawn Air-Traffic Control topology for `[1] Pulse`:
+/// Crisp box-drawn Watchtower topology for `[1] Pulse`:
 /// `[TOWER] ──▶ [WORKERS] ──▶ [GATE]` (never blurry Braille circles).
-pub fn render_atc_airspace(frame: &mut Frame, area: Rect, app: &AppState) {
+pub fn render_watchtower(frame: &mut Frame, area: Rect, app: &AppState) {
     let cfg = &app.config;
     let pal = cfg.palette();
     let g = cfg.glyphs();
-    let block = theme::panel_block("ATC Topology", false, cfg);
+    let block = theme::panel_block("Watchtower", false, cfg);
     let inner = block.inner(area);
     frame.render_widget(block, area);
 

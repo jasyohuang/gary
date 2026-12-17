@@ -115,13 +115,6 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
         ));
     }
 
-    if area.width >= 96 {
-        top_spans.push(Span::styled(
-            format!("Gary Lv.{} ", app.snapshot.pet.level),
-            Style::default().fg(pal.pink),
-        ));
-    }
-
     let tab_line = if area.width < 64 {
         let active_idx = Tab::ALL.iter().position(|t| *t == app.tab).unwrap_or(0) + 1;
         Line::from(vec![
