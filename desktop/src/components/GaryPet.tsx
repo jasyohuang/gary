@@ -1,9 +1,21 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { PetDto } from "../types/gary";
+import {
+  AlertIcon,
+  BookOpenIcon,
+  CloseIcon,
+  HeartIcon,
+  LeafIcon,
+  MoonIcon,
+  RefreshIcon,
+  SparklesIcon,
+  TerminalIcon,
+} from "./Icons";
 
 export interface GaryPetProps {
   pet: PetDto;
   activeWorkersCount?: number;
+  liveWorkersCount?: number;
   inReviewCount?: number;
   onFeed: () => void | Promise<PetDto | void>;
   onPat: () => void | Promise<PetDto | void>;
@@ -15,12 +27,13 @@ type GaryMoodKey = "hungry" | "celebrating" | "working" | "review" | "chill" | "
 interface MoodInfo {
   key: GaryMoodKey;
   label: string;
-  emoji: string;
+  icon: ReactNode;
 }
 
 function deriveMood(
   pet: PetDto,
   activeWorkersCount: number,
+  liveWorkersCount: number | undefined,
   inReviewCount: number,
   justCelebrated: boolean,
 ): MoodInfo {
@@ -28,47 +41,59 @@ function deriveMood(
     return {
       key: "hungry",
       label: "Hungry — toss Gary a crisp leaf!",
-      emoji: "🍂",
+      icon: <AlertIcon size={14} />,
     };
   }
   if (justCelebrated || (pet.happiness >= 95 && pet.tasks_celebrated > 0)) {
     return {
       key: "celebrating",
       label: `Celebrating ${pet.tasks_celebrated} shipped task${pet.tasks_celebrated === 1 ? "" : "s"}!`,
-      emoji: "🎉",
+      icon: <SparklesIcon size={14} />,
     };
   }
   if (activeWorkersCount > 0) {
+    const label =
+      liveWorkersCount !== undefined
+        ? `Supervising ${liveWorkersCount} live · ${activeWorkersCount} busy`
+        : `Supervising ${activeWorkersCount} busy worker${activeWorkersCount === 1 ? "" : "s"}`;
     return {
       key: "working",
-      label: `Supervising ${activeWorkersCount} active worker${activeWorkersCount === 1 ? "" : "s"}`,
-      emoji: "⚡",
+      label,
+      icon: <TerminalIcon size={14} />,
     };
   }
   if (inReviewCount > 0) {
     return {
       key: "review",
       label: `${inReviewCount} task${inReviewCount === 1 ? "" : "s"} waiting at the Gate`,
-      emoji: "🛂",
+      icon: <BookOpenIcon size={14} />,
+    };
+  }
+  if ((liveWorkersCount ?? 0) > 0) {
+    return {
+      key: "chill",
+      label: `Supervising ${liveWorkersCount} live · 0 busy`,
+      icon: <LeafIcon size={14} />,
     };
   }
   if (pet.happiness >= 70) {
     return {
       key: "chill",
       label: "Cozy in the terrarium",
-      emoji: "🌿",
+      icon: <LeafIcon size={14} />,
     };
   }
   return {
     key: "sleepy",
     label: "Resting quietly",
-    emoji: "💤",
+    icon: <MoonIcon size={14} />,
   };
 }
 
 export function GaryPet({
   pet,
   activeWorkersCount = 0,
+  liveWorkersCount,
   inReviewCount = 0,
   onFeed,
   onPat,
@@ -134,7 +159,13 @@ export function GaryPet({
     }
   }
 
-  const mood = deriveMood(pet, activeWorkersCount, inReviewCount, justCelebrated);
+  const mood = deriveMood(
+    pet,
+    activeWorkersCount,
+    liveWorkersCount,
+    inReviewCount,
+    justCelebrated,
+  );
   const xpMax = Math.max(1, pet.xp_for_next_level);
   const xpPct = Math.min(100, Math.round((pet.xp / xpMax) * 100));
   const happinessPct = Math.min(100, Math.max(0, pet.happiness));
@@ -152,13 +183,23 @@ export function GaryPet({
             className="gary-pet-hat-badge"
             title={`Equipped hat (${pet.unlocked_hat_count}/6 unlocked)`}
           >
-            <span aria-hidden="true">{pet.hat_emoji || "🚫"}</span>
+            <span
+              aria-hidden="true"
+              style={{ display: "inline-flex", alignItems: "center" }}
+            >
+              {pet.hat_emoji || <CloseIcon size={12} />}
+            </span>
             <span>{pet.hat_id}</span>
           </span>
         </div>
 
         <div className={`gary-pet-mood gary-pet-mood--${mood.key}`}>
-          <span aria-hidden="true">{mood.emoji}</span>
+          <span
+            aria-hidden="true"
+            style={{ display: "inline-flex", alignItems: "center" }}
+          >
+            {mood.icon}
+          </span>
           <span>{mood.label}</span>
         </div>
       </div>
@@ -175,7 +216,7 @@ export function GaryPet({
           className={`gary-pet-snail-stage gary-pet-snail--mood-${mood.key}`}
           aria-label={`Pat ${pet.name} the snail`}
           disabled={busyAction !== null}
-          onClick={() => void runAction("pat", onPat, "💚 +5 XP")}
+          onClick={() => void runAction("pat", onPat, "+5 XP · Shell patted")}
         >
           <svg
             className="gary-pet-svg"
@@ -379,9 +420,9 @@ export function GaryPet({
           type="button"
           className="gary-btn gary-btn--secondary"
           disabled={busyAction !== null}
-          onClick={() => void runAction("feed", onFeed, "🌿 +25 Fullness")}
+          onClick={() => void runAction("feed", onFeed, "+25 Fullness · +5 XP")}
         >
-          <span aria-hidden="true">🌿</span>
+          <LeafIcon size={14} />
           <span>{busyAction === "feed" ? "Feeding…" : "Feed"}</span>
         </button>
 
@@ -389,9 +430,9 @@ export function GaryPet({
           type="button"
           className="gary-btn gary-btn--secondary"
           disabled={busyAction !== null}
-          onClick={() => void runAction("pat", onPat, "💚 +15 Joy")}
+          onClick={() => void runAction("pat", onPat, "+15 Joy · +5 XP")}
         >
-          <span aria-hidden="true">💚</span>
+          <HeartIcon size={14} />
           <span>{busyAction === "pat" ? "Patting…" : "Pat"}</span>
         </button>
 
@@ -399,9 +440,9 @@ export function GaryPet({
           type="button"
           className="gary-btn gary-btn--ghost"
           disabled={busyAction !== null}
-          onClick={() => void runAction("hat", onCycleHat, "🎩 Hat swapped")}
+          onClick={() => void runAction("hat", onCycleHat, "Hat swapped")}
         >
-          <span aria-hidden="true">{pet.hat_emoji || "🎩"}</span>
+          <RefreshIcon size={14} />
           <span>Cycle Hat</span>
         </button>
       </div>
