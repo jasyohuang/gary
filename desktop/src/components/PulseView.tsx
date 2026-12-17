@@ -1,12 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import type {
   DesktopSnapshot,
-  PetDto,
   SessionDto,
   TakeoverRequestDto,
   TaskDto,
 } from "../types/gary";
-import { GaryPet } from "./GaryPet";
 import {
   AlertIcon,
   ArrowRightIcon,
@@ -19,9 +17,6 @@ import type { DesktopTab } from "./Sidebar";
 
 export interface PulseViewProps {
   snapshot: DesktopSnapshot;
-  onFeedGary: () => void | Promise<PetDto | void>;
-  onPatGary: () => void | Promise<PetDto | void>;
-  onCycleGaryHat: () => void | Promise<PetDto | void>;
   onApproveTakeover: (requestId: number) => void | Promise<TakeoverRequestDto | void>;
   onDenyTakeover: (requestId: number) => void | Promise<TakeoverRequestDto | void>;
   onNavigateTab?: (tab: DesktopTab) => void;
@@ -30,6 +25,19 @@ export interface PulseViewProps {
   onInspectFile?: (filePath: string) => void;
   onNotify?: (message: string) => void;
 }
+
+const PIPELINE_SKILLS = [
+  "gary-brainstorm",
+  "gary-mastermind",
+  "gary-worker",
+] as const;
+
+const MCP_CLIENTS = [
+  "Claude Code",
+  "Antigravity",
+  "OpenCode",
+  "Codex CLI",
+] as const;
 
 interface DirtyTouchItem {
   label: string;
@@ -116,9 +124,6 @@ function getDirtyTouches(
 
 export function PulseView({
   snapshot,
-  onFeedGary,
-  onPatGary,
-  onCycleGaryHat,
   onApproveTakeover,
   onDenyTakeover,
   onNavigateTab,
@@ -131,9 +136,9 @@ export function PulseView({
     null,
   );
   const [showAllSessions, setShowAllSessions] = useState(false);
-  const [copiedPrompt, setCopiedPrompt] = useState<"brainstorm" | "mastermind" | null>(
-    null,
-  );
+  const [copiedPrompt, setCopiedPrompt] = useState<
+    "brainstorm" | "mastermind" | "takeover" | null
+  >(null);
   const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -194,15 +199,37 @@ export function PulseView({
     }
   }
 
-  async function handleCopyOnboardingPrompt(kind: "brainstorm" | "mastermind") {
-    const prompt =
-      kind === "brainstorm"
-        ? `Follow the \`gary-brainstorm\` skill for repository \`${snapshot.repo_root}\`. Interview me about goals, architecture, and constraints, then write the blueprint to \`docs/BLUEPRINT.md\`.`
-        : `Follow the \`gary-mastermind\` skill for repository \`${snapshot.repo_root}\`${
-            snapshot.blueprint_path
-              ? ` using blueprint \`${snapshot.blueprint_path}\``
-              : ""
-          }. Register a mastermind session, plan tasks and module locks with \`gary/plan_tasks\`, and return worker starter prompts.`;
+  async function handleCopyPrompt(
+    kind: "brainstorm" | "mastermind" | "takeover",
+  ) {
+    let prompt: string;
+    let notifyLabel: string;
+    if (kind === "brainstorm") {
+      prompt = [
+        `Follow the \`gary-brainstorm\` skill for repository \`${snapshot.repo_root}\` (${snapshot.project_name}).`,
+        "",
+        "Interview me on goals, architecture, constraints, and verification criteria, then write a structured `docs/BLUEPRINT.md` ready for Mastermind task decomposition.",
+      ].join("\n");
+      notifyLabel = "Copied gary-brainstorm prompt";
+    } else if (kind === "mastermind") {
+      prompt = `Follow the \`gary-mastermind\` skill for repository \`${snapshot.repo_root}\`${
+        snapshot.blueprint_path
+          ? ` using blueprint \`${snapshot.blueprint_path}\``
+          : ""
+      }. Register a mastermind session, plan tasks and module locks with \`gary/plan_tasks\`, and return worker starter prompts.`;
+      notifyLabel = "Copied gary-mastermind prompt";
+    } else {
+      const bpClause = snapshot.blueprint_path
+        ? ` Read \`${snapshot.blueprint_path}\` if needed, then`
+        : " Then";
+      prompt = [
+        `Follow the \`gary-mastermind\` skill strictly for repository \`${snapshot.repo_root}\`.`,
+        "",
+        `1. Call \`register_session(role="mastermind", model="<your-model>", force_takeover=true, reason="User-requested Mastermind takeover", repo_path="${snapshot.repo_root}")\` and save \`session_id\`.`,
+        `2. Wait for human approval if a takeover prompt appears in the G.A.R.Y. Watchtower.${bpClause} call \`sync_state(session_id="<session_id>")\` to review \`mastermind_doc\`, \`mastermind_log\`, active tasks, and locks before continuing coordination.`,
+      ].join("\n");
+      notifyLabel = "Copied Mastermind takeover prompt";
+    }
 
     const ok = await copyPromptToClipboard(prompt);
     if (ok) {
@@ -213,11 +240,7 @@ export function PulseView({
       copyTimerRef.current = window.setTimeout(() => {
         setCopiedPrompt(null);
       }, 2000);
-      onNotify?.(
-        kind === "brainstorm"
-          ? "Copied gary-brainstorm prompt"
-          : "Copied gary-mastermind prompt",
-      );
+      onNotify?.(notifyLabel);
     } else {
       onNotify?.("Could not access clipboard");
     }
@@ -367,7 +390,7 @@ export function PulseView({
             <button
               type="button"
               className="gary-btn gary-btn--secondary"
-              onClick={() => void handleCopyOnboardingPrompt("brainstorm")}
+              onClick={() => void handleCopyPrompt("brainstorm")}
             >
               {copiedPrompt === "brainstorm" ? <CheckIcon /> : <CopyIcon />}
               <span>
@@ -380,7 +403,7 @@ export function PulseView({
             <button
               type="button"
               className="gary-btn gary-btn--primary"
-              onClick={() => void handleCopyOnboardingPrompt("mastermind")}
+              onClick={() => void handleCopyPrompt("mastermind")}
             >
               {copiedPrompt === "mastermind" ? <CheckIcon /> : <CopyIcon />}
               <span>
@@ -393,10 +416,10 @@ export function PulseView({
         </section>
       ) : null}
 
-      {/* Live ATC Topology Strip */}
+      {/* Watchtower Topology Strip */}
       <section
         className="gary-atc-strip"
-        aria-label="Air Traffic Control topology"
+        aria-label="Watchtower overview"
       >
         <div className="gary-atc-node gary-atc-node--tower">
           <div className="gary-atc-node-head">
@@ -641,17 +664,128 @@ export function PulseView({
           )}
         </section>
 
-        {/* Right column: Gary Pet & Mastermind Continuity */}
+        {/* Right column: Skills & Integrations + Mastermind Continuity */}
         <div className="gary-pulse-aside">
-          <GaryPet
-            pet={snapshot.pet}
-            activeWorkersCount={busyWorkers.length}
-            liveWorkersCount={liveWorkers.length}
-            inReviewCount={reviewCount}
-            onFeed={onFeedGary}
-            onPat={onPatGary}
-            onCycleHat={onCycleGaryHat}
-          />
+          <section
+            className="gary-panel gary-skills-card"
+            aria-labelledby="skills-heading"
+          >
+            <div className="gary-panel-header">
+              <div>
+                <h2 id="skills-heading" className="gary-panel-title">
+                  Skills &amp; Integrations
+                </h2>
+                <p className="gary-panel-subtitle">
+                  3-stage pipeline &amp; supported MCP clients
+                </p>
+              </div>
+              {snapshot.blueprint_path ? (
+                <button
+                  type="button"
+                  className="gary-badge gary-badge--live gary-skills-blueprint-btn"
+                  onClick={onNavigateTab ? () => onNavigateTab("plan") : undefined}
+                  disabled={!onNavigateTab}
+                  title={`Open ${snapshot.blueprint_path} in Plan`}
+                >
+                  <BookOpenIcon size={12} />
+                  <span>Blueprint ready</span>
+                </button>
+              ) : (
+                <span
+                  className="gary-badge gary-badge--warn"
+                  title="No docs/BLUEPRINT.md found yet"
+                >
+                  <BookOpenIcon size={12} />
+                  <span>No blueprint yet</span>
+                </span>
+              )}
+            </div>
+
+            <div className="gary-skills-body">
+              <div className="gary-skills-blueprint-row">
+                <span className="gary-skills-label">Blueprint</span>
+                <code className="gary-code-inline">
+                  {snapshot.blueprint_path ?? "docs/BLUEPRINT.md"}
+                </code>
+              </div>
+
+              <div className="gary-skills-section">
+                <span className="gary-skills-label">Pipeline Skills</span>
+                <div className="gary-skills-pills">
+                  {PIPELINE_SKILLS.map((skill) => (
+                    <span
+                      key={skill}
+                      className="gary-skills-pill gary-skills-pill--skill"
+                    >
+                      {skill}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              <div className="gary-skills-section">
+                <span className="gary-skills-label">MCP Clients</span>
+                <div className="gary-skills-pills">
+                  {MCP_CLIENTS.map((client) => (
+                    <span key={client} className="gary-skills-pill">
+                      {client}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              <div className="gary-skills-section">
+                <span className="gary-skills-label">Copy Prompt</span>
+                <div className="gary-skills-actions">
+                  <button
+                    type="button"
+                    className="gary-btn gary-btn--sm gary-btn--secondary"
+                    onClick={() => void handleCopyPrompt("brainstorm")}
+                    title="Copy gary-brainstorm prompt"
+                  >
+                    {copiedPrompt === "brainstorm" ? (
+                      <CheckIcon size={13} />
+                    ) : (
+                      <CopyIcon size={13} />
+                    )}
+                    <span>
+                      {copiedPrompt === "brainstorm" ? "Copied" : "Brainstorm"}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="gary-btn gary-btn--sm gary-btn--secondary"
+                    onClick={() => void handleCopyPrompt("mastermind")}
+                    title="Copy gary-mastermind prompt"
+                  >
+                    {copiedPrompt === "mastermind" ? (
+                      <CheckIcon size={13} />
+                    ) : (
+                      <CopyIcon size={13} />
+                    )}
+                    <span>
+                      {copiedPrompt === "mastermind" ? "Copied" : "Mastermind"}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="gary-btn gary-btn--sm gary-btn--secondary"
+                    onClick={() => void handleCopyPrompt("takeover")}
+                    title="Copy Mastermind takeover prompt"
+                  >
+                    {copiedPrompt === "takeover" ? (
+                      <CheckIcon size={13} />
+                    ) : (
+                      <CopyIcon size={13} />
+                    )}
+                    <span>
+                      {copiedPrompt === "takeover" ? "Copied" : "Takeover"}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
 
           <section
             className="gary-panel gary-continuity-panel"

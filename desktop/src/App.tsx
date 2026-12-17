@@ -169,9 +169,6 @@ export function App() {
     rethinkTask,
     toggleHumanLock,
     reindexGraph,
-    feedGary,
-    patGary,
-    cycleGaryHat,
     updateWorkflowConfig,
     getStarterPrompt,
     approveTakeover,
@@ -428,9 +425,9 @@ export function App() {
         id: "nav-pulse",
         category: "Navigation",
         title: "Go to Pulse",
-        subtitle: "Live ATC sessions, Gary Pet & Mastermind Continuity",
+        subtitle: "Watchtower sessions, Skills & Mastermind Continuity",
         shortcut: "1",
-        keywords: "pulse atc sessions gary pet mastermind continuity",
+        keywords: "pulse watchtower sessions skills mastermind continuity",
         perform: () => setActiveTab("pulse"),
       },
       {
@@ -510,39 +507,6 @@ export function App() {
         subtitle: "Configure review mode, merge policy & worker parallelism",
         keywords: "settings workflow config preferences policy",
         perform: () => setSettingsOpen(true),
-      },
-      {
-        id: "gary-feed",
-        category: "Gary",
-        title: "Feed Gary",
-        subtitle: "Toss Gary a crisp leaf (+25 Fullness, +5 XP)",
-        keywords: "feed gary snail pet food hunger",
-        perform: async () => {
-          await feedGary();
-          notify("Fed Gary (+25 Fullness, +5 XP)");
-        },
-      },
-      {
-        id: "gary-pat",
-        category: "Gary",
-        title: "Pat Gary",
-        subtitle: "Give Gary a gentle shell pat (+15 Joy, +5 XP)",
-        keywords: "pat pet gary snail happiness",
-        perform: async () => {
-          await patGary();
-          notify("Patted Gary (+15 Joy, +5 XP)");
-        },
-      },
-      {
-        id: "gary-hat",
-        category: "Gary",
-        title: "Cycle Gary's Hat",
-        subtitle: "Swap between unlocked snail hats",
-        keywords: "hat cycle gary snail cosmetic",
-        perform: async () => {
-          const pet = await cycleGaryHat();
-          notify(`Gary equipped ${pet.hat_id} hat`);
-        },
       },
     ];
 
@@ -648,9 +612,6 @@ export function App() {
     toggleTheme,
     reindexGraph,
     refreshSnapshot,
-    feedGary,
-    patGary,
-    cycleGaryHat,
     selectProject,
     notify,
     handleTakeoverAction,
@@ -935,9 +896,6 @@ export function App() {
               {activeTab === "pulse" ? (
                 <PulseView
                   snapshot={snapshot}
-                  onFeedGary={feedGary}
-                  onPatGary={patGary}
-                  onCycleGaryHat={cycleGaryHat}
                   onApproveTakeover={approveTakeover}
                   onDenyTakeover={denyTakeover}
                   onNavigateTab={setActiveTab}
