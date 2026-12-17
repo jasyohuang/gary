@@ -561,6 +561,8 @@ pub struct DesktopSnapshot {
     pub repo_root: String,
     pub repo_hash: String,
     pub store_mode: String,
+    pub blueprint_path: Option<String>,
+    pub blueprint_content: Option<String>,
     pub tasks: Vec<TaskDto>,
     pub sessions: Vec<SessionDto>,
     pub locks: Vec<LockDto>,

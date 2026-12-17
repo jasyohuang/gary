@@ -14,6 +14,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::list_projects,
             commands::select_project,
+            commands::init_project,
             commands::get_snapshot,
             commands::get_graph_slice,
             commands::get_task_diff,

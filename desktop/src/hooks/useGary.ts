@@ -36,6 +36,18 @@ export function createMockSnapshot(): DesktopSnapshot {
     repo_root: "/Users/preview/Projects/GARY",
     repo_hash: "6be5fdd4226005f2",
     store_mode: "global",
+    blueprint_path: "docs/BLUEPRINT.md",
+    blueprint_content: [
+      "# G.A.R.Y. Desktop Cockpit Blueprint",
+      "",
+      "## Vision",
+      "Real-time air-traffic control cockpit for multi-agent software engineering.",
+      "",
+      "## Architecture",
+      "- **Backend:** Tauri v2 + Rust `gary` core library & SQLite WAL store",
+      "- **Frontend:** React 19 + TypeScript live snapshot stream (`gary://snapshot`)",
+      "- **Safety:** Tree-sitter CodeGraph collision radar & pre-commit module locks",
+    ].join("\n"),
     tasks: [
       {
         task_id: "T001",
@@ -111,6 +123,21 @@ export function createMockSnapshot(): DesktopSnapshot {
         last_seen: now - 5_000,
         proc_start_time: now - 3600_000,
         is_alive: true,
+      },
+      {
+        session_id: "sess-worker-1",
+        client_name: "Claude Code",
+        client_version: "2.1",
+        model: "claude-sonnet-4-6",
+        pid: 74100,
+        ppid: 74050,
+        role: "worker",
+        status: "idle",
+        current_task_id: null,
+        started_at: now - 3600_000,
+        last_seen: now - 1800_000,
+        proc_start_time: now - 3600_000,
+        is_alive: false,
       },
       {
         session_id: "sess-worker-2",
@@ -289,6 +316,7 @@ export interface UseGaryResult {
   refreshSnapshot: () => Promise<DesktopSnapshot>;
   listProjects: () => Promise<ProjectEntryDto[]>;
   selectProject: (repoPath: string) => Promise<DesktopSnapshot>;
+  initProject: (repoPath: string, mode?: "global" | "local") => Promise<DesktopSnapshot>;
   getGraphSlice: (target: string, depth?: number) => Promise<GraphSliceDto>;
   getTaskDiff: (taskId: string) => Promise<DiffPayloadDto>;
   approveTask: (taskId: string, notes?: string | null) => Promise<TaskDto>;
@@ -433,6 +461,59 @@ export function useGary(): UseGaryResult {
       return runIpc(async () => {
         const next = await invoke<DesktopSnapshot>("select_project", {
           repo_path: repoPath,
+        });
+        setSnapshot(next);
+        return next;
+      });
+    },
+    [tauriAvailable, runIpc, updateMockSnapshot],
+  );
+
+  const initProject = useCallback(
+    async (
+      repoPath: string,
+      mode?: "global" | "local",
+    ): Promise<DesktopSnapshot> => {
+      const trimmedPath = repoPath.trim();
+      const resolvedMode = mode ?? "global";
+      if (!tauriAvailable) {
+        if (!trimmedPath) {
+          throw new Error("Repository path cannot be empty");
+        }
+        const segments = trimmedPath.split(/[\\/]/).filter(Boolean);
+        const projectName = segments[segments.length - 1] ?? "repo";
+        return updateMockSnapshot((prev) => {
+          const existing = prev.projects.find((p) => p.path === trimmedPath);
+          const repoHash =
+            existing?.repo_hash ??
+            `mock-${projectName.toLowerCase().replace(/[^a-z0-9]/g, "") || "repo"}`;
+          const updatedProjects: ProjectEntryDto[] = [
+            ...prev.projects
+              .filter((p) => p.path !== trimmedPath)
+              .map((p) => ({ ...p, is_active: false })),
+            {
+              repo_hash: repoHash,
+              path: trimmedPath,
+              name: projectName,
+              mode: resolvedMode,
+              last_opened_ms: Date.now(),
+              is_active: true,
+            },
+          ];
+          return {
+            ...prev,
+            project_name: projectName,
+            repo_root: trimmedPath,
+            repo_hash: repoHash,
+            store_mode: resolvedMode,
+            projects: updatedProjects,
+          };
+        });
+      }
+      return runIpc(async () => {
+        const next = await invoke<DesktopSnapshot>("init_project", {
+          repo_path: trimmedPath,
+          mode: mode ?? null,
         });
         setSnapshot(next);
         return next;
@@ -853,6 +934,7 @@ export function useGary(): UseGaryResult {
     refreshSnapshot,
     listProjects,
     selectProject,
+    initProject,
     getGraphSlice,
     getTaskDiff,
     approveTask,
