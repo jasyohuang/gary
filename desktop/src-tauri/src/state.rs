@@ -199,6 +199,36 @@ pub fn list_project_entries(active_root: Option<&Path>) -> Vec<ProjectEntryDto> 
     entries
 }
 
+const MAX_BLUEPRINT_BYTES: usize = 32 * 1024;
+
+/// Detect `<repo_root>/docs/BLUEPRINT.md` (fallback `<repo_root>/BLUEPRINT.md`),
+/// returning `(repo_relative_path, utf8_content_truncated_to_32kib)` when present.
+pub(crate) fn detect_blueprint(repo_root: &Path) -> (Option<String>, Option<String>) {
+    let candidates = [
+        ("docs/BLUEPRINT.md", repo_root.join("docs").join("BLUEPRINT.md")),
+        ("BLUEPRINT.md", repo_root.join("BLUEPRINT.md")),
+    ];
+    for (rel_path, full_path) in candidates {
+        if !full_path.is_file() {
+            continue;
+        }
+        let Ok(content) = std::fs::read_to_string(&full_path) else {
+            continue;
+        };
+        let truncated = if content.len() > MAX_BLUEPRINT_BYTES {
+            let mut end = MAX_BLUEPRINT_BYTES;
+            while end > 0 && !content.is_char_boundary(end) {
+                end -= 1;
+            }
+            content[..end].to_string()
+        } else {
+            content
+        };
+        return (Some(rel_path.to_string()), Some(truncated));
+    }
+    (None, None)
+}
+
 /// Return an empty fallback `DesktopSnapshot` when no project is selected/initialized.
 pub fn build_empty_snapshot() -> DesktopSnapshot {
     DesktopSnapshot {
@@ -207,6 +237,8 @@ pub fn build_empty_snapshot() -> DesktopSnapshot {
         repo_root: String::new(),
         repo_hash: String::new(),
         store_mode: StoreMode::Global.to_string(),
+        blueprint_path: None,
+        blueprint_content: None,
         tasks: Vec::new(),
         sessions: Vec::new(),
         locks: Vec::new(),
@@ -329,6 +361,7 @@ pub fn build_snapshot_from_store(store: &Store) -> anyhow::Result<DesktopSnapsho
         .unwrap_or("repo")
         .to_string();
     let projects = list_project_entries(Some(&store.paths.root));
+    let (blueprint_path, blueprint_content) = detect_blueprint(&store.paths.root);
 
     Ok(DesktopSnapshot {
         generated_at: now_ms(),
@@ -336,6 +369,8 @@ pub fn build_snapshot_from_store(store: &Store) -> anyhow::Result<DesktopSnapsho
         repo_root: store.paths.root.to_string_lossy().into_owned(),
         repo_hash: store.paths.repo_hash.clone(),
         store_mode: store.paths.mode.to_string(),
+        blueprint_path,
+        blueprint_content,
         tasks,
         sessions,
         locks,
@@ -705,6 +740,21 @@ pub fn fast_repo_fingerprint(repo_path: &Path) -> anyhow::Result<String> {
         }
     }
 
+    for bp in [
+        paths.root.join("docs").join("BLUEPRINT.md"),
+        paths.root.join("BLUEPRINT.md"),
+    ] {
+        if let Ok(meta) = std::fs::metadata(&bp) {
+            let mtime = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            sig.push_str(&format!("bp:{}:{}:{};", bp.display(), meta.len(), mtime));
+        }
+    }
+
     // Include dirty file lists / newest mtimes of active `in_progress` worktrees so
     // code edits inside a worker's worktree also trigger watcher updates.
     if let Ok(store) = open_lightweight_store(repo_path)
@@ -753,6 +803,8 @@ mod tests {
             assert_eq!(snap.repo_root, "");
             assert_eq!(snap.project_name, "");
             assert_eq!(snap.store_mode, "global");
+            assert_eq!(snap.blueprint_path, None);
+            assert_eq!(snap.blueprint_content, None);
             assert!(snap.tasks.is_empty());
             assert_eq!(snap.pet.name, "Gary");
 
@@ -893,6 +945,8 @@ mod tests {
                 "repo_root",
                 "repo_hash",
                 "store_mode",
+                "blueprint_path",
+                "blueprint_content",
                 "tasks",
                 "sessions",
                 "locks",
@@ -971,6 +1025,42 @@ mod tests {
         assert_eq!(unindexed.depth, 2);
         assert_eq!(unindexed.active_touches, 1);
         assert!(unindexed.lock.is_some());
+    }
+
+    #[test]
+    fn detect_blueprint_prefers_docs_falls_back_to_root_and_truncates_utf8() {
+        with_isolated_data_dir(|_| {
+            let repo = init_temp_git_repo();
+            Store::init(repo.path(), StoreMode::Local).expect("init store");
+
+            let snap_none = build_snapshot_for_repo(repo.path()).expect("snap without blueprint");
+            assert_eq!(snap_none.blueprint_path, None);
+            assert_eq!(snap_none.blueprint_content, None);
+
+            // Fallback to root BLUEPRINT.md when docs/BLUEPRINT.md is absent.
+            std::fs::write(repo.path().join("BLUEPRINT.md"), "# Root Blueprint\n").unwrap();
+            let snap_root = build_snapshot_for_repo(repo.path()).expect("snap root blueprint");
+            assert_eq!(snap_root.blueprint_path.as_deref(), Some("BLUEPRINT.md"));
+            assert_eq!(
+                snap_root.blueprint_content.as_deref(),
+                Some("# Root Blueprint\n")
+            );
+
+            // Prefer docs/BLUEPRINT.md over root BLUEPRINT.md and truncate cleanly at <= 32 KiB.
+            std::fs::create_dir_all(repo.path().join("docs")).unwrap();
+            let oversized = "🦀".repeat(9000); // 4 bytes * 9000 = 36,000 bytes > 32 KiB
+            std::fs::write(repo.path().join("docs/BLUEPRINT.md"), &oversized).unwrap();
+
+            let snap_docs = build_snapshot_for_repo(repo.path()).expect("snap docs blueprint");
+            assert_eq!(
+                snap_docs.blueprint_path.as_deref(),
+                Some("docs/BLUEPRINT.md")
+            );
+            let content = snap_docs.blueprint_content.expect("blueprint content");
+            assert!(content.len() <= MAX_BLUEPRINT_BYTES);
+            assert!(content.chars().all(|c| c == '🦀'));
+            assert_eq!(content.len(), MAX_BLUEPRINT_BYTES); // 32768 is divisible by 4
+        });
     }
 }
 

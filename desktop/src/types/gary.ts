@@ -273,6 +273,8 @@ export interface DesktopSnapshot {
   repo_root: string;
   repo_hash: string;
   store_mode: StoreMode | string;
+  blueprint_path: string | null;
+  blueprint_content: string | null;
   tasks: TaskDto[];
   sessions: SessionDto[];
   locks: LockDto[];

@@ -9,10 +9,10 @@ use gary::core::sessions;
 use gary::core::tasks;
 use gary::graph::indexer;
 use gary::graph::query::query_graph;
-use gary::store::Store;
+use gary::store::{Store, StoreMode};
 use gary::util::git;
 use gary::worktree;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::state::{
     DesktopState, build_empty_snapshot, build_snapshot_for_repo, build_snapshot_from_store,
@@ -40,6 +40,33 @@ pub(crate) fn select_project_impl(
     let store = Store::open(Path::new(repo_path))?;
     let root = store.paths.root.clone();
     state.set_active_repo(Some(root));
+    build_snapshot_from_store(&store)
+}
+
+pub(crate) fn init_project_impl(
+    state: &DesktopState,
+    repo_path: &str,
+    mode: Option<&str>,
+) -> anyhow::Result<DesktopSnapshot> {
+    let trimmed = repo_path.trim();
+    if trimmed.is_empty() {
+        bail!("repository path cannot be empty");
+    }
+    let target = Path::new(trimmed);
+    if !target.exists() {
+        bail!("repository path does not exist: {}", target.display());
+    }
+    let store_mode = match mode.map(str::trim).filter(|s| !s.is_empty()) {
+        None => StoreMode::Global,
+        Some(m) if m.eq_ignore_ascii_case("global") => StoreMode::Global,
+        Some(m) if m.eq_ignore_ascii_case("local") => StoreMode::Local,
+        Some(other) => bail!("unknown store mode '{other}' (expected 'global' or 'local')"),
+    };
+
+    let mut store = Store::init(target, store_mode)?;
+    let _ = worktree::install_hook(&store.paths);
+    let _ = indexer::index_repo(&mut store, true);
+    state.set_active_repo(Some(store.paths.root.clone()));
     build_snapshot_from_store(&store)
 }
 
@@ -443,6 +470,26 @@ pub fn select_project(
     app: AppHandle,
 ) -> Result<DesktopSnapshot, String> {
     let snap = select_project_impl(&state, &repo_path).map_err(err_str)?;
+    watcher::emit_snapshot(&app, &state, &snap);
+    Ok(snap)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn init_project(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+    repo_path: String,
+    mode: Option<String>,
+) -> Result<DesktopSnapshot, String> {
+    let _ = &state;
+    let app_handle = app.clone();
+    let snap = tauri::async_runtime::spawn_blocking(move || {
+        let st = app_handle.state::<DesktopState>();
+        init_project_impl(&st, &repo_path, mode.as_deref())
+    })
+    .await
+    .map_err(|e| format!("init_project task failed: {e}"))?
+    .map_err(err_str)?;
     watcher::emit_snapshot(&app, &state, &snap);
     Ok(snap)
 }
@@ -938,6 +985,64 @@ rename to src/new_mod.rs
             assert_eq!(slice.target, "src/lib.rs");
             assert!(!slice.matches.is_empty());
             assert!(slice.hop2.is_some());
+        });
+    }
+
+    #[test]
+    fn init_project_initializes_global_and_local_repos_and_validates_inputs() {
+        with_isolated_data_dir(|_| {
+            let repo_global = init_temp_git_repo();
+            let repo_local = init_temp_git_repo();
+            std::fs::write(repo_local.path().join("BLUEPRINT.md"), "# Local Plan\n").unwrap();
+
+            let state = DesktopState::with_repo(None);
+
+            // Reject missing path and unknown mode.
+            assert!(init_project_impl(&state, "/nonexistent/gary/repo/path", None).is_err());
+            assert!(
+                init_project_impl(&state, &repo_global.path().to_string_lossy(), Some("invalid"))
+                    .is_err()
+            );
+
+            // Default (None -> global) initializes, indexes, and sets active repo.
+            let snap_global = init_project_impl(
+                &state,
+                &repo_global.path().to_string_lossy(),
+                None,
+            )
+            .expect("init global project");
+            assert_eq!(snap_global.store_mode, "global");
+            assert!(!repo_global.path().join(".gary").exists());
+            assert!(snap_global.radar_nodes.iter().any(|n| n.key == "src/lib.rs"));
+            assert_eq!(
+                state.active_repo().as_deref(),
+                Some(Path::new(&snap_global.repo_root))
+            );
+
+            // Explicit local mode creates .gary, detects blueprint, and switches active repo.
+            let snap_local = init_project_impl(
+                &state,
+                &repo_local.path().to_string_lossy(),
+                Some("local"),
+            )
+            .expect("init local project");
+            assert_eq!(snap_local.store_mode, "local");
+            assert!(repo_local.path().join(".gary/state.db").exists());
+            assert_eq!(snap_local.blueprint_path.as_deref(), Some("BLUEPRINT.md"));
+            assert_eq!(
+                snap_local.blueprint_content.as_deref(),
+                Some("# Local Plan\n")
+            );
+            assert_eq!(
+                state.active_repo().as_deref(),
+                Some(Path::new(&snap_local.repo_root))
+            );
+            assert!(
+                snap_local
+                    .projects
+                    .iter()
+                    .any(|p| p.repo_hash == snap_local.repo_hash && p.is_active)
+            );
         });
     }
 }
