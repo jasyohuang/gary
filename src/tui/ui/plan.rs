@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::path::Path;
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Margin, Rect};
@@ -19,7 +20,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
     let pal = cfg.palette();
     let g = cfg.glyphs();
 
-    let banner_h = if area.height >= 16 { 4 } else { 2 };
+    let banner_h = if area.height >= 16 { 5 } else { 2 };
     let vchunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Length(banner_h), Constraint::Min(3)])
@@ -46,13 +47,35 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
     if list_area.width > 0 && list_area.height > 0 {
         let focused = !app.inspector_focused;
         let inner_w = list_area.width.saturating_sub(4) as usize;
-        let items: Vec<ListItem> = if tasks.is_empty() {
-            vec![ListItem::new(Line::from(Span::styled(
-                "No development plan items yet. Mastermind creates waves via plan_tasks.",
-                theme::muted_style_cfg(cfg),
-            )))]
+        let pos_lbl = if tasks.is_empty() {
+            "0".to_string()
         } else {
-            tasks
+            format!("{}/{}", app.selected_plan + 1, tasks.len())
+        };
+        let list_block = theme::panel_block(
+            &format!(
+                "Development Plan ({pos_lbl} {} {} waves)",
+                g.sep.trim(),
+                app.snapshot.waves.len()
+            ),
+            focused,
+            cfg,
+        );
+
+        if tasks.is_empty() {
+            let mut empty_lines = Vec::new();
+            if list_area.height >= 10 {
+                empty_lines.push(Line::from(""));
+            }
+            empty_lines.push(blueprint_status_line(cfg, &app.store.paths.root, true));
+            empty_lines.push(Line::from(""));
+            empty_lines.extend(empty_tasks_hint_lines(cfg, true));
+            let para = Paragraph::new(empty_lines)
+                .block(list_block)
+                .wrap(Wrap { trim: false });
+            frame.render_widget(para, list_area);
+        } else {
+            let items: Vec<ListItem> = tasks
                 .iter()
                 .map(|t| {
                     let wave_num = app.snapshot.task_wave.get(&t.task_id).copied().unwrap_or(1);
@@ -115,31 +138,15 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
                         Span::styled(worker_short, Style::default().fg(worker_fg)),
                     ]))
                 })
-                .collect()
-        };
+                .collect();
 
-        let pos_lbl = if tasks.is_empty() {
-            "0".to_string()
-        } else {
-            format!("{}/{}", app.selected_plan + 1, tasks.len())
-        };
-        let list_block = theme::panel_block(
-            &format!(
-                "Development Plan ({pos_lbl} {} {} waves)",
-                g.sep.trim(),
-                app.snapshot.waves.len()
-            ),
-            focused,
-            cfg,
-        );
-        let list = List::new(items)
-            .block(list_block)
-            .highlight_style(theme::selection_style(focused, cfg));
-        let mut state = ListState::default();
-        if !tasks.is_empty() {
+            let list = List::new(items)
+                .block(list_block)
+                .highlight_style(theme::selection_style(focused, cfg));
+            let mut state = ListState::default();
             state.select(Some(app.selected_plan.min(tasks.len() - 1)));
+            frame.render_stateful_widget(list, list_area, &mut state);
         }
-        frame.render_stateful_widget(list, list_area, &mut state);
     }
 
     if let Some(insp) = insp_area {
@@ -245,6 +252,10 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
                     lines.push(Line::from(l.to_string()));
                 }
             }
+        } else if tasks.is_empty() {
+            lines.push(blueprint_status_line(cfg, &app.store.paths.root, false));
+            lines.push(Line::from(""));
+            lines.extend(empty_tasks_hint_lines(cfg, false));
         } else {
             lines.push(Line::from(Span::styled(
                 "Select a task to inspect spec, criteria, and assigned worker.",
@@ -338,8 +349,10 @@ fn render_progress_banner(frame: &mut Frame, area: Rect, app: &AppState) {
         ),
     ]);
 
+    let bp_line = blueprint_status_line(cfg, &app.store.paths.root, true);
+
     if area.height <= 2 {
-        let lines = vec![progress_line];
+        let lines = vec![progress_line, bp_line];
         frame.render_widget(Paragraph::new(lines), area);
         return;
     }
@@ -353,7 +366,85 @@ fn render_progress_banner(frame: &mut Frame, area: Rect, app: &AppState) {
     ]);
     let block = theme::panel_block("Overall Build Progress", false, cfg);
     frame.render_widget(
-        Paragraph::new(vec![progress_line, goal_line]).block(block),
+        Paragraph::new(vec![progress_line, goal_line, bp_line]).block(block),
         area,
     );
+}
+
+/// Detect `<repo_root>/docs/BLUEPRINT.md` (with fallback to `BLUEPRINT.md`).
+pub(crate) fn detect_blueprint_path(root: &Path) -> Option<&'static str> {
+    if root.join("docs").join("BLUEPRINT.md").exists() {
+        Some("docs/BLUEPRINT.md")
+    } else if root.join("BLUEPRINT.md").exists() {
+        Some("BLUEPRINT.md")
+    } else {
+        None
+    }
+}
+
+/// Render a compact Blueprint status line shared by Pulse and Plan views.
+pub(crate) fn blueprint_status_line(
+    cfg: &theme::TuiConfig,
+    root: &Path,
+    leading_space: bool,
+) -> Line<'static> {
+    let pal = cfg.palette();
+    let g = cfg.glyphs();
+    let prefix = if leading_space { " " } else { "" };
+    match detect_blueprint_path(root) {
+        Some(rel) => Line::from(vec![
+            Span::styled(format!("{prefix}Blueprint: "), theme::muted_style_cfg(cfg)),
+            Span::styled(
+                format!("{} {rel}", g.ok),
+                Style::default().fg(pal.green).add_modifier(Modifier::BOLD),
+            ),
+        ]),
+        None => {
+            let dash = if cfg.ascii { "-" } else { "—" };
+            Line::from(vec![
+                Span::styled(format!("{prefix}Blueprint: "), theme::muted_style_cfg(cfg)),
+                Span::styled(
+                    format!("No blueprint yet {dash} run gary-brainstorm"),
+                    Style::default().fg(pal.amber),
+                ),
+            ])
+        }
+    }
+}
+
+/// Helpful onboarding lines shown when zero tasks exist yet.
+pub(crate) fn empty_tasks_hint_lines(
+    cfg: &theme::TuiConfig,
+    leading_space: bool,
+) -> Vec<Line<'static>> {
+    let pal = cfg.palette();
+    let p = if leading_space { " " } else { "" };
+    let dash = if cfg.ascii { "-" } else { "—" };
+    vec![
+        Line::from(Span::styled(
+            format!("{p}No tasks planned yet."),
+            Style::default()
+                .fg(pal.text_primary)
+                .add_modifier(Modifier::BOLD),
+        )),
+        Line::from(vec![
+            Span::styled(format!("{p}1. "), theme::muted_style_cfg(cfg)),
+            Span::styled(
+                "gary-brainstorm",
+                Style::default().fg(pal.cyan).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(format!(" {dash} shape blueprint"), theme::muted_style_cfg(cfg)),
+        ]),
+        Line::from(vec![
+            Span::styled(format!("{p}2. "), theme::muted_style_cfg(cfg)),
+            Span::styled(
+                "gary-mastermind",
+                Style::default().fg(pal.mint).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                format!(" {dash} plan tasks/waves"),
+                theme::muted_style_cfg(cfg),
+            ),
+        ]),
+    ]
 }

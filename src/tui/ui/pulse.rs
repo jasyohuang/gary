@@ -141,11 +141,23 @@ fn render_session_list(
     let list_block = theme::panel_block(&format!("Live Sessions ({pos_lbl})"), focused, cfg);
 
     if sessions.is_empty() {
-        let snail_lines: Vec<Line> = anim::empty_pulse_snail(anim::effective_tick(app.tick_count, cfg))
-            .into_iter()
-            .map(|l| Line::from(Span::styled(l, Style::default().fg(pal.cyan))))
-            .collect();
-        frame.render_widget(Paragraph::new(snail_lines).block(list_block), area);
+        let mut empty_lines: Vec<Line> =
+            anim::empty_pulse_snail(anim::effective_tick(app.tick_count, cfg))
+                .into_iter()
+                .map(|l| Line::from(Span::styled(l, Style::default().fg(pal.cyan))))
+                .collect();
+        if area.height >= 12 {
+            empty_lines.push(Line::from(""));
+        }
+        empty_lines.push(super::plan::blueprint_status_line(
+            cfg,
+            &app.store.paths.root,
+            true,
+        ));
+        if app.snapshot.tasks.is_empty() {
+            empty_lines.extend(super::plan::empty_tasks_hint_lines(cfg, true));
+        }
+        frame.render_widget(Paragraph::new(empty_lines).block(list_block), area);
         return;
     }
 
@@ -218,6 +230,23 @@ fn render_session_inspector(
         lines.push(Line::from(vec![
             Span::styled("Agents:   ", theme::muted_style_cfg(cfg)),
             Span::styled(wf.preferred_llms.join(", "), Style::default().fg(pal.cyan)),
+        ]));
+    }
+    lines.push(super::plan::blueprint_status_line(
+        cfg,
+        &app.store.paths.root,
+        false,
+    ));
+    if tasks.is_empty() {
+        let dash = if cfg.ascii { "-" } else { "—" };
+        lines.push(Line::from(vec![
+            Span::styled("Tasks:    ", theme::muted_style_cfg(cfg)),
+            Span::styled(
+                format!(
+                    "0 tasks {dash} gary-brainstorm (shape blueprint), gary-mastermind (plan tasks/waves)"
+                ),
+                Style::default().fg(pal.amber),
+            ),
         ]));
     }
     lines.push(Line::from(""));

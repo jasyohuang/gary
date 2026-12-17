@@ -43,7 +43,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
 }
 
 pub fn footer_pairs(app: &AppState) -> Vec<(&'static str, &'static str)> {
-    let mut pairs: Vec<(&'static str, &'static str)> = vec![("q", "quit")];
+    let mut pairs: Vec<(&'static str, &'static str)> = Vec::new();
     if app.inspector_focused {
         pairs.push(("Esc", "list"));
         pairs.push(("j/k", "scroll"));
@@ -87,13 +87,15 @@ pub fn footer_pairs(app: &AppState) -> Vec<(&'static str, &'static str)> {
         pairs.push(("/", "filter"));
     }
     pairs.push(("Ctrl+P", "cmd"));
+    pairs.push(("q", "quit"));
     pairs.push(("L", "log"));
     pairs.push(("?", "help"));
     pairs
 }
 
-/// Drop lower-priority middle hints from the right until the rendered width
-/// fits `max_width`, always keeping the first item (`q quit`) and last (`? help`).
+/// Drop lower-priority hints until the rendered width fits `max_width`,
+/// dropping secondary global hints (`L log`, `q quit`) and extra tab hints
+/// before primary actions, `Ctrl+P cmd`, and `? help` (which is always preserved).
 pub fn fit_footer_line(
     pairs: &[(&'static str, &'static str)],
     max_width: usize,
@@ -118,8 +120,31 @@ pub fn fit_footer_line(
         total
     };
 
-    while active.len() > 2 && measure(&active) > max_width {
-        let drop_idx = active.len() - 2; // preserve final `(? help)`
+    let is_help = |p: &(&str, &str)| p.0 == "?" && p.1 == "help";
+    let is_cmd = |p: &(&str, &str)| p.0 == "Ctrl+P" && p.1 == "cmd";
+
+    while active.len() > 1 && measure(&active) > max_width {
+        let drop_idx = if let Some(idx) = active.iter().rposition(|p| *p == ("L", "log")) {
+            idx
+        } else if let Some(idx) = active.iter().rposition(|p| *p == ("q", "quit")) {
+            idx
+        } else {
+            let non_pinned: Vec<usize> = active
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| !is_help(p) && !is_cmd(p))
+                .map(|(i, _)| i)
+                .collect();
+            if non_pinned.len() > 1 {
+                *non_pinned.last().expect("non_pinned has > 1 elements")
+            } else if let Some(&idx) = non_pinned.first() {
+                idx
+            } else if let Some(idx) = active.iter().rposition(is_cmd) {
+                idx
+            } else {
+                active.iter().rposition(|p| !is_help(p)).unwrap_or_default()
+            }
+        };
         active.remove(drop_idx);
     }
 
