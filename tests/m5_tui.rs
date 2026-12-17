@@ -443,10 +443,10 @@ fn confirm_modal_defaults_to_no_and_sticky_errors_log() {
         );
 
         // Footer keeps `? help` and fits within every target terminal width
-        for tab in [Tab::Pulse, Tab::Board, Tab::Radar, Tab::Gate] {
+        for tab in [Tab::Pulse, Tab::Board, Tab::Radar, Tab::Gate, Tab::Plan] {
             app.tab = tab;
             let pairs = footer_pairs(&app);
-            for max_w in [46usize, 60, 80, 120] {
+            for max_w in [46usize, 60, 65, 80, 120] {
                 let line = fit_footer_line(&pairs, max_w, &app.config);
                 assert!(line.width() <= max_w, "tab={tab:?} max_w={max_w} w={}", line.width());
                 let flat: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
@@ -549,5 +549,156 @@ fn radar_file_tree_expand_collapse_and_rollup() {
         app.sync_tracked_selections();
         handle_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert!(app.radar_tree_entries().iter().any(|e| e.key == "src/core/locks.rs"));
+    });
+}
+
+fn buffer_text(terminal: &Terminal<TestBackend>) -> String {
+    let buf = terminal.backend().buffer();
+    let mut text = String::new();
+    for y in 0..buf.area.height {
+        for x in 0..buf.area.width {
+            text.push_str(buf[(x, y)].symbol());
+        }
+        text.push('\n');
+    }
+    text
+}
+
+#[test]
+fn header_shows_plain_language_watch_labels() {
+    with_data_dir(|_| {
+        let repo = init_temp_repo();
+        let store = Store::init(repo.path(), StoreMode::Global).unwrap();
+        let mut app = AppState::new(store).unwrap();
+
+        // Default review mode ("hil") renders "manual", never "HIL"
+        app.snapshot.workflow_config.review_mode = "hil".into();
+        let mut wide = Terminal::new(TestBackend::new(100, 24)).unwrap();
+        wide.draw(|f| ui::draw(f, &app)).unwrap();
+        let wide_manual = buffer_text(&wide);
+        assert!(wide_manual.contains("manual"), "expected manual:\n{wide_manual}");
+        assert!(!wide_manual.contains("HIL"), "unexpected HIL:\n{wide_manual}");
+
+        // auto_watch renders "auto-watch" at >= 90 cols and "watch" at < 90 cols
+        app.snapshot.workflow_config.review_mode = "auto_watch".into();
+        wide.draw(|f| ui::draw(f, &app)).unwrap();
+        let wide_auto = buffer_text(&wide);
+        assert!(wide_auto.contains("auto-watch"), "expected auto-watch:\n{wide_auto}");
+        assert!(!wide_auto.contains("WATCH"), "unexpected WATCH:\n{wide_auto}");
+
+        let mut mid = Terminal::new(TestBackend::new(82, 24)).unwrap();
+        mid.draw(|f| ui::draw(f, &app)).unwrap();
+        let mid_watch = buffer_text(&mid);
+        let first_line = mid_watch.lines().next().unwrap_or("");
+        assert!(first_line.contains("watch"), "expected watch in header:\n{first_line}");
+        assert!(!first_line.contains("auto-watch"), "unexpected auto-watch < 90 cols:\n{first_line}");
+    });
+}
+
+#[test]
+fn narrow_footer_preserves_primary_ctrl_p_and_help_on_65_cols() {
+    with_data_dir(|_| {
+        let repo = init_temp_repo();
+        let store = Store::init(repo.path(), StoreMode::Global).unwrap();
+        let mut app = AppState::new(store).unwrap();
+
+        let expected_primary = [
+            (Tab::Pulse, "pet"),
+            (Tab::Board, "prompt"),
+            (Tab::Radar, "fold"),
+            (Tab::Gate, "merge"),
+            (Tab::Plan, "prompt"),
+        ];
+
+        for (tab, primary) in expected_primary {
+            app.tab = tab;
+            app.inspector_focused = false;
+            let pairs = footer_pairs(&app);
+            let line = fit_footer_line(&pairs, 65, &app.config);
+            assert!(line.width() <= 65, "tab={tab:?} width={}", line.width());
+            let flat: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+            assert!(flat.contains("Ctrl+P"), "missing Ctrl+P on {tab:?}: {flat:?}");
+            assert!(flat.contains("cmd"), "missing cmd on {tab:?}: {flat:?}");
+            assert!(flat.contains("? help"), "missing ? help on {tab:?}: {flat:?}");
+            assert!(flat.contains(primary), "missing primary '{primary}' on {tab:?}: {flat:?}");
+            assert!(!flat.contains("q quit"), "q quit should drop before Ctrl+P on 65 cols ({tab:?}): {flat:?}");
+        }
+
+        // Also verify order-independence if ("q", "quit") is passed first to fit_footer_line
+        let custom_pairs = vec![
+            ("q", "quit"),
+            ("s", "prompt"),
+            ("y", "brief"),
+            ("r", "rethink"),
+            ("Enter", "inspect"),
+            ("/", "filter"),
+            ("Ctrl+P", "cmd"),
+            ("L", "log"),
+            ("?", "help"),
+        ];
+        let line = fit_footer_line(&custom_pairs, 65, &app.config);
+        assert!(line.width() <= 65);
+        let flat: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(flat.contains("Ctrl+P cmd"), "missing Ctrl+P cmd: {flat:?}");
+        assert!(flat.contains("? help"), "missing ? help: {flat:?}");
+        assert!(flat.contains("s prompt"), "missing primary action: {flat:?}");
+        assert!(!flat.contains("q quit"), "q quit should drop first: {flat:?}");
+    });
+}
+
+#[test]
+fn blueprint_indicator_and_empty_task_hints_render_in_pulse_and_plan() {
+    with_data_dir(|_| {
+        let repo = init_temp_repo();
+        let store = Store::init(repo.path(), StoreMode::Global).unwrap();
+        let mut app = AppState::new(store).unwrap();
+
+        // 1. No blueprint, 0 tasks -> onboarding hint + "No blueprint yet"
+        for (w, h) in [(120u16, 40u16), (70u16, 28u16)] {
+            let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+            for tab in [Tab::Pulse, Tab::Plan] {
+                app.tab = tab;
+                terminal.draw(|f| ui::draw(f, &app)).unwrap();
+                let out = buffer_text(&terminal);
+                assert!(
+                    out.contains("No blueprint yet"),
+                    "missing no-blueprint badge on {tab:?} ({w}x{h}):\n{out}"
+                );
+                assert!(
+                    out.contains("gary-brainstorm"),
+                    "missing gary-brainstorm hint on {tab:?} ({w}x{h}):\n{out}"
+                );
+                assert!(
+                    out.contains("gary-mastermind"),
+                    "missing gary-mastermind hint on {tab:?} ({w}x{h}):\n{out}"
+                );
+            }
+        }
+
+        // 2. Fallback root BLUEPRINT.md detected
+        std::fs::write(repo.path().join("BLUEPRINT.md"), "# Blueprint\n").unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        for tab in [Tab::Pulse, Tab::Plan] {
+            app.tab = tab;
+            terminal.draw(|f| ui::draw(f, &app)).unwrap();
+            let out = buffer_text(&terminal);
+            assert!(
+                out.contains("BLUEPRINT.md") && !out.contains("docs/BLUEPRINT.md"),
+                "expected fallback BLUEPRINT.md on {tab:?}:\n{out}"
+            );
+        }
+
+        // 3. docs/BLUEPRINT.md takes precedence when present
+        std::fs::create_dir_all(repo.path().join("docs")).unwrap();
+        std::fs::write(repo.path().join("docs/BLUEPRINT.md"), "# Docs Blueprint\n").unwrap();
+        for tab in [Tab::Pulse, Tab::Plan] {
+            app.tab = tab;
+            terminal.draw(|f| ui::draw(f, &app)).unwrap();
+            let out = buffer_text(&terminal);
+            assert!(
+                out.contains("docs/BLUEPRINT.md"),
+                "expected docs/BLUEPRINT.md on {tab:?}:\n{out}"
+            );
+        }
     });
 }

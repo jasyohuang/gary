@@ -39,9 +39,13 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
     let snail = anim::snail_header_frame_cfg(app.tick_count, has_active, col_count > 0, cfg);
 
     let watch_label = if app.snapshot.workflow_config.review_mode == "auto_watch" {
-        ("WATCH", pal.magenta)
+        if area.width < 90 {
+            ("watch", pal.magenta)
+        } else {
+            ("auto-watch", pal.magenta)
+        }
     } else {
-        ("HIL", pal.mint)
+        ("manual", pal.mint)
     };
 
     let mut top_spans = vec![
