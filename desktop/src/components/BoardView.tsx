@@ -19,6 +19,9 @@ export interface BoardViewProps {
   snapshot: DesktopSnapshot;
   onFetchStarterPrompt?: (taskId: string) => Promise<StarterPromptDto>;
   onRethinkTask: (taskId: string, note: string) => Promise<void>;
+  focusedTaskId?: string | null;
+  onClearFocusedTask?: () => void;
+  onNotify?: (message: string) => void;
 }
 
 type BoardMode = "kanban" | "dag";
@@ -169,6 +172,9 @@ export function BoardView({
   snapshot,
   onFetchStarterPrompt,
   onRethinkTask,
+  focusedTaskId,
+  onClearFocusedTask,
+  onNotify,
 }: BoardViewProps) {
   const [mode, setMode] = useState<BoardMode>("kanban");
   const [searchQuery, setSearchQuery] = useState("");
@@ -283,6 +289,25 @@ export function BoardView({
     [selectedTaskId, taskMap],
   );
 
+  const lastHandledFocusRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!focusedTaskId) {
+      lastHandledFocusRef.current = null;
+      return;
+    }
+    if (lastHandledFocusRef.current === focusedTaskId) return;
+    const match = taskMap.get(focusedTaskId);
+    if (!match) return;
+    lastHandledFocusRef.current = focusedTaskId;
+    setSelectedTaskId(match.task_id);
+    setMode("kanban");
+    if (!filteredTaskIds.has(match.task_id)) {
+      setSearchQuery("");
+    }
+    onClearFocusedTask?.();
+  }, [focusedTaskId, taskMap, filteredTaskIds, onClearFocusedTask]);
+
   useEffect(() => {
     // Reset inspector sub-states when switching inspected task
     setStarterPrompt(null);
@@ -392,6 +417,7 @@ export function BoardView({
       const copied = await copyTextToClipboard(dto.prompt_text);
       if (copied) {
         setCopiedTaskId(task.task_id);
+        onNotify?.(`Copied Starter Prompt for ${task.task_id}`);
         window.setTimeout(() => {
           setCopiedTaskId((curr) => (curr === task.task_id ? null : curr));
         }, 2000);
@@ -403,7 +429,10 @@ export function BoardView({
     } catch (err) {
       const fallback = buildFallbackStarterPrompt(task, snapshot, canStartNow);
       setStarterPrompt(fallback);
-      await copyTextToClipboard(fallback.prompt_text);
+      const fallbackCopied = await copyTextToClipboard(fallback.prompt_text);
+      if (fallbackCopied) {
+        onNotify?.(`Copied fallback Starter Prompt for ${task.task_id}`);
+      }
       setStarterError(
         err instanceof Error
           ? `Fetched fallback prompt (${err.message})`
@@ -426,6 +455,7 @@ export function BoardView({
     setRethinkError(null);
     try {
       await onRethinkTask(selectedTask.task_id, trimmed);
+      onNotify?.(`Submitted Rethink for ${selectedTask.task_id}`);
       setRethinkOpen(false);
       setRethinkNote("");
     } catch (err) {

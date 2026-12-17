@@ -12,6 +12,9 @@ export interface RadarViewProps {
   onFetchGraphSlice: (target: string, depth?: number) => Promise<GraphSliceDto>;
   onToggleLock: (modulePath: string, reason?: string | null) => Promise<void>;
   onReindex: () => Promise<void>;
+  focusedFilePath?: string | null;
+  onClearFocusedFile?: () => void;
+  onNotify?: (message: string) => void;
 }
 
 type RadarFilterMode = "all" | "collisions" | "locked" | "touched";
@@ -34,6 +37,9 @@ export function RadarView({
   onFetchGraphSlice,
   onToggleLock,
   onReindex,
+  focusedFilePath,
+  onClearFocusedFile,
+  onNotify,
 }: RadarViewProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [filterMode, setFilterMode] = useState<RadarFilterMode>("all");
@@ -54,6 +60,7 @@ export function RadarView({
 
   const fetchSeqRef = useRef(0);
   const autoInitializedRef = useRef(false);
+  const lastHandledFocusRef = useRef<string | null>(null);
 
   const loadGraphSlice = useCallback(
     async (target: string, targetDepth: 1 | 2) => {
@@ -95,6 +102,37 @@ export function RadarView({
     }
   }, [snapshot.collisions, snapshot.radar_nodes, selectedTarget, depth, loadGraphSlice]);
 
+  // Deep-link focus to a specific file path
+  useEffect(() => {
+    if (!focusedFilePath) {
+      lastHandledFocusRef.current = null;
+      return;
+    }
+    if (lastHandledFocusRef.current === focusedFilePath) return;
+    lastHandledFocusRef.current = focusedFilePath;
+    autoInitializedRef.current = true;
+    setFilterMode("all");
+    setSearchQuery("");
+    setCollapsedDirs((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const next = new Set(prev);
+      for (const dirPath of prev) {
+        if (
+          dirPath &&
+          focusedFilePath !== dirPath &&
+          focusedFilePath.startsWith(`${dirPath}/`)
+        ) {
+          next.delete(dirPath);
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+    void loadGraphSlice(focusedFilePath, depth);
+    onClearFocusedFile?.();
+  }, [focusedFilePath, depth, loadGraphSlice, onClearFocusedFile]);
+
   const handleSelectTarget = useCallback(
     (target: string, requestedDepth?: number) => {
       const nextDepth: 1 | 2 = requestedDepth === 2 ? 2 : requestedDepth === 1 ? 1 : depth;
@@ -134,6 +172,9 @@ export function RadarView({
     try {
       const reasonToSend = node.lock ? null : lockReason.trim() || "Locked in RadarView";
       await onToggleLock(node.file_path, reasonToSend);
+      onNotify?.(
+        node.lock ? `Unlocked ${node.file_path}` : `Locked ${node.file_path}`,
+      );
     } catch (err) {
       setLockError(err instanceof Error ? err.message : "Failed to toggle module lock.");
     } finally {
@@ -146,6 +187,7 @@ export function RadarView({
     setReindexError(null);
     try {
       await onReindex();
+      onNotify?.("CodeGraph reindexed");
       if (selectedTarget) {
         void loadGraphSlice(selectedTarget, depth);
       }
