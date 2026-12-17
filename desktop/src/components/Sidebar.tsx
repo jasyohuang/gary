@@ -1,4 +1,5 @@
 import type { DesktopSnapshot } from "../types/gary";
+import { AlertIcon, BookOpenIcon } from "./Icons";
 
 export type DesktopTab = "pulse" | "board" | "radar" | "gate" | "plan";
 
@@ -115,37 +116,55 @@ export function Sidebar({ activeTab, onSelectTab, snapshot }: SidebarProps) {
         </ul>
       </nav>
 
-      <div className="gary-sidebar-counts" aria-label="Task telemetry counts">
-        <div className="gary-count-chip">
-          <span className="gary-count-label">In Progress</span>
-          <span className="gary-count-value">{inProgressCount}</span>
-        </div>
-        <div className="gary-count-chip">
-          <span className="gary-count-label">Review</span>
-          <span
-            className={`gary-count-value ${reviewCount > 0 ? "gary-count-value--warn" : ""}`}
+      <div
+        className="gary-sidebar-footer"
+        style={{ display: "flex", flexDirection: "column", gap: 8 }}
+      >
+        {snapshot.blueprint_path ? (
+          <button
+            type="button"
+            className="gary-mastermind-pill"
+            style={{
+              cursor: "pointer",
+              borderColor: "var(--gary-accent-border)",
+              background: "var(--gary-accent-soft)",
+            }}
+            title={`Open ${snapshot.blueprint_path} in Plan view`}
+            onClick={() => onSelectTab("plan")}
           >
-            {reviewCount}
-          </span>
-        </div>
-        <div className="gary-count-chip">
-          <span className="gary-count-label">Collisions</span>
-          <span
-            className={`gary-count-value ${collisionCount > 0 ? "gary-count-value--alert" : ""}`}
-          >
-            {collisionCount}
-          </span>
-        </div>
-      </div>
+            <span
+              style={{
+                color: "var(--gary-accent)",
+                display: "inline-flex",
+                flexShrink: 0,
+              }}
+            >
+              <BookOpenIcon />
+            </span>
+            <span className="gary-mastermind-pill-body">
+              <span className="gary-mastermind-pill-title">Blueprint ready</span>
+              <span className="gary-mastermind-pill-sub">
+                {snapshot.blueprint_path}
+              </span>
+            </span>
+          </button>
+        ) : null}
 
-      <div className="gary-sidebar-footer">
         {pendingTakeover ? (
           <button
             type="button"
             className="gary-mastermind-pill gary-mastermind-pill--takeover"
             onClick={() => onSelectTab("pulse")}
           >
-            <span className="gary-status-dot gary-status-dot--warn" aria-hidden="true" />
+            <span
+              style={{
+                color: "var(--gary-warn)",
+                display: "inline-flex",
+                flexShrink: 0,
+              }}
+            >
+              <AlertIcon />
+            </span>
             <span className="gary-mastermind-pill-body">
               <span className="gary-mastermind-pill-title">Overtake Pending</span>
               <span className="gary-mastermind-pill-sub">

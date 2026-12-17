@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { DesktopSnapshot } from "../types/gary";
+import { MoonIcon, RefreshIcon, SettingsIcon, SunIcon } from "./Icons";
 import { ProjectSwitcher } from "./ProjectSwitcher";
 
 export interface HeaderProps {
@@ -11,6 +12,8 @@ export interface HeaderProps {
   onOpenSettings: () => void;
   onOpenRadar?: () => void;
   reindexing?: boolean;
+  onInitProject?: (repoPath: string, mode?: "global" | "local") => Promise<unknown>;
+  onNotify?: (message: string) => void;
 }
 
 export function Header({
@@ -22,6 +25,8 @@ export function Header({
   onOpenSettings,
   onOpenRadar,
   reindexing,
+  onInitProject,
+  onNotify,
 }: HeaderProps) {
   const [internalReindexing, setInternalReindexing] = useState(false);
   const isReindexing = reindexing ?? internalReindexing;
@@ -30,12 +35,14 @@ export function Header({
   const hasRedCollision = snapshot.collisions.some((c) => c.severity === "red");
   const collisionTone =
     collisionCount === 0 ? "clear" : hasRedCollision ? "red" : "amber";
+  const themeTooltip = `Switch to ${theme === "dark" ? "light" : "dark"} theme`;
 
   async function handleReindex() {
     if (isReindexing) return;
     try {
       setInternalReindexing(true);
       await onReindexGraph();
+      onNotify?.("CodeGraph re-indexed");
     } finally {
       setInternalReindexing(false);
     }
@@ -43,13 +50,16 @@ export function Header({
 
   return (
     <header className="gary-header">
-      <div className="gary-header-left">
+      <div className="gary-header-left" style={{ flexWrap: "nowrap", minWidth: 0 }}>
         <ProjectSwitcher
           projects={snapshot.projects}
           activeRepoRoot={snapshot.repo_root}
           activeProjectName={snapshot.project_name}
           activeStoreMode={snapshot.store_mode}
+          activeRepoHash={snapshot.repo_hash}
           onSelectProject={onSelectProject}
+          onInitProject={onInitProject}
+          onNotify={onNotify}
         />
 
         <span
@@ -58,19 +68,16 @@ export function Header({
         >
           {snapshot.store_mode}
         </span>
-
-        <span className="gary-repo-hash" title={`Repository hash: ${snapshot.repo_hash}`}>
-          #{snapshot.repo_hash.slice(0, 8)}
-        </span>
       </div>
 
-      <div className="gary-header-right">
+      <div className="gary-header-right" style={{ flexWrap: "nowrap", flexShrink: 0 }}>
         {onOpenRadar ? (
           <button
             type="button"
             className={`gary-collision-pill gary-collision-pill--${collisionTone}`}
             onClick={onOpenRadar}
             aria-label={`${collisionCount} active file collisions. Open Radar view.`}
+            title="Inspect CodeGraph collisions in Radar"
           >
             <span className="gary-collision-dot" aria-hidden="true" />
             <span>
@@ -97,33 +104,34 @@ export function Header({
           className="gary-btn gary-btn--secondary"
           aria-busy={isReindexing}
           disabled={isReindexing}
+          title="Re-index CodeGraph symbols and collision radar"
           onClick={() => void handleReindex()}
         >
-          <span className={isReindexing ? "gary-spin" : ""} aria-hidden="true">
-            ↻
-          </span>
-          <span>{isReindexing ? "Indexing…" : "Re-index Graph"}</span>
+          <RefreshIcon className={isReindexing ? "gary-spin" : undefined} />
+          <span>{isReindexing ? "Indexing…" : "Re-index"}</span>
         </button>
 
         <button
           type="button"
-          className="gary-btn gary-btn--ghost"
+          className="gary-btn gary-btn--icon"
           aria-pressed={theme === "dark"}
-          aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
+          aria-label={themeTooltip}
+          title={themeTooltip}
+          style={{ width: 30, height: 30, padding: 0 }}
           onClick={onToggleTheme}
         >
-          <span aria-hidden="true">{theme === "dark" ? "☀️" : "🌙"}</span>
-          <span>{theme === "dark" ? "Light" : "Dark"}</span>
+          {theme === "dark" ? <SunIcon /> : <MoonIcon />}
         </button>
 
         <button
           type="button"
-          className="gary-btn gary-btn--secondary"
+          className="gary-btn gary-btn--icon"
           aria-label="Open workflow settings"
+          title="Workflow Settings"
+          style={{ width: 30, height: 30, padding: 0 }}
           onClick={onOpenSettings}
         >
-          <span aria-hidden="true">⚙</span>
-          <span>Settings</span>
+          <SettingsIcon />
         </button>
       </div>
     </header>

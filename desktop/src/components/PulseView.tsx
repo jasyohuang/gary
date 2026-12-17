@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   DesktopSnapshot,
   PetDto,
@@ -7,6 +7,14 @@ import type {
   TaskDto,
 } from "../types/gary";
 import { GaryPet } from "./GaryPet";
+import {
+  AlertIcon,
+  ArrowRightIcon,
+  BookOpenIcon,
+  CheckIcon,
+  CopyIcon,
+  SparklesIcon,
+} from "./Icons";
 import type { DesktopTab } from "./Sidebar";
 
 export interface PulseViewProps {
@@ -17,6 +25,43 @@ export interface PulseViewProps {
   onApproveTakeover: (requestId: number) => void | Promise<TakeoverRequestDto | void>;
   onDenyTakeover: (requestId: number) => void | Promise<TakeoverRequestDto | void>;
   onNavigateTab?: (tab: DesktopTab) => void;
+  hideInlineTakeoverBanner?: boolean;
+  onInspectTask?: (taskId: string, preferredTab?: "board" | "gate") => void;
+  onInspectFile?: (filePath: string) => void;
+  onNotify?: (message: string) => void;
+}
+
+interface DirtyTouchItem {
+  label: string;
+  filePath: string;
+}
+
+async function copyPromptToClipboard(text: string): Promise<boolean> {
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fallback below
+    }
+  }
+  if (typeof document !== "undefined") {
+    try {
+      const textarea = document.createElement("textarea");
+      textarea.value = text;
+      textarea.setAttribute("readonly", "true");
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      document.body.appendChild(textarea);
+      textarea.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(textarea);
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 function formatRelativeTime(timestampMs: number, referenceMs: number): string {
@@ -42,15 +87,18 @@ function getDirtyTouches(
   session: SessionDto,
   task: TaskDto | undefined,
   snapshot: DesktopSnapshot,
-): string[] {
-  const dirty = new Set<string>();
+): DirtyTouchItem[] {
+  const byLabel = new Map<string, DirtyTouchItem>();
   if (task) {
     for (const mod of task.modules) {
-      dirty.add(mod);
+      byLabel.set(mod, { label: mod, filePath: mod });
     }
     for (const node of snapshot.radar_nodes) {
       if (node.touching_tasks.includes(task.task_id)) {
-        dirty.add(node.file_path);
+        byLabel.set(node.file_path, {
+          label: node.file_path,
+          filePath: node.file_path,
+        });
       }
     }
   }
@@ -59,10 +107,11 @@ function getDirtyTouches(
       lock.owner_session_id === session.session_id ||
       (task && lock.task_id === task.task_id)
     ) {
-      dirty.add(`${lock.module_path} (locked)`);
+      const label = `${lock.module_path} (locked)`;
+      byLabel.set(label, { label, filePath: lock.module_path });
     }
   }
-  return Array.from(dirty);
+  return Array.from(byLabel.values());
 }
 
 export function PulseView({
@@ -73,11 +122,27 @@ export function PulseView({
   onApproveTakeover,
   onDenyTakeover,
   onNavigateTab,
+  hideInlineTakeoverBanner = false,
+  onInspectTask,
+  onInspectFile,
+  onNotify,
 }: PulseViewProps) {
   const [takeoverBusy, setTakeoverBusy] = useState<"approve" | "deny" | null>(
     null,
   );
   const [showAllSessions, setShowAllSessions] = useState(false);
+  const [copiedPrompt, setCopiedPrompt] = useState<"brainstorm" | "mastermind" | null>(
+    null,
+  );
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const taskMap = new Map<string, TaskDto>(
     snapshot.tasks.map((t) => [t.task_id, t]),
@@ -86,6 +151,9 @@ export function PulseView({
   const aliveSessions = snapshot.sessions.filter((s) => s.is_alive);
   const liveMasterminds = aliveSessions.filter((s) => s.role === "mastermind");
   const liveWorkers = aliveSessions.filter((s) => s.role === "worker");
+  const busyWorkers = liveWorkers.filter(
+    (s) => s.status === "working" || s.status === "coding" || s.status === "testing",
+  );
 
   const readyCount = getCount(snapshot, "ready");
   const inProgressCount = getCount(snapshot, "in_progress");
@@ -126,9 +194,38 @@ export function PulseView({
     }
   }
 
+  async function handleCopyOnboardingPrompt(kind: "brainstorm" | "mastermind") {
+    const prompt =
+      kind === "brainstorm"
+        ? `Follow the \`gary-brainstorm\` skill for repository \`${snapshot.repo_root}\`. Interview me about goals, architecture, and constraints, then write the blueprint to \`docs/BLUEPRINT.md\`.`
+        : `Follow the \`gary-mastermind\` skill for repository \`${snapshot.repo_root}\`${
+            snapshot.blueprint_path
+              ? ` using blueprint \`${snapshot.blueprint_path}\``
+              : ""
+          }. Register a mastermind session, plan tasks and module locks with \`gary/plan_tasks\`, and return worker starter prompts.`;
+
+    const ok = await copyPromptToClipboard(prompt);
+    if (ok) {
+      setCopiedPrompt(kind);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedPrompt(null);
+      }, 2000);
+      onNotify?.(
+        kind === "brainstorm"
+          ? "Copied gary-brainstorm prompt"
+          : "Copied gary-mastermind prompt",
+      );
+    } else {
+      onNotify?.("Could not access clipboard");
+    }
+  }
+
   return (
     <div className="gary-pulse-view">
-      {pendingTakeover ? (
+      {pendingTakeover && !hideInlineTakeoverBanner ? (
         <section
           className="gary-takeover-banner"
           role="region"
@@ -136,7 +233,15 @@ export function PulseView({
         >
           <div className="gary-takeover-banner-content">
             <div className="gary-takeover-banner-title">
-              <span aria-hidden="true">⚠️</span>
+              <span
+                style={{
+                  color: "var(--gary-warn)",
+                  display: "inline-flex",
+                  alignItems: "center",
+                }}
+              >
+                <AlertIcon />
+              </span>
               <strong>Mastermind Takeover Requested</strong>
               <span className="gary-pill gary-pill--warn">
                 #{pendingTakeover.request_id}
@@ -186,6 +291,108 @@ export function PulseView({
         </section>
       ) : null}
 
+      {snapshot.tasks.length === 0 ? (
+        <section
+          className="gary-panel gary-onboarding-card"
+          aria-labelledby="onboarding-heading"
+          style={{
+            borderColor: "var(--gary-accent-border)",
+            background:
+              "linear-gradient(135deg, var(--gary-accent-soft), var(--gary-surface) 55%)",
+            display: "flex",
+            flexDirection: "column",
+            gap: 12,
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              alignItems: "flex-start",
+              justifyContent: "space-between",
+              gap: 12,
+              flexWrap: "wrap",
+            }}
+          >
+            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span
+                  style={{
+                    color: "var(--gary-accent)",
+                    display: "inline-flex",
+                    alignItems: "center",
+                  }}
+                >
+                  <SparklesIcon />
+                </span>
+                <h2 id="onboarding-heading" className="gary-panel-title">
+                  Welcome to {snapshot.project_name}
+                </h2>
+                <span className="gary-badge gary-badge--info">0 tasks</span>
+              </div>
+              <p className="gary-panel-subtitle">
+                No tasks are planned yet. Shape your architecture with{" "}
+                <code className="gary-code-inline">gary-brainstorm</code>, then
+                launch a <code className="gary-code-inline">gary-mastermind</code>{" "}
+                session to plan waves, locks, and worker prompts.
+              </p>
+            </div>
+
+            {snapshot.blueprint_path ? (
+              <button
+                type="button"
+                className="gary-badge gary-badge--live"
+                style={{ cursor: onNavigateTab ? "pointer" : "default" }}
+                onClick={onNavigateTab ? () => onNavigateTab("plan") : undefined}
+                title="View blueprint in Plan tab"
+              >
+                <BookOpenIcon size={13} />
+                <span>Blueprint ready: {snapshot.blueprint_path}</span>
+              </button>
+            ) : (
+              <span className="gary-badge gary-badge--warn">
+                <BookOpenIcon size={13} />
+                <span>No blueprint yet (docs/BLUEPRINT.md)</span>
+              </span>
+            )}
+          </div>
+
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              flexWrap: "wrap",
+            }}
+          >
+            <button
+              type="button"
+              className="gary-btn gary-btn--secondary"
+              onClick={() => void handleCopyOnboardingPrompt("brainstorm")}
+            >
+              {copiedPrompt === "brainstorm" ? <CheckIcon /> : <CopyIcon />}
+              <span>
+                {copiedPrompt === "brainstorm"
+                  ? "Copied gary-brainstorm Prompt"
+                  : "Copy gary-brainstorm Prompt"}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className="gary-btn gary-btn--primary"
+              onClick={() => void handleCopyOnboardingPrompt("mastermind")}
+            >
+              {copiedPrompt === "mastermind" ? <CheckIcon /> : <CopyIcon />}
+              <span>
+                {copiedPrompt === "mastermind"
+                  ? "Copied gary-mastermind Prompt"
+                  : "Copy gary-mastermind Prompt"}
+              </span>
+            </button>
+          </div>
+        </section>
+      ) : null}
+
       {/* Live ATC Topology Strip */}
       <section
         className="gary-atc-strip"
@@ -214,7 +421,7 @@ export function PulseView({
         </div>
 
         <div className="gary-atc-arrow" aria-hidden="true">
-          ──▶
+          <ArrowRightIcon />
         </div>
 
         <div
@@ -223,10 +430,12 @@ export function PulseView({
         >
           <div className="gary-atc-node-head">
             <span className="gary-atc-kicker">WORKERS</span>
-            <span className="gary-atc-count-badge">{liveWorkers.length} live</span>
+            <span className="gary-atc-count-badge">
+              {liveWorkers.length} live · {busyWorkers.length} busy
+            </span>
           </div>
           <div className="gary-atc-node-metric">
-            {inProgressCount} active · {readyCount} ready
+            {inProgressCount} in progress · {readyCount} ready
           </div>
           <div className="gary-atc-node-sub">
             {snapshot.locks.length} active lock
@@ -236,7 +445,7 @@ export function PulseView({
         </div>
 
         <div className="gary-atc-arrow" aria-hidden="true">
-          ──▶
+          <ArrowRightIcon />
         </div>
 
         <div
@@ -363,10 +572,35 @@ export function PulseView({
                     <div className="gary-session-task-row">
                       <span className="gary-session-field-label">Task:</span>
                       {session.current_task_id ? (
-                        <span className="gary-session-task-pill">
-                          <strong>{session.current_task_id}</strong>
-                          {task ? ` — ${task.title}` : ""}
-                        </span>
+                        onInspectTask ? (
+                          <button
+                            type="button"
+                            className="gary-session-task-pill"
+                            style={{
+                              cursor: "pointer",
+                              font: "inherit",
+                              color: "inherit",
+                              textAlign: "left",
+                            }}
+                            title={`Inspect ${session.current_task_id} in ${
+                              task?.status === "review" ? "Gate" : "Board"
+                            }`}
+                            onClick={() =>
+                              onInspectTask(
+                                session.current_task_id!,
+                                task?.status === "review" ? "gate" : "board",
+                              )
+                            }
+                          >
+                            <strong>{session.current_task_id}</strong>
+                            {task ? ` — ${task.title}` : ""}
+                          </button>
+                        ) : (
+                          <span className="gary-session-task-pill">
+                            <strong>{session.current_task_id}</strong>
+                            {task ? ` — ${task.title}` : ""}
+                          </span>
+                        )
                       ) : (
                         <span className="gary-muted">Unassigned</span>
                       )}
@@ -379,8 +613,20 @@ export function PulseView({
                       {dirtyTouches.length > 0 ? (
                         <ul className="gary-touch-list">
                           {dirtyTouches.map((touch) => (
-                            <li key={touch} className="gary-touch-chip">
-                              {touch}
+                            <li key={touch.label}>
+                              {onInspectFile ? (
+                                <button
+                                  type="button"
+                                  className="gary-touch-chip"
+                                  style={{ cursor: "pointer" }}
+                                  title={`Inspect ${touch.filePath} in Radar`}
+                                  onClick={() => onInspectFile(touch.filePath)}
+                                >
+                                  {touch.label}
+                                </button>
+                              ) : (
+                                <span className="gary-touch-chip">{touch.label}</span>
+                              )}
                             </li>
                           ))}
                         </ul>
@@ -399,7 +645,8 @@ export function PulseView({
         <div className="gary-pulse-aside">
           <GaryPet
             pet={snapshot.pet}
-            activeWorkersCount={liveWorkers.length}
+            activeWorkersCount={busyWorkers.length}
+            liveWorkersCount={liveWorkers.length}
             inReviewCount={reviewCount}
             onFeed={onFeedGary}
             onPat={onPatGary}
