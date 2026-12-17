@@ -79,6 +79,25 @@ Pre-built release binaries are currently unsigned. If your OS shows a security p
 
 </details>
 
+### 3. Updating G.A.R.Y.
+
+Keep your CLI, AI skills, and Desktop App up to date from [GitHub Releases](https://github.com/jasyohuang/gary/releases):
+
+```sh
+# Check if a newer release is available without modifying anything
+gary update --check
+
+# Download the latest release, verify SHA256SUMS.txt, swap the binary, and refresh skills
+gary update
+
+# Install or pin a specific release tag
+gary update --version v1.1.0
+```
+
+In the **Desktop App**, G.A.R.Y. checks GitHub Releases automatically on launch:
+- When a newer version is published, a **`vX.Y.Z available`** pill appears in the top header (or press `⌘K` / `Ctrl+K` → **Check for Updates** anytime).
+- From the update modal you can **download the latest Desktop installer** (`.dmg`, `.AppImage`/`.deb`, `.msi`/`-setup.exe`) or **upgrade your installed `gary` CLI & AI skills in one click**.
+
 ---
 
 ## How G.A.R.Y. Works: The 3-Stage Idea-to-Code Pipeline

@@ -17,6 +17,7 @@ import { PulseView } from "./components/PulseView";
 import { RadarView } from "./components/RadarView";
 import { SettingsModal } from "./components/SettingsModal";
 import { Sidebar, type DesktopTab } from "./components/Sidebar";
+import { UpdateModal } from "./components/UpdateModal";
 import { useGary } from "./hooks/useGary";
 import type { DesktopSnapshot, StoreMode } from "./types/gary";
 
@@ -173,11 +174,19 @@ export function App() {
     getStarterPrompt,
     approveTakeover,
     denyTakeover,
+    updateInfo,
+    checkingUpdate,
+    updatingCli,
+    checkForUpdates,
+    openExternalUrl,
+    updateGaryCli,
   } = useGary();
 
   const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
   const [activeTab, setActiveTab] = useState<DesktopTab>("pulse");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [updateInitialError, setUpdateInitialError] = useState<string | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [commandQuery, setCommandQuery] = useState("");
   const [commandActiveIndex, setCommandActiveIndex] = useState(0);
@@ -367,6 +376,11 @@ export function App() {
           setSettingsOpen(false);
           return;
         }
+        if (updateModalOpen) {
+          event.preventDefault();
+          setUpdateModalOpen(false);
+          return;
+        }
         if (error && !isEditableElement(event.target)) {
           clearError();
           return;
@@ -383,6 +397,7 @@ export function App() {
         event.altKey ||
         commandPaletteOpen ||
         settingsOpen ||
+        updateModalOpen ||
         isEditableElement(event.target)
       ) {
         return;
@@ -411,6 +426,7 @@ export function App() {
   }, [
     commandPaletteOpen,
     settingsOpen,
+    updateModalOpen,
     error,
     toastMessage,
     clearError,
@@ -507,6 +523,28 @@ export function App() {
         subtitle: "Configure review mode, merge policy & worker parallelism",
         keywords: "settings workflow config preferences policy",
         perform: () => setSettingsOpen(true),
+      },
+      {
+        id: "gary-check-updates",
+        category: "Gary",
+        title: "Check for Updates",
+        subtitle: "Check GitHub Releases for newer G.A.R.Y. CLI & Desktop versions",
+        keywords: "update upgrade release version github download cli",
+        perform: async () => {
+          setUpdateInitialError(null);
+          try {
+            const info = await checkForUpdates({ silent: false });
+            if (info?.update_available) {
+              setUpdateModalOpen(true);
+            } else if (info) {
+              notify(`G.A.R.Y. v${info.current_version} is up to date`);
+            }
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            setUpdateInitialError(msg);
+            setUpdateModalOpen(true);
+          }
+        },
       },
     ];
 
@@ -615,6 +653,7 @@ export function App() {
     selectProject,
     notify,
     handleTakeoverAction,
+    checkForUpdates,
   ]);
 
   const filteredCommands = useMemo(() => {
@@ -821,6 +860,11 @@ export function App() {
               }}
               onOpenSettings={() => setSettingsOpen(true)}
               onOpenRadar={() => setActiveTab("radar")}
+              updateInfo={updateInfo}
+              onOpenUpdate={() => {
+                setUpdateInitialError(null);
+                setUpdateModalOpen(true);
+              }}
             />
 
             {snapshot.pending_takeover ? (
@@ -1019,6 +1063,22 @@ export function App() {
               return updated;
             }}
             onClose={() => setSettingsOpen(false)}
+          />
+
+          <UpdateModal
+            open={updateModalOpen}
+            updateInfo={updateInfo}
+            checking={checkingUpdate}
+            updatingCli={updatingCli}
+            initialError={updateInitialError}
+            onCheckAgain={() => checkForUpdates({ silent: false })}
+            onOpenUrl={openExternalUrl}
+            onUpdateCli={updateGaryCli}
+            onNotify={notify}
+            onClose={() => {
+              setUpdateModalOpen(false);
+              setUpdateInitialError(null);
+            }}
           />
 
           {commandPaletteOpen ? (

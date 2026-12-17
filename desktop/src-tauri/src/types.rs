@@ -577,3 +577,45 @@ pub struct DesktopSnapshot {
     pub pending_takeover: Option<TakeoverRequestDto>,
     pub projects: Vec<ProjectEntryDto>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UpdateCheckDto {
+    pub current_version: String,
+    pub latest_version: String,
+    pub latest_tag: String,
+    pub update_available: bool,
+    pub release_url: String,
+    pub release_notes: String,
+    pub published_at: Option<String>,
+    pub cli_asset_name: Option<String>,
+    pub desktop_asset_name: Option<String>,
+    pub desktop_download_url: Option<String>,
+}
+
+impl From<gary::core::update::UpdateCheck> for UpdateCheckDto {
+    fn from(c: gary::core::update::UpdateCheck) -> Self {
+        Self {
+            current_version: c.current_version,
+            latest_version: c.latest_version,
+            latest_tag: c.latest_tag,
+            update_available: c.update_available,
+            release_url: c.release_url,
+            release_notes: c.release_notes,
+            published_at: c.published_at,
+            cli_asset_name: c.cli_asset_name,
+            desktop_asset_name: c.desktop_asset_name,
+            desktop_download_url: c.desktop_download_url,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CliUpdateResultDto {
+    pub previous_version: String,
+    pub new_version: String,
+    pub installed_path: String,
+    pub sha256_verified: bool,
+    pub already_up_to_date: bool,
+    pub skills_refreshed: bool,
+    pub note: Option<String>,
+}

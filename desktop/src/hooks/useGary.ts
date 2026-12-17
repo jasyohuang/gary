@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  CliUpdateResultDto,
   DesktopSnapshot,
   DiffPayloadDto,
   GraphSliceDto,
@@ -9,6 +10,7 @@ import type {
   StarterPromptDto,
   TakeoverRequestDto,
   TaskDto,
+  UpdateCheckDto,
   WorkflowConfigDto,
 } from "../types/gary";
 
@@ -298,6 +300,12 @@ export interface UseGaryResult {
   getStarterPrompt: (taskId: string) => Promise<StarterPromptDto>;
   approveTakeover: (requestId: number) => Promise<TakeoverRequestDto>;
   denyTakeover: (requestId: number) => Promise<TakeoverRequestDto>;
+  updateInfo: UpdateCheckDto | null;
+  checkingUpdate: boolean;
+  updatingCli: boolean;
+  checkForUpdates: (options?: { silent?: boolean }) => Promise<UpdateCheckDto | null>;
+  openExternalUrl: (url: string) => Promise<void>;
+  updateGaryCli: () => Promise<CliUpdateResultDto>;
 }
 
 export function useGary(): UseGaryResult {
@@ -307,6 +315,9 @@ export function useGary(): UseGaryResult {
   );
   const [loading, setLoading] = useState<boolean>(tauriAvailable);
   const [error, setError] = useState<string | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckDto | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
+  const [updatingCli, setUpdatingCli] = useState<boolean>(false);
 
   const snapshotRef = useRef<DesktopSnapshot | null>(snapshot);
   snapshotRef.current = snapshot;
@@ -820,6 +831,84 @@ export function useGary(): UseGaryResult {
     [tauriAvailable, runIpc, updateMockSnapshot],
   );
 
+  const checkForUpdates = useCallback(
+    async (options?: { silent?: boolean }): Promise<UpdateCheckDto | null> => {
+      const silent = options?.silent ?? false;
+      if (!tauriAvailable) {
+        const mock: UpdateCheckDto = {
+          current_version: "1.0.0",
+          latest_version: "1.0.0",
+          latest_tag: "v1.0.0",
+          update_available: false,
+          release_url: "https://github.com/jasyohuang/gary/releases",
+          release_notes: "Running in browser preview mode.",
+          published_at: null,
+          cli_asset_name: null,
+          desktop_asset_name: null,
+          desktop_download_url: null,
+        };
+        setUpdateInfo(mock);
+        return mock;
+      }
+
+      setCheckingUpdate(true);
+      try {
+        const info = await invoke<UpdateCheckDto>("check_for_updates");
+        setUpdateInfo(info);
+        return info;
+      } catch (err) {
+        if (silent) {
+          return null;
+        }
+        throw err instanceof Error ? err : new Error(String(err));
+      } finally {
+        setCheckingUpdate(false);
+      }
+    },
+    [tauriAvailable],
+  );
+
+  const openExternalUrl = useCallback(
+    async (url: string): Promise<void> => {
+      if (!tauriAvailable) {
+        if (typeof window !== "undefined") {
+          window.open(url, "_blank", "noopener,noreferrer");
+        }
+        return;
+      }
+      await runIpc(() => invoke<void>("open_external_url", { url }));
+    },
+    [tauriAvailable, runIpc],
+  );
+
+  const updateGaryCli = useCallback(async (): Promise<CliUpdateResultDto> => {
+    if (!tauriAvailable) {
+      return {
+        previous_version: "1.0.0",
+        new_version: "1.0.0",
+        installed_path: "~/.local/bin/gary",
+        sha256_verified: true,
+        already_up_to_date: true,
+        skills_refreshed: false,
+        note: "CLI self-update runs in the desktop Tauri runtime or via `gary update`.",
+      };
+    }
+
+    setUpdatingCli(true);
+    try {
+      return await invoke<CliUpdateResultDto>("update_gary_cli");
+    } catch (err) {
+      throw err instanceof Error ? err : new Error(String(err));
+    } finally {
+      setUpdatingCli(false);
+    }
+  }, [tauriAvailable]);
+
+  useEffect(() => {
+    if (!tauriAvailable) return;
+    void checkForUpdates({ silent: true });
+  }, [tauriAvailable, checkForUpdates]);
+
   return {
     snapshot,
     loading,
@@ -841,5 +930,11 @@ export function useGary(): UseGaryResult {
     getStarterPrompt,
     approveTakeover,
     denyTakeover,
+    updateInfo,
+    checkingUpdate,
+    updatingCli,
+    checkForUpdates,
+    openExternalUrl,
+    updateGaryCli,
   };
 }

@@ -2,6 +2,14 @@
 
 All notable changes to **G.A.R.Y.** (*Get Agents Ready for You*) are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **CLI Release Self-Updater (`gary update`):**
+  - Queries published GitHub Releases (`--check`, `--version <TAG>`, `--force`, `--no-setup`, `--json`, `--repo-slug`), downloads platform archives, verifies integrity against `SHA256SUMS.txt`, atomically swaps the installed binary on Unix and Windows, and runs `gary setup` so AI CLI skills stay synchronized.
+- **Desktop App Update Checker & Modal:**
+  - Silently checks GitHub Releases on startup, surfaces a header `vX.Y.Z available` pill and Command Palette **Check for Updates** action, and opens an Update Modal with release notes, direct Desktop installer download links, and one-click `gary` CLI & skills updates.
+
 ## [1.0.0] - 2026-12-16
 
 First major release introducing the complete **3-Stage Idea-to-Code Pipeline** (`gary-brainstorm` -> `gary-mastermind` -> `gary-worker`), cross-platform Windows/macOS/Linux support, and newcomer-focused release tutorials.

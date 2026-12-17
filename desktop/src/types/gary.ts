@@ -289,3 +289,26 @@ export interface DesktopSnapshot {
   pending_takeover: TakeoverRequestDto | null;
   projects: ProjectEntryDto[];
 }
+
+export interface UpdateCheckDto {
+  current_version: string;
+  latest_version: string;
+  latest_tag: string;
+  update_available: boolean;
+  release_url: string;
+  release_notes: string;
+  published_at: string | null;
+  cli_asset_name: string | null;
+  desktop_asset_name: string | null;
+  desktop_download_url: string | null;
+}
+
+export interface CliUpdateResultDto {
+  previous_version: string;
+  new_version: string;
+  installed_path: string;
+  sha256_verified: boolean;
+  already_up_to_date: boolean;
+  skills_refreshed: boolean;
+  note: string | null;
+}

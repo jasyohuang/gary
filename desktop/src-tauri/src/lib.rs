@@ -30,6 +30,9 @@ pub fn run() {
             commands::get_starter_prompt,
             commands::approve_takeover,
             commands::deny_takeover,
+            commands::check_for_updates,
+            commands::open_external_url,
+            commands::update_gary_cli,
         ])
         .run(tauri::generate_context!())
         .expect("error while running G.A.R.Y. desktop application");

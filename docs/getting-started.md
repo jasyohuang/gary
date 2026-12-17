@@ -88,6 +88,24 @@ To remove the installed binary later:
 gary install --uninstall
 ```
 
+### Updating G.A.R.Y.
+
+Once installed, you can upgrade `gary` in-place directly from [GitHub Releases](https://github.com/jasyohuang/gary/releases):
+
+```sh
+# Check for a newer release without making changes
+gary update --check
+
+# Download the matching archive, verify SHA256SUMS.txt, replace `gary`, and run `gary setup`
+gary update
+
+# Install or roll back to a specific tag
+gary update --version v1.1.0
+```
+
+- After updating, **restart any open AI CLI or IDE** so it reloads the updated `gary mcp` binary.
+- In the **Desktop App**, G.A.R.Y. silently checks GitHub Releases on launch and displays a **`vX.Y.Z available`** badge in the header (or use `⌘K` / `Ctrl+K` → **Check for Updates**). The update dialog lets you download the new Desktop installer directly or update your `gary` CLI & skills in-place.
+
 *(Contributors who want to compile from source can see the developer setup in [CONTRIBUTING.md](../CONTRIBUTING.md).)*
 
 ---

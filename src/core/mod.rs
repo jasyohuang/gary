@@ -9,3 +9,4 @@ pub mod pet;
 pub mod plan;
 pub mod sessions;
 pub mod tasks;
+pub mod update;

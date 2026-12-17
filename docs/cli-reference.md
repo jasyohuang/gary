@@ -186,6 +186,23 @@ Install (atomically copy) the running `gary` executable onto the machine so it c
 
 ---
 
+### `gary update`
+
+Check GitHub Releases for a newer version of G.A.R.Y., verify `SHA256SUMS.txt`, extract and atomically replace the running `gary` binary, and run `gary setup` to keep AI CLI skills synchronized.
+
+| Flag | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--check` | `bool` | `false` | Query GitHub Releases and report version availability without downloading or modifying any files. |
+| `--version <TAG>` | `Option<String>` | `None` (latest) | Install or pin a specific release tag (e.g., `v1.1.0` or `1.1.0`). |
+| `--force` | `bool` | `false` | Re-download and reinstall even if already on the target version. |
+| `--no-setup` | `bool` | `false` | Skip running `gary setup` after replacing the binary. |
+| `--json` | `bool` | `false` | Emit machine-readable JSON output for checks and updates. |
+| `--repo-slug <OWNER/REPO>` | `Option<String>` | `jasyohuang/gary` | Override the GitHub repository slug (`GARY_UPDATE_REPO` env var also supported). |
+
+Environment overrides: `GARY_UPDATE_REPO` overrides the GitHub repo slug and `GITHUB_TOKEN` attaches Bearer auth to raise GitHub API rate limits.
+
+---
+
 ### `gary watch`
 
 Zero-token polling listener waiting for worker submissions, failures, orphaned tasks, or completions. Runs a liveness sweep (`liveness::sweep`) every 2 seconds while polling.

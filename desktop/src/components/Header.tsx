@@ -1,6 +1,6 @@
 import { useState } from "react";
-import type { DesktopSnapshot } from "../types/gary";
-import { MoonIcon, RefreshIcon, SettingsIcon, SunIcon } from "./Icons";
+import type { DesktopSnapshot, UpdateCheckDto } from "../types/gary";
+import { DownloadIcon, MoonIcon, RefreshIcon, SettingsIcon, SunIcon } from "./Icons";
 import { ProjectSwitcher } from "./ProjectSwitcher";
 
 export interface HeaderProps {
@@ -14,6 +14,8 @@ export interface HeaderProps {
   reindexing?: boolean;
   onInitProject?: (repoPath: string, mode?: "global" | "local") => Promise<unknown>;
   onNotify?: (message: string) => void;
+  updateInfo?: UpdateCheckDto | null;
+  onOpenUpdate?: () => void;
 }
 
 export function Header({
@@ -27,6 +29,8 @@ export function Header({
   reindexing,
   onInitProject,
   onNotify,
+  updateInfo,
+  onOpenUpdate,
 }: HeaderProps) {
   const [internalReindexing, setInternalReindexing] = useState(false);
   const isReindexing = reindexing ?? internalReindexing;
@@ -98,6 +102,19 @@ export function Header({
             </span>
           </span>
         )}
+
+        {updateInfo?.update_available && onOpenUpdate ? (
+          <button
+            type="button"
+            className="gary-update-pill"
+            onClick={onOpenUpdate}
+            title={`G.A.R.Y. v${updateInfo.latest_version} is available — click to update`}
+            aria-label={`Update available: v${updateInfo.latest_version}. Open update dialog.`}
+          >
+            <DownloadIcon size={14} />
+            <span>v{updateInfo.latest_version} available</span>
+          </button>
+        ) : null}
 
         <button
           type="button"

@@ -10,6 +10,7 @@ pub mod plan;
 pub mod rethink;
 pub mod setup;
 pub mod tui;
+pub mod update;
 pub mod watch;
 
 use std::path::PathBuf;
@@ -28,9 +29,11 @@ pub const SNAIL_BANNER: &str = r#"    .----.   @   @
 
 pub const ENV_HELP: &str = "\
 Environment overrides (primarily for testing and custom installations):
-  GARY_DATA_DIR   Override the central G.A.R.Y. data directory (registry, global stores, logs)
-  GARY_HOME_DIR   Override the user home directory used by `gary setup` and `gary doctor`
-  GARY_LOG        Tracing filter (default: warn; enables stderr logging in `gary mcp`)";
+  GARY_DATA_DIR    Override the central G.A.R.Y. data directory (registry, global stores, logs)
+  GARY_HOME_DIR    Override the user home directory used by `gary setup` and `gary doctor`
+  GARY_UPDATE_REPO Override GitHub repo slug checked by `gary update` (default: jasyohuang/gary)
+  GITHUB_TOKEN     Optional GitHub token to raise API rate limits for `gary update`
+  GARY_LOG         Tracing filter (default: warn; enables stderr logging in `gary mcp`)";
 
 #[derive(Debug, Parser)]
 #[command(
@@ -69,6 +72,8 @@ pub enum Command {
     Setup(setup::SetupArgs),
     /// Install the `gary` binary onto your machine so it can be run from anywhere
     Install(install::InstallArgs),
+    /// Check for and install G.A.R.Y. updates from GitHub Releases
+    Update(update::UpdateArgs),
     /// Verify git, SQLite WAL health, worktrees, hooks, and provisioned configs
     Doctor(doctor::DoctorArgs),
     /// View or edit project workflow preferences (parallelism, LLMs, review cadence)
@@ -143,6 +148,7 @@ pub fn run() -> ExitCode {
         Command::Rethink(a) => rethink::run(&cli.repo, a),
         Command::Setup(a) => setup::run(&cli.repo, a),
         Command::Install(a) => install::run(a),
+        Command::Update(a) => update::run(a),
         Command::Doctor(a) => doctor::run(&cli.repo, a),
         Command::Config(a) => config::run(&cli.repo, a),
         Command::Watch(a) => watch::run(&cli.repo, a),

@@ -7,8 +7,13 @@ use gary::core::locks;
 use gary::core::pet;
 use gary::core::sessions;
 use gary::core::tasks;
+use gary::core::update::{
+    self, UpdateConfig, UpdateOptions, check_for_update, find_installed_cli_path,
+    perform_cli_update,
+};
 use gary::graph::indexer;
 use gary::graph::query::query_graph;
+use gary::store::paths;
 use gary::store::{Store, StoreMode};
 use gary::util::git;
 use gary::worktree;
@@ -19,8 +24,9 @@ use crate::state::{
     build_task_dto, list_project_entries,
 };
 use crate::types::{
-    DesktopSnapshot, DiffFileDto, DiffHunkDto, DiffLineDto, DiffPayloadDto, GraphSliceDto,
-    PetDto, ProjectEntryDto, StarterPromptDto, TakeoverRequestDto, TaskDto, WorkflowConfigDto,
+    CliUpdateResultDto, DesktopSnapshot, DiffFileDto, DiffHunkDto, DiffLineDto, DiffPayloadDto,
+    GraphSliceDto, PetDto, ProjectEntryDto, StarterPromptDto, TakeoverRequestDto, TaskDto,
+    UpdateCheckDto, WorkflowConfigDto,
 };
 use crate::watcher;
 
@@ -636,6 +642,164 @@ pub fn deny_takeover(
     Ok(req)
 }
 
+pub fn validate_external_release_url(url: &str) -> Result<(), String> {
+    let trimmed = url.trim();
+    if trimmed.is_empty()
+        || trimmed.len() != url.len()
+        || trimmed.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err("invalid URL: contains leading/trailing whitespace or control characters".to_string());
+    }
+    let is_repo_url = trimmed == "https://github.com/jasyohuang/gary"
+        || trimmed.starts_with("https://github.com/jasyohuang/gary/");
+    let is_cdn_url = trimmed.starts_with("https://objects.githubusercontent.com/");
+    if is_repo_url || is_cdn_url {
+        Ok(())
+    } else {
+        Err(format!(
+            "refusing to open external URL outside GitHub releases: {trimmed}"
+        ))
+    }
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn check_for_updates() -> Result<UpdateCheckDto, String> {
+    let mut config = UpdateConfig::from_env();
+    config.current_version = env!("CARGO_PKG_VERSION").to_string();
+    check_for_update(&config, None)
+        .await
+        .map(UpdateCheckDto::from)
+        .map_err(err_str)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn open_external_url(url: String) -> Result<(), String> {
+    validate_external_release_url(&url)?;
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&url)
+            .spawn()
+            .map_err(|e| format!("failed to open browser: {e}"))?;
+        Ok(())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&url)
+            .spawn()
+            .map_err(|e| format!("failed to open browser: {e}"))?;
+        Ok(())
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", &url])
+            .spawn()
+            .map_err(|e| format!("failed to open browser: {e}"))?;
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    {
+        Err("opening external URLs is not supported on this OS".to_string())
+    }
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn update_gary_cli() -> Result<CliUpdateResultDto, String> {
+    let bin_name = if cfg!(windows) { "gary.exe" } else { "gary" };
+    let target = match find_installed_cli_path() {
+        Some(path) => path,
+        None => {
+            let home = paths::gary_home_dir().map_err(err_str)?;
+            home.join(".local").join("bin").join(bin_name)
+        }
+    };
+
+    let target_exists = target.is_file();
+    let mut config = UpdateConfig::from_env();
+    config.current_version = env!("CARGO_PKG_VERSION").to_string();
+    if target_exists
+        && let Ok(out) = tokio::process::Command::new(&target)
+            .arg("--version")
+            .output()
+            .await
+        && out.status.success()
+    {
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        if let Some(ver) = stdout.trim().strip_prefix("gary ") {
+            let trimmed = update::strip_version_prefix(ver).trim();
+            if !trimmed.is_empty() {
+                config.current_version = trimmed.to_string();
+            }
+        }
+    }
+
+    let opts = UpdateOptions {
+        version: None,
+        force: !target_exists,
+        skip_verify: false,
+        target_path: Some(target),
+    };
+    let outcome = perform_cli_update(&config, &opts).await.map_err(err_str)?;
+
+    if outcome.already_up_to_date {
+        return Ok(CliUpdateResultDto {
+            previous_version: outcome.previous_version,
+            new_version: outcome.new_version,
+            installed_path: outcome.installed_path.display().to_string(),
+            sha256_verified: outcome.sha256_verified,
+            already_up_to_date: true,
+            skills_refreshed: false,
+            note: Some("gary CLI is already on the latest release.".to_string()),
+        });
+    }
+
+    let (skills_refreshed, note) = match tokio::process::Command::new(&outcome.installed_path)
+        .arg("setup")
+        .output()
+        .await
+    {
+        Ok(out) if out.status.success() => (
+            true,
+            Some(
+                "Restart any running AI CLI or IDE session to reload the updated `gary mcp` binary."
+                    .to_string(),
+            ),
+        ),
+        Ok(out) => {
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            let msg = if stderr.is_empty() {
+                format!(
+                    "Binary updated, but `gary setup` exited with status {}. Run `gary setup` manually.",
+                    out.status
+                )
+            } else {
+                format!(
+                    "Binary updated, but `gary setup` failed ({stderr}). Run `gary setup` manually."
+                )
+            };
+            (false, Some(msg))
+        }
+        Err(err) => (
+            false,
+            Some(format!(
+                "Binary updated, but failed to run `gary setup`: {err}"
+            )),
+        ),
+    };
+
+    Ok(CliUpdateResultDto {
+        previous_version: outcome.previous_version,
+        new_version: outcome.new_version,
+        installed_path: outcome.installed_path.display().to_string(),
+        sha256_verified: outcome.sha256_verified,
+        already_up_to_date: false,
+        skills_refreshed,
+        note,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1044,6 +1208,32 @@ rename to src/new_mod.rs
                     .any(|p| p.repo_hash == snap_local.repo_hash && p.is_active)
             );
         });
+    }
+
+    #[test]
+    fn validate_external_release_url_accepts_github_and_rejects_others() {
+        assert!(validate_external_release_url("https://github.com/jasyohuang/gary").is_ok());
+        assert!(
+            validate_external_release_url(
+                "https://github.com/jasyohuang/gary/releases/tag/v1.1.0"
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_external_release_url(
+                "https://objects.githubusercontent.com/github-production-release-asset/123"
+            )
+            .is_ok()
+        );
+
+        assert!(validate_external_release_url("http://github.com/jasyohuang/gary").is_err());
+        assert!(validate_external_release_url("https://evil.example.com/gary").is_err());
+        assert!(validate_external_release_url("https://github.com/jasyohuang/gary-evil").is_err());
+        assert!(validate_external_release_url("file:///etc/passwd").is_err());
+        assert!(validate_external_release_url("javascript:alert(1)").is_err());
+        assert!(
+            validate_external_release_url("https://github.com/jasyohuang/gary\nopen").is_err()
+        );
     }
 }
 
