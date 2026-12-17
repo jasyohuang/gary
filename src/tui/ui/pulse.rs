@@ -13,6 +13,7 @@ use crate::tui::theme;
 use crate::tui::ui::graph_view;
 
 pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
+    let cfg = &app.config;
     let sessions = app.filtered_sessions();
     let tasks = &app.snapshot.tasks;
 
@@ -26,35 +27,27 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
             .direction(Direction::Vertical)
             .constraints([Constraint::Percentage(52), Constraint::Percentage(48)])
             .split(cols[0]);
-        let right_rows = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([Constraint::Length(10), Constraint::Min(6)])
-            .split(cols[1]);
 
-        graph_view::render_atc_airspace(frame, left_rows[0], app);
+        graph_view::render_watchtower(frame, left_rows[0], app);
         render_session_list(frame, left_rows[1], app, &sessions);
-        render_pet_terrarium(frame, right_rows[0], app);
-        render_session_inspector(frame, right_rows[1], app, &sessions, tasks);
+        render_session_inspector(frame, cols[1], app, &sessions, tasks);
     } else if area.width >= 80 {
         let left_rows = Layout::default()
             .direction(Direction::Vertical)
             .constraints([Constraint::Percentage(54), Constraint::Percentage(46)])
             .split(area);
-        graph_view::render_atc_airspace(frame, left_rows[0], app);
+        graph_view::render_watchtower(frame, left_rows[0], app);
         render_session_list(frame, left_rows[1], app, &sessions);
     } else if app.inspector_focused && app.show_inspector {
         // Single-pane drill-in on narrow terminals (<80 cols)
-        let stack = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([Constraint::Length(10), Constraint::Min(6)])
-            .split(area);
-        render_pet_terrarium(frame, stack[0], app);
-        render_session_inspector(frame, stack[1], app, &sessions, tasks);
+        render_session_inspector(frame, area, app, &sessions, tasks);
     } else {
-        // Narrow primary view: compact 1-line Gary strip + optional ATC canvas + Sessions list
+        // Narrow primary view: 1-line Skills strip + optional Watchtower canvas + Sessions list
+        let show_watchtower = area.height >= 18;
         let mut constraints = vec![Constraint::Length(1)];
-        if area.height >= 24 {
-            constraints.push(Constraint::Length(10));
+        if show_watchtower {
+            let wt_h = if area.height >= 24 { 9 } else { 5 };
+            constraints.push(Constraint::Length(wt_h));
         }
         constraints.push(Constraint::Min(4));
         let stack = Layout::default()
@@ -62,65 +55,28 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
             .constraints(constraints)
             .split(area);
 
-        render_pet_compact_strip(frame, stack[0], app);
+        frame.render_widget(Paragraph::new(skills_summary_line(cfg, true)), stack[0]);
         let mut idx = 1;
-        if area.height >= 24 {
-            graph_view::render_atc_airspace(frame, stack[idx], app);
+        if show_watchtower {
+            graph_view::render_watchtower(frame, stack[idx], app);
             idx += 1;
         }
         render_session_list(frame, stack[idx], app, &sessions);
     }
 }
 
-fn pet_mood_for_app(app: &AppState) -> anim::PetMood {
-    let active_workers = app
-        .snapshot
-        .sessions
-        .iter()
-        .filter(|s| s.role == Role::Worker && matches!(s.status.as_str(), "coding" | "testing"))
-        .count();
-    let review_count = app
-        .snapshot
-        .tasks
-        .iter()
-        .filter(|t| t.status == "review")
-        .count();
-    anim::derive_pet_mood(
-        &app.snapshot.pet,
-        active_workers,
-        review_count,
-        app.is_celebrating(),
-    )
-}
-
-fn render_pet_compact_strip(frame: &mut Frame, area: Rect, app: &AppState) {
-    let cfg = &app.config;
+fn skills_summary_line(cfg: &theme::TuiConfig, leading_space: bool) -> Line<'static> {
     let pal = cfg.palette();
-    let pet = &app.snapshot.pet;
-    let mood = pet_mood_for_app(app);
-    let line = Line::from(vec![
-        Span::styled(" _@_o ", Style::default().fg(pal.mint).add_modifier(Modifier::BOLD)),
-        Span::styled(
-            format!("{} Lv.{} ", pet.name, pet.level),
-            Style::default().fg(pal.pink).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            format!("[{}] Happy:{}% Full:{}% ", mood.label(), pet.happiness, pet.hunger),
-            theme::muted_style_cfg(cfg),
-        ),
-        Span::styled("f:feed P:pet H:hat", Style::default().fg(pal.cyan)),
-    ]);
-    frame.render_widget(Paragraph::new(line), area);
-}
-
-fn render_pet_terrarium(frame: &mut Frame, area: Rect, app: &AppState) {
-    let cfg = &app.config;
-    let mood = pet_mood_for_app(app);
-    let lines = anim::pet_terrarium_lines_cfg(&app.snapshot.pet, mood, app.tick_count, cfg);
-    let (hat_name, _) = app.snapshot.pet.current_hat();
-    let title = format!("{}'s Terrarium ({hat_name})", app.snapshot.pet.name);
-    let block = theme::pet_block(&title, cfg);
-    frame.render_widget(Paragraph::new(lines).block(block), area);
+    let prefix = if leading_space { " " } else { "" };
+    let dot = if cfg.ascii { " | " } else { " · " };
+    Line::from(vec![
+        Span::styled(format!("{prefix}Skills: "), theme::muted_style_cfg(cfg)),
+        Span::styled("gary-brainstorm", Style::default().fg(pal.cyan)),
+        Span::styled(dot, theme::muted_style_cfg(cfg)),
+        Span::styled("gary-mastermind", Style::default().fg(pal.mint)),
+        Span::styled(dot, theme::muted_style_cfg(cfg)),
+        Span::styled("gary-worker", Style::default().fg(pal.blue)),
+    ])
 }
 
 fn render_session_list(
@@ -149,6 +105,7 @@ fn render_session_list(
         if area.height >= 12 {
             empty_lines.push(Line::from(""));
         }
+        empty_lines.push(skills_summary_line(cfg, true));
         empty_lines.push(super::plan::blueprint_status_line(
             cfg,
             &app.store.paths.root,
@@ -237,6 +194,7 @@ fn render_session_inspector(
         &app.store.paths.root,
         false,
     ));
+    lines.push(skills_summary_line(cfg, false));
     if tasks.is_empty() {
         let dash = if cfg.ascii { "-" } else { "—" };
         lines.push(Line::from(vec![

@@ -53,12 +53,6 @@ pub fn render(frame: &mut Frame, size: Rect, cfg: &TuiConfig) {
         key("p", "Switch repository in Global mode"),
         Line::from(""),
         Line::from(Span::styled(
-            "Gary the Snail Pet",
-            Style::default().fg(pal.pink).add_modifier(Modifier::BOLD),
-        )),
-        key("f / P / H", "Feed Gary (+XP) / Pet Gary / Cycle unlocked hats"),
-        Line::from(""),
-        Line::from(Span::styled(
             "Flags: --ascii, --reduced-motion, --no-color (or NO_COLOR=1). Press Esc or ? to close.",
             theme::muted_style_cfg(cfg),
         )),
