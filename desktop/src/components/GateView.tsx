@@ -8,6 +8,9 @@ export interface GateViewProps {
   onApproveTask: (taskId: string, notes?: string | null) => Promise<void>;
   onRejectTask: (taskId: string, notes: string) => Promise<void>;
   onRethinkTask: (taskId: string, note: string) => Promise<void>;
+  focusedTaskId?: string | null;
+  onClearFocusedTask?: () => void;
+  onNotify?: (message: string) => void;
 }
 
 type GateModalAction = "approve" | "reject" | "rethink";
@@ -18,6 +21,9 @@ export function GateView({
   onApproveTask,
   onRejectTask,
   onRethinkTask,
+  focusedTaskId,
+  onClearFocusedTask,
+  onNotify,
 }: GateViewProps) {
   const reviewTasks = useMemo(() => {
     return snapshot.tasks
@@ -41,6 +47,21 @@ export function GateView({
   const [modalError, setModalError] = useState<string | null>(null);
 
   const fetchSeqRef = useRef(0);
+  const lastHandledFocusRef = useRef<string | null>(null);
+
+  // Deep-link focus to a specific review task
+  useEffect(() => {
+    if (!focusedTaskId) {
+      lastHandledFocusRef.current = null;
+      return;
+    }
+    if (lastHandledFocusRef.current === focusedTaskId) return;
+    if (reviewTasks.some((t) => t.task_id === focusedTaskId)) {
+      lastHandledFocusRef.current = focusedTaskId;
+      setSelectedTaskId(focusedTaskId);
+      onClearFocusedTask?.();
+    }
+  }, [focusedTaskId, reviewTasks, onClearFocusedTask]);
 
   // Keep selection aligned with current review queue
   useEffect(() => {
@@ -50,10 +71,13 @@ export function GateView({
       setDiffError(null);
       return;
     }
+    if (focusedTaskId && reviewTasks.some((t) => t.task_id === focusedTaskId)) {
+      return;
+    }
     if (!selectedTaskId || !reviewTasks.some((t) => t.task_id === selectedTaskId)) {
       setSelectedTaskId(reviewTasks[0].task_id);
     }
-  }, [reviewTasks, selectedTaskId]);
+  }, [reviewTasks, selectedTaskId, focusedTaskId]);
 
   const selectedTask = useMemo<TaskDto | null>(
     () => reviewTasks.find((t) => t.task_id === selectedTaskId) ?? null,
@@ -134,10 +158,13 @@ export function GateView({
     try {
       if (modalAction === "approve") {
         await onApproveTask(selectedTask.task_id, trimmed || null);
+        onNotify?.(`Approved & merged ${selectedTask.task_id}`);
       } else if (modalAction === "reject") {
         await onRejectTask(selectedTask.task_id, trimmed);
+        onNotify?.(`Rejected ${selectedTask.task_id} with guidance notes`);
       } else {
         await onRethinkTask(selectedTask.task_id, trimmed);
+        onNotify?.(`Sent ${selectedTask.task_id} back for rethink`);
       }
       setModalAction(null);
       setModalNotes("");

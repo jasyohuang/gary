@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState, type ReactNode } from "react";
 import type {
   DesktopSnapshot,
   SessionDto,
@@ -12,6 +12,8 @@ export interface PlanViewProps {
   snapshot: DesktopSnapshot;
   onFetchStarterPrompt?: (taskId: string) => Promise<StarterPromptDto>;
   onNavigateTab?: (tab: DesktopTab) => void;
+  onInspectTask?: (taskId: string, preferredTab?: "board" | "gate") => void;
+  onNotify?: (message: string) => void;
 }
 
 type PlanStatusFilter =
@@ -97,16 +99,195 @@ function taskStatusClass(status: string): string {
   }
 }
 
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fallback below
+    }
+  }
+  if (typeof document !== "undefined") {
+    try {
+      const textarea = document.createElement("textarea");
+      textarea.value = text;
+      textarea.setAttribute("readonly", "true");
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      document.body.appendChild(textarea);
+      textarea.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(textarea);
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function buildMastermindKickoffPrompt(snapshot: DesktopSnapshot): string {
+  const bpPath = snapshot.blueprint_path ?? "docs/BLUEPRINT.md";
+  return [
+    `Follow the gary-mastermind skill strictly for repository ${snapshot.repo_root}.`,
+    "",
+    "1. Call register_session(role=\"mastermind\", model=\"<your-model>\", repo_path=\"" +
+      snapshot.repo_root +
+      "\") and save session_id.",
+    `2. Read ${bpPath} in full to align on architecture, scope, and module boundaries.`,
+    "3. Call plan_tasks(...) to decompose the blueprint into non-overlapping waves, tasks, dependencies, and module locks.",
+    "4. Post clean Worker Starter Prompts once the task graph is ready.",
+  ].join("\n");
+}
+
+function buildBrainstormPrompt(snapshot: DesktopSnapshot): string {
+  return [
+    `Follow the gary-brainstorm skill for repository ${snapshot.repo_root} (${snapshot.project_name}).`,
+    "",
+    "Interview me on goals, architecture, constraints, and verification criteria, then write a structured docs/BLUEPRINT.md ready for Mastermind task decomposition.",
+  ].join("\n");
+}
+
+function renderInlineMarkdown(text: string): ReactNode[] {
+  const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith("`") && part.endsWith("`") && part.length >= 2) {
+      return (
+        <code key={idx} className="gary-code-inline">
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    if (part.startsWith("**") && part.endsWith("**") && part.length >= 4) {
+      return <strong key={idx}>{part.slice(2, -2)}</strong>;
+    }
+    return <Fragment key={idx}>{part}</Fragment>;
+  });
+}
+
+function renderBlueprintMarkdown(content: string): ReactNode[] {
+  const lines = content.split(/\r?\n/);
+  const blocks: ReactNode[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    if (!trimmed) {
+      i++;
+      continue;
+    }
+
+    if (trimmed.startsWith("```")) {
+      const codeLines: string[] = [];
+      i++;
+      while (i < lines.length && !lines[i].trim().startsWith("```")) {
+        codeLines.push(lines[i]);
+        i++;
+      }
+      if (i < lines.length) i++;
+      blocks.push(
+        <pre key={`code-${i}`} className="gary-code-block">
+          {codeLines.join("\n")}
+        </pre>,
+      );
+      continue;
+    }
+
+    const headingMatch = /^(#{1,4})\s+(.+)$/.exec(trimmed);
+    if (headingMatch) {
+      const level = headingMatch[1].length;
+      const text = headingMatch[2];
+      const headingStyle = {
+        margin: "8px 0 4px",
+        fontSize: level === 1 ? "15px" : level === 2 ? "13.5px" : "12.5px",
+        fontWeight: 700,
+        color: "var(--gary-text)",
+      } as const;
+      blocks.push(
+        <div key={`h-${i}`} style={headingStyle}>
+          {renderInlineMarkdown(text)}
+        </div>,
+      );
+      i++;
+      continue;
+    }
+
+    if (/^[-*]\s+/.test(trimmed)) {
+      const items: string[] = [];
+      while (i < lines.length && /^[-*]\s+/.test(lines[i].trim())) {
+        items.push(lines[i].trim().replace(/^[-*]\s+/, ""));
+        i++;
+      }
+      blocks.push(
+        <ul key={`ul-${i}`} className="gary-plan-context-list">
+          {items.map((item, idx) => (
+            <li key={idx}>{renderInlineMarkdown(item)}</li>
+          ))}
+        </ul>,
+      );
+      continue;
+    }
+
+    if (/^\d+\.\s+/.test(trimmed)) {
+      const items: string[] = [];
+      while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+        items.push(lines[i].trim().replace(/^\d+\.\s+/, ""));
+        i++;
+      }
+      blocks.push(
+        <ol key={`ol-${i}`} className="gary-plan-context-list gary-plan-context-list--ordered">
+          {items.map((item, idx) => (
+            <li key={idx}>{renderInlineMarkdown(item)}</li>
+          ))}
+        </ol>,
+      );
+      continue;
+    }
+
+    const paraLines: string[] = [];
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !lines[i].trim().startsWith("```") &&
+      !/^#{1,4}\s+/.test(lines[i].trim()) &&
+      !/^[-*]\s+/.test(lines[i].trim()) &&
+      !/^\d+\.\s+/.test(lines[i].trim())
+    ) {
+      paraLines.push(lines[i].trim());
+      i++;
+    }
+    blocks.push(
+      <p
+        key={`p-${i}`}
+        style={{ margin: "4px 0", fontSize: "12.5px", lineHeight: 1.5, color: "var(--gary-text-secondary)" }}
+      >
+        {renderInlineMarkdown(paraLines.join(" "))}
+      </p>,
+    );
+  }
+
+  return blocks;
+}
+
 export function PlanView({
   snapshot,
   onFetchStarterPrompt,
   onNavigateTab,
+  onInspectTask,
+  onNotify,
 }: PlanViewProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<PlanStatusFilter>("all");
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
   const [copiedTaskId, setCopiedTaskId] = useState<string | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
+  const [blueprintExpanded, setBlueprintExpanded] = useState(false);
+  const [copiedBlueprintAction, setCopiedBlueprintAction] = useState<
+    "kickoff" | "brainstorm" | null
+  >(null);
 
   const sessionById = useMemo(() => {
     const map = new Map<string, SessionDto>();
@@ -157,8 +338,11 @@ export function PlanView({
     }
 
     const percentDone = total > 0 ? Math.round((done / total) * 100) : 0;
-    const percentInFlight =
-      total > 0 ? Math.round(((inProgress + review) / total) * 100) : 0;
+    const donePct = total > 0 ? (done / total) * 100 : 0;
+    const reviewPct = total > 0 ? (review / total) * 100 : 0;
+    const inProgressPct = total > 0 ? (inProgress / total) * 100 : 0;
+    const unstartedCount = ready + blocked + orphaned;
+    const unstartedPct = total > 0 ? Math.max(0, 100 - donePct - reviewPct - inProgressPct) : 0;
 
     return {
       total,
@@ -168,8 +352,12 @@ export function PlanView({
       ready,
       blocked,
       orphaned,
+      unstartedCount,
       percentDone,
-      percentInFlight,
+      donePct,
+      reviewPct,
+      inProgressPct,
+      unstartedPct,
     };
   }, [snapshot.tasks]);
 
@@ -263,10 +451,12 @@ export function PlanView({
           .filter(Boolean)
           .join("\n");
       }
-      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(promptText);
+      const copied = await copyTextToClipboard(promptText);
+      if (!copied) {
+        throw new Error("Clipboard access unavailable");
       }
       setCopiedTaskId(task.task_id);
+      onNotify?.(`Copied Starter Prompt for ${task.task_id}`);
       window.setTimeout(() => {
         setCopiedTaskId((cur) => (cur === task.task_id ? null : cur));
       }, 2200);
@@ -274,6 +464,49 @@ export function PlanView({
       setCopyError(err instanceof Error ? err.message : String(err));
     }
   }
+
+  async function handleCopyBlueprintPrompt(kind: "kickoff" | "brainstorm") {
+    setCopyError(null);
+    const text =
+      kind === "kickoff"
+        ? buildMastermindKickoffPrompt(snapshot)
+        : buildBrainstormPrompt(snapshot);
+    const copied = await copyTextToClipboard(text);
+    if (!copied) {
+      setCopyError("Clipboard access unavailable.");
+      return;
+    }
+    setCopiedBlueprintAction(kind);
+    onNotify?.(
+      kind === "kickoff"
+        ? "Copied Mastermind Kickoff Prompt"
+        : "Copied gary-brainstorm Prompt",
+    );
+    window.setTimeout(() => {
+      setCopiedBlueprintAction((cur) => (cur === kind ? null : cur));
+    }, 2200);
+  }
+
+  const hasBlueprint = Boolean(snapshot.blueprint_path || snapshot.blueprint_content);
+  const blueprintNodes = useMemo(
+    () =>
+      snapshot.blueprint_content
+        ? renderBlueprintMarkdown(snapshot.blueprint_content)
+        : null,
+    [snapshot.blueprint_content],
+  );
+
+  const filterOptions: Array<{ id: PlanStatusFilter; label: string }> = [
+    { id: "all", label: `All (${summary.total})` },
+    { id: "in_progress", label: `In Progress (${summary.inProgress})` },
+    { id: "review", label: `Review (${summary.review})` },
+    { id: "ready", label: `Ready (${summary.ready})` },
+    { id: "done", label: `Done (${summary.done})` },
+    {
+      id: "blocked_orphaned",
+      label: `Blocked / Orphaned (${summary.blocked + summary.orphaned})`,
+    },
+  ];
 
   const doc = snapshot.mastermind_doc;
 
@@ -284,17 +517,21 @@ export function PlanView({
         <div className="gary-plan-hero__top">
           <div className="gary-plan-hero__headline">
             <div className="gary-plan-hero__eyebrow">
-              <span className="gary-tag gary-tag--accent">Development Plan</span>
-              <span className="gary-tag gary-tag--muted">
+              <span className="gary-badge gary-badge--live gary-tag gary-tag--accent">
+                Development Plan
+              </span>
+              <span className="gary-badge gary-tag gary-tag--muted">
                 Doc Rev #{doc.revision}
               </span>
               {doc.dispatch_mode ? (
-                <span className="gary-tag gary-tag--info">
+                <span className="gary-badge gary-badge--info gary-tag gary-tag--info">
                   Dispatch: {doc.dispatch_mode}
                 </span>
               ) : null}
               {doc.current_phase ? (
-                <span className="gary-tag gary-tag--phase">{doc.current_phase}</span>
+                <span className="gary-badge gary-tag gary-tag--phase">
+                  {doc.current_phase}
+                </span>
               ) : null}
             </div>
             <h2 className="gary-plan-hero__title">
@@ -315,21 +552,47 @@ export function PlanView({
         </div>
 
         <div
-          className="gary-plan-progress-track"
+          className="gary-plan-bar gary-plan-progress-track"
           role="progressbar"
           aria-valuenow={summary.percentDone}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-label="Overall task completion percentage"
         >
-          <div
-            className="gary-plan-progress-fill gary-plan-progress-fill--done"
-            style={{ width: `${summary.percentDone}%` }}
-          />
-          <div
-            className="gary-plan-progress-fill gary-plan-progress-fill--active"
-            style={{ width: `${summary.percentInFlight}%` }}
-          />
+          {summary.donePct > 0 ? (
+            <div
+              className="gary-plan-bar__segment gary-plan-bar__segment--done gary-plan-progress-fill gary-plan-progress-fill--done"
+              style={{ width: `${summary.donePct}%` }}
+              title={`${summary.done} Done (${Math.round(summary.donePct)}%)`}
+            />
+          ) : null}
+          {summary.reviewPct > 0 ? (
+            <div
+              className="gary-plan-bar__segment gary-plan-bar__segment--review gary-plan-progress-fill"
+              style={{
+                width: `${summary.reviewPct}%`,
+                backgroundColor: "var(--gary-info, #38bdf8)",
+              }}
+              title={`${summary.review} In Review (${Math.round(summary.reviewPct)}%)`}
+            />
+          ) : null}
+          {summary.inProgressPct > 0 ? (
+            <div
+              className="gary-plan-bar__segment gary-plan-bar__segment--progress gary-plan-progress-fill gary-plan-progress-fill--active"
+              style={{
+                width: `${summary.inProgressPct}%`,
+                backgroundColor: "var(--gary-warn-strong, #f59e0b)",
+              }}
+              title={`${summary.inProgress} In Progress (${Math.round(summary.inProgressPct)}%)`}
+            />
+          ) : null}
+          {summary.unstartedPct > 0 ? (
+            <div
+              className="gary-plan-bar__segment gary-plan-bar__segment--unstarted"
+              style={{ width: `${summary.unstartedPct}%`, backgroundColor: "transparent" }}
+              title={`${summary.ready} Ready · ${summary.blocked + summary.orphaned} Blocked / Orphaned`}
+            />
+          ) : null}
         </div>
 
         <div className="gary-plan-metrics">
@@ -340,15 +603,18 @@ export function PlanView({
             </span>
           </div>
           <div className="gary-plan-metric">
-            <span className="gary-plan-metric__dot gary-plan-metric__dot--active" />
+            <span
+              className="gary-plan-metric__dot gary-plan-metric__dot--review"
+              style={{ backgroundColor: "var(--gary-info, #38bdf8)" }}
+            />
             <span>
-              <strong>{summary.inProgress}</strong> In Progress
+              <strong>{summary.review}</strong> In Review
             </span>
           </div>
           <div className="gary-plan-metric">
-            <span className="gary-plan-metric__dot gary-plan-metric__dot--review" />
+            <span className="gary-plan-metric__dot gary-plan-metric__dot--active" />
             <span>
-              <strong>{summary.review}</strong> In Review
+              <strong>{summary.inProgress}</strong> In Progress
             </span>
           </div>
           <div className="gary-plan-metric">
@@ -391,6 +657,115 @@ export function PlanView({
         ) : null}
       </section>
 
+      {/* 1b. Project Blueprint Drawer / Zero-Task Brainstorm CTA */}
+      {hasBlueprint ? (
+        <section
+          className={`gary-card gary-blueprint-drawer${
+            blueprintExpanded ? " gary-blueprint-drawer--expanded" : ""
+          }`}
+          aria-label="Project Blueprint"
+        >
+          <div
+            className="gary-blueprint-drawer__header"
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "10px",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+              <h3 className="gary-card-title" style={{ margin: 0 }}>
+                Project Blueprint
+              </h3>
+              {snapshot.blueprint_path ? (
+                <code className="gary-badge gary-code-inline">{snapshot.blueprint_path}</code>
+              ) : null}
+            </div>
+
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="gary-btn gary-btn--xs gary-btn--secondary"
+                onClick={() => void handleCopyBlueprintPrompt("kickoff")}
+              >
+                {copiedBlueprintAction === "kickoff"
+                  ? "Copied Kickoff Prompt ✓"
+                  : "Copy Mastermind Kickoff Prompt"}
+              </button>
+              <button
+                type="button"
+                className="gary-btn gary-btn--xs gary-btn--ghost"
+                aria-expanded={blueprintExpanded}
+                onClick={() => setBlueprintExpanded((prev) => !prev)}
+              >
+                {blueprintExpanded ? "Hide Preview ▴" : "Preview Blueprint ▾"}
+              </button>
+            </div>
+          </div>
+
+          {blueprintExpanded ? (
+            <div
+              className="gary-blueprint-drawer__body"
+              style={{
+                marginTop: "10px",
+                paddingTop: "10px",
+                borderTop: "1px solid var(--gary-border-subtle)",
+                display: "flex",
+                flexDirection: "column",
+                gap: "6px",
+              }}
+            >
+              {blueprintNodes ? (
+                blueprintNodes
+              ) : (
+                <p className="gary-muted" style={{ margin: 0, fontSize: "12.5px" }}>
+                  Blueprint detected at{" "}
+                  <code className="gary-code-inline">{snapshot.blueprint_path}</code>, but
+                  content preview is empty.
+                </p>
+              )}
+            </div>
+          ) : null}
+        </section>
+      ) : snapshot.tasks.length === 0 ? (
+        <section
+          className="gary-card gary-blueprint-drawer gary-blueprint-drawer--empty"
+          aria-label="Project Kickoff"
+        >
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "12px",
+            }}
+          >
+            <div>
+              <h3 className="gary-card-title" style={{ margin: "0 0 4px" }}>
+                No Blueprint or Tasks Yet
+              </h3>
+              <p className="gary-card-subtitle" style={{ margin: 0 }}>
+                Start with <code className="gary-code-inline">gary-brainstorm</code> to
+                draft <code className="gary-code-inline">docs/BLUEPRINT.md</code>, then
+                kick off Mastermind planning.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="gary-btn gary-btn--sm gary-btn--primary"
+              onClick={() => void handleCopyBlueprintPrompt("brainstorm")}
+            >
+              {copiedBlueprintAction === "brainstorm"
+                ? "Copied Brainstorm Prompt ✓"
+                : "Copy gary-brainstorm Prompt"}
+            </button>
+          </div>
+        </section>
+      ) : null}
+
       {/* 2. Who Is Working Right Now */}
       <section className="gary-card gary-plan-workers" aria-label="Active workers">
         <div className="gary-card-header">
@@ -400,7 +775,7 @@ export function PlanView({
               Live worker attribution mapped to assigned tasks and worktrees
             </p>
           </div>
-          <span className="gary-tag gary-tag--muted">
+          <span className="gary-badge gary-tag gary-tag--muted">
             {activeWorkers.length} live worker{activeWorkers.length === 1 ? "" : "s"}
           </span>
         </div>
@@ -460,25 +835,24 @@ export function PlanView({
       <section className="gary-plan-roadmap" aria-label="Wave roadmap">
         <div className="gary-plan-toolbar">
           <div className="gary-plan-filters" role="group" aria-label="Filter plan by status">
-            {(
-              [
-                ["all", "All"],
-                ["in_progress", "In Progress"],
-                ["review", "Review"],
-                ["ready", "Ready"],
-                ["done", "Done"],
-                ["blocked_orphaned", "Blocked / Orphaned"],
-              ] as const
-            ).map(([val, label]) => (
-              <button
-                key={val}
-                type="button"
-                className={`gary-chip-btn ${statusFilter === val ? "gary-chip-btn--active" : ""}`}
-                onClick={() => setStatusFilter(val)}
-              >
-                {label}
-              </button>
-            ))}
+            {filterOptions.map((opt) => {
+              const isActive = statusFilter === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={isActive}
+                  className={`gary-filter-pill gary-btn gary-btn--xs ${
+                    isActive
+                      ? "gary-filter-pill--active gary-btn--primary"
+                      : "gary-btn--secondary"
+                  }`}
+                  onClick={() => setStatusFilter(opt.id)}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
           </div>
 
           <input
@@ -647,20 +1021,28 @@ export function PlanView({
                                     : "Copy Starter Prompt"}
                                 </button>
                               ) : null}
-                              {task.status === "review" && onNavigateTab ? (
+                              {task.status === "review" && (onInspectTask || onNavigateTab) ? (
                                 <button
                                   type="button"
                                   className="gary-btn gary-btn--xs gary-btn--primary"
-                                  onClick={() => onNavigateTab("gate")}
+                                  onClick={() =>
+                                    onInspectTask
+                                      ? onInspectTask(task.task_id, "gate")
+                                      : onNavigateTab?.("gate")
+                                  }
                                 >
                                   Review in Gate
                                 </button>
                               ) : null}
-                              {onNavigateTab ? (
+                              {onInspectTask || onNavigateTab ? (
                                 <button
                                   type="button"
                                   className="gary-btn gary-btn--xs gary-btn--ghost"
-                                  onClick={() => onNavigateTab("board")}
+                                  onClick={() =>
+                                    onInspectTask
+                                      ? onInspectTask(task.task_id, "board")
+                                      : onNavigateTab?.("board")
+                                  }
                                 >
                                   Open in Board
                                 </button>
