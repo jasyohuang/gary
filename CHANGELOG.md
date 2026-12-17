@@ -2,13 +2,19 @@
 
 All notable changes to **G.A.R.Y.** (*Get Agents Ready for You*) are documented in this file.
 
-## [Unreleased]
+## [1.1.0] - 2026-12-17
 
-### Added
-- **CLI Release Self-Updater (`gary update`):**
-  - Queries published GitHub Releases (`--check`, `--version <TAG>`, `--force`, `--no-setup`, `--json`, `--repo-slug`), downloads platform archives, verifies integrity against `SHA256SUMS.txt`, atomically swaps the installed binary on Unix and Windows, and runs `gary setup` so AI CLI skills stay synchronized.
-- **Desktop App Update Checker & Modal:**
-  - Silently checks GitHub Releases on startup, surfaces a header `vX.Y.Z available` pill and Command Palette **Check for Updates** action, and opens an Update Modal with release notes, direct Desktop installer download links, and one-click `gary` CLI & skills updates.
+Minor feature release adding **GitHub Releases Self-Updating (`gary update`)**, the **Watchtower UI/UX Overhaul** across both the Desktop App and Terminal TUI, and direct project initialization from the GUI.
+
+### Highlights
+- **Release-Based Self-Updater (`gary update`) & Desktop Update Modal:**
+  - Added `gary update` (`--check`, `--version <TAG>`, `--force`, `--no-setup`, `--json`, `--repo-slug`) to check published GitHub Releases, download platform archives, verify digests against `SHA256SUMS.txt`, atomically swap the installed binary on Unix and Windows, and run `gary setup` so AI CLI skills stay synchronized.
+  - Added automatic startup update checks in the Tauri Desktop App with a `vX.Y.Z available` header pill, **Check for Updates** Command Palette action, release notes viewer, direct Desktop installer download links, and one-click `gary` CLI & skills updates.
+- **Watchtower UI/UX Overhaul (Desktop & TUI):**
+  - Rebranded **Live ATC** / **Agent Cockpit** -> **Watchtower** across the Desktop App and TUI, and removed the cramped Pet/Terrarium UI so both interfaces stay focused on monitoring sessions, skills, and integrations.
+  - Added the **Skills & Integrations** card (`gary-brainstorm`, `gary-mastermind`, `gary-worker`, supported MCP clients, and one-click Brainstorm/Takeover prompt copy) above **Mastermind Continuity**.
+  - Added automatic `docs/BLUEPRINT.md` detection & collapsible Blueprint preview drawer in `[5] Plan`, a 4-segment Plan progress bar (`Done`, `In Review`, `In Progress`, `Remaining`), inline `Open / Initialize Repo…` (`init_project`), global **Mastermind Takeover** banner across all tabs, cross-view task/file deep-links, clean vector SVG icons, and plain-language `manual` / `auto-watch` TUI labels.
+  - Configured `.github/workflows/release.yml` to publish tagged releases directly (`draft: false`) so `gary update` and one-line installers resolve `/releases/latest` immediately.
 
 ## [1.0.0] - 2026-12-16
 

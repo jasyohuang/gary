@@ -1365,7 +1365,7 @@ dependencies = [
 
 [[package]]
 name = "gary-desktop"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "gary-helper",
@@ -1378,7 +1378,7 @@ dependencies = [
 
 [[package]]
 name = "gary-helper"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",

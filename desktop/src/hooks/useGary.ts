@@ -836,9 +836,9 @@ export function useGary(): UseGaryResult {
       const silent = options?.silent ?? false;
       if (!tauriAvailable) {
         const mock: UpdateCheckDto = {
-          current_version: "1.0.0",
-          latest_version: "1.0.0",
-          latest_tag: "v1.0.0",
+          current_version: "1.1.0",
+          latest_version: "1.1.0",
+          latest_tag: "v1.1.0",
           update_available: false,
           release_url: "https://github.com/jasyohuang/gary/releases",
           release_notes: "Running in browser preview mode.",
@@ -884,8 +884,8 @@ export function useGary(): UseGaryResult {
   const updateGaryCli = useCallback(async (): Promise<CliUpdateResultDto> => {
     if (!tauriAvailable) {
       return {
-        previous_version: "1.0.0",
-        new_version: "1.0.0",
+        previous_version: "1.1.0",
+        new_version: "1.1.0",
         installed_path: "~/.local/bin/gary",
         sha256_verified: true,
         already_up_to_date: true,

@@ -179,7 +179,7 @@ jobs:
           if-no-files-found: error
 
   publish-release:
-    name: Publish Draft GitHub Release
+    name: Publish GitHub Release
     needs: [build-cli, build-desktop]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
@@ -199,9 +199,9 @@ jobs:
           mv ../SHA256SUMS.txt ./SHA256SUMS.txt
           ls -lh
 
-      - name: Create draft GitHub Release
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          draft: true
+          draft: false
           generate_release_notes: true
           files: release-assets/*
