@@ -2,6 +2,19 @@
 
 All notable changes to **G.A.R.Y.** (*Get Agents Ready for You*) are documented in this file.
 
+## [1.3.0] - 2026-12-21
+
+Minor feature release adding **One-Click Signed Auto-Updates** for the G.A.R.Y. Desktop App (unified with `gary` CLI & AI skills updating) and signed multi-platform `latest.json` manifests on GitHub Releases.
+
+### Highlights
+- **One-Click Desktop + CLI Auto-Update (`tauri-plugin-updater` v2):**
+  - Integrated Tauri v2's `tauri-plugin-updater` (`rustls-tls`, zero `aws-lc`/`openssl-sys`) with an embedded minisign public key pointing to `https://github.com/jasyohuang/gary/releases/latest/download/latest.json` and Windows `"installMode": "passive"`.
+  - Clicking **`Update & Restart (vX.Y.Z)`** in the Update dialog optionally upgrades your `gary` CLI & AI skills too, downloads & cryptographically verifies the signed update bundle with a live progress bar (`gary://update-progress`), installs it in-place, and restarts G.A.R.Y. automatically.
+  - Header update pill shows **`Update to vX.Y.Z`** when a signed update manifest is available, and falls back gracefully to direct installer download on unsigned releases.
+- **Signed Multi-Platform Release Manifest (`latest.json`):**
+  - Added `scripts/generate_updater_manifest.py` and updated `.github/workflows/release.yml` to build signed updater bundles (`.app.tar.gz`, `.AppImage`, `.deb`, `.msi`, `-setup.exe` + `.sig` files) and publish `latest.json` alongside `SHA256SUMS.txt`.
+  - Added `desktop/src-tauri/tauri.updater.conf.json` so dev and CI builds remain green without requiring signing secrets.
+
 ## [1.2.0] - 2026-12-21
 
 Minor feature release adding **Multi-Plan Management**, **Automatic Mastermind Handover Popups** across both GUI and TUI, **Completed Worker Session Indicators**, and **All-Platform Release Reliability Fixes**.
