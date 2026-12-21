@@ -17,7 +17,8 @@ use gary::store::paths;
 use gary::store::{Store, StoreMode};
 use gary::util::git;
 use gary::worktree;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_updater::UpdaterExt;
 
 use crate::state::{
     DesktopState, build_empty_snapshot, build_snapshot_for_repo, build_snapshot_from_store,
@@ -26,7 +27,7 @@ use crate::state::{
 use crate::types::{
     CliUpdateResultDto, DesktopSnapshot, DiffFileDto, DiffHunkDto, DiffLineDto, DiffPayloadDto,
     GraphSliceDto, PetDto, ProjectEntryDto, StarterPromptDto, TakeoverRequestDto, TaskDto,
-    UpdateCheckDto, WorkflowConfigDto,
+    UpdateCheckDto, UpdateProgressDto, WorkflowConfigDto,
 };
 use crate::watcher;
 
@@ -662,14 +663,164 @@ pub fn validate_external_release_url(url: &str) -> Result<(), String> {
     }
 }
 
+fn emit_update_progress(app: &AppHandle, progress: UpdateProgressDto) {
+    let _ = app.emit("gary://update-progress", progress);
+}
+
 #[tauri::command(rename_all = "snake_case")]
-pub async fn check_for_updates() -> Result<UpdateCheckDto, String> {
+pub async fn check_for_updates(app: AppHandle) -> Result<UpdateCheckDto, String> {
     let mut config = UpdateConfig::from_env();
     config.current_version = env!("CARGO_PKG_VERSION").to_string();
-    check_for_update(&config, None)
+    let mut dto = check_for_update(&config, None)
         .await
         .map(UpdateCheckDto::from)
-        .map_err(err_str)
+        .map_err(err_str)?;
+
+    if dto.update_available {
+        match app.updater() {
+            Ok(updater) => match updater.check().await {
+                Ok(Some(_)) => {
+                    dto.auto_update_available = true;
+                    dto.auto_update_reason = None;
+                }
+                Ok(None) => {
+                    dto.auto_update_available = false;
+                    dto.auto_update_reason = Some(
+                        "No signed auto-update package found for this platform on this release; download the installer below."
+                            .to_string(),
+                    );
+                }
+                Err(e) => {
+                    dto.auto_update_available = false;
+                    dto.auto_update_reason = Some(format!(
+                        "Signed auto-update manifest (latest.json) unavailable for this release ({e}); use the direct installer download below."
+                    ));
+                }
+            },
+            Err(e) => {
+                dto.auto_update_available = false;
+                dto.auto_update_reason = Some(format!(
+                    "Built-in updater unavailable ({e}); use the direct installer download below."
+                ));
+            }
+        }
+    }
+
+    Ok(dto)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn install_desktop_update(
+    include_cli: Option<bool>,
+    app: AppHandle,
+) -> Result<(), String> {
+    emit_update_progress(
+        &app,
+        UpdateProgressDto {
+            stage: "checking".to_string(),
+            message: "Verifying signed update manifest…".to_string(),
+            downloaded_bytes: 0,
+            total_bytes: None,
+            percent: None,
+        },
+    );
+
+    let updater = app
+        .updater()
+        .map_err(|e| format!("updater unavailable: {e}"))?;
+    let Some(update) = updater
+        .check()
+        .await
+        .map_err(|e| format!("failed to check signed update manifest: {e}"))?
+    else {
+        return Err(
+            "G.A.R.Y. Desktop is already up to date (or no signed update is available)."
+                .to_string(),
+        );
+    };
+
+    if include_cli.unwrap_or(true) {
+        emit_update_progress(
+            &app,
+            UpdateProgressDto {
+                stage: "updating_cli".to_string(),
+                message: "Updating gary CLI & AI skills…".to_string(),
+                downloaded_bytes: 0,
+                total_bytes: None,
+                percent: None,
+            },
+        );
+        let _ = update_gary_cli().await;
+    }
+
+    let app_dl = app.clone();
+    let app_finish = app.clone();
+    let mut downloaded: u64 = 0;
+    let mut last_emitted_bytes: u64 = 0;
+    let mut last_emitted_percent: Option<u8> = None;
+
+    update
+        .download_and_install(
+            move |chunk_length, content_length| {
+                let first = downloaded == 0;
+                downloaded = downloaded.saturating_add(chunk_length as u64);
+                let percent = content_length
+                    .filter(|&t| t > 0)
+                    .map(|total| ((downloaded.saturating_mul(100)) / total).min(100) as u8);
+                let should_emit = first
+                    || downloaded.saturating_sub(last_emitted_bytes) >= 128 * 1024
+                    || percent != last_emitted_percent;
+                if should_emit {
+                    last_emitted_bytes = downloaded;
+                    last_emitted_percent = percent;
+                    let mb = (downloaded as f64) / (1024.0 * 1024.0);
+                    let message = match content_length.filter(|&t| t > 0) {
+                        Some(total) => {
+                            let total_mb = (total as f64) / (1024.0 * 1024.0);
+                            format!("Downloading signed update… {mb:.1} / {total_mb:.1} MB")
+                        }
+                        None => format!("Downloading signed update… {mb:.1} MB"),
+                    };
+                    emit_update_progress(
+                        &app_dl,
+                        UpdateProgressDto {
+                            stage: "downloading".to_string(),
+                            message,
+                            downloaded_bytes: downloaded,
+                            total_bytes: content_length,
+                            percent,
+                        },
+                    );
+                }
+            },
+            move || {
+                emit_update_progress(
+                    &app_finish,
+                    UpdateProgressDto {
+                        stage: "installing".to_string(),
+                        message: "Installing update…".to_string(),
+                        downloaded_bytes: 0,
+                        total_bytes: None,
+                        percent: Some(100),
+                    },
+                );
+            },
+        )
+        .await
+        .map_err(|e| format!("failed to install signed desktop update: {e}"))?;
+
+    emit_update_progress(
+        &app,
+        UpdateProgressDto {
+            stage: "restarting".to_string(),
+            message: "Update installed! Restarting G.A.R.Y.…".to_string(),
+            downloaded_bytes: 0,
+            total_bytes: None,
+            percent: Some(100),
+        },
+    );
+
+    app.restart();
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -1234,6 +1385,30 @@ rename to src/new_mod.rs
         assert!(
             validate_external_release_url("https://github.com/jasyohuang/gary\nopen").is_err()
         );
+    }
+
+    #[test]
+    fn updater_config_files_are_valid() {
+        let conf_str = include_str!("../tauri.conf.json");
+        let conf: serde_json::Value =
+            serde_json::from_str(conf_str).expect("parse tauri.conf.json");
+        let pubkey = conf["plugins"]["updater"]["pubkey"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(!pubkey.trim().is_empty(), "updater pubkey must be non-empty");
+        let endpoints = conf["plugins"]["updater"]["endpoints"]
+            .as_array()
+            .expect("updater endpoints array");
+        assert!(endpoints.iter().any(|v| {
+            v.as_str()
+                == Some("https://github.com/jasyohuang/gary/releases/latest/download/latest.json")
+        }));
+        assert_eq!(conf["bundle"]["createUpdaterArtifacts"], false);
+
+        let updater_conf_str = include_str!("../tauri.updater.conf.json");
+        let updater_conf: serde_json::Value =
+            serde_json::from_str(updater_conf_str).expect("parse tauri.updater.conf.json");
+        assert_eq!(updater_conf["bundle"]["createUpdaterArtifacts"], true);
     }
 }
 

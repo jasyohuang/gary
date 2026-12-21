@@ -112,7 +112,11 @@ export function Header({
             aria-label={`Update available: v${updateInfo.latest_version}. Open update dialog.`}
           >
             <DownloadIcon size={14} />
-            <span>v{updateInfo.latest_version} available</span>
+            <span>
+              {updateInfo.auto_update_available
+                ? `Update to v${updateInfo.latest_version}`
+                : `v${updateInfo.latest_version} available`}
+            </span>
           </button>
         ) : null}
 

@@ -178,9 +178,12 @@ export function App() {
     updateInfo,
     checkingUpdate,
     updatingCli,
+    installingUpdate,
+    updateProgress,
     checkForUpdates,
     openExternalUrl,
     updateGaryCli,
+    installDesktopUpdate,
   } = useGary();
 
   const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
@@ -1094,10 +1097,13 @@ export function App() {
             updateInfo={updateInfo}
             checking={checkingUpdate}
             updatingCli={updatingCli}
+            installingUpdate={installingUpdate}
+            updateProgress={updateProgress}
             initialError={updateInitialError}
             onCheckAgain={() => checkForUpdates({ silent: false })}
             onOpenUrl={openExternalUrl}
             onUpdateCli={updateGaryCli}
+            onInstallUpdate={installDesktopUpdate}
             onNotify={notify}
             onClose={() => {
               setUpdateModalOpen(false);

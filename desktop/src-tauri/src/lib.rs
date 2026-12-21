@@ -6,6 +6,7 @@ pub mod watcher;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(state::DesktopState::new())
         .setup(|app| {
             watcher::spawn_watcher(app.handle().clone());
@@ -31,6 +32,7 @@ pub fn run() {
             commands::approve_takeover,
             commands::deny_takeover,
             commands::check_for_updates,
+            commands::install_desktop_update,
             commands::open_external_url,
             commands::update_gary_cli,
         ])

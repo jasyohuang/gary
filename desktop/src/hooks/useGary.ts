@@ -11,6 +11,7 @@ import type {
   TakeoverRequestDto,
   TaskDto,
   UpdateCheckDto,
+  UpdateProgressDto,
   WorkflowConfigDto,
 } from "../types/gary";
 
@@ -353,9 +354,12 @@ export interface UseGaryResult {
   updateInfo: UpdateCheckDto | null;
   checkingUpdate: boolean;
   updatingCli: boolean;
+  installingUpdate: boolean;
+  updateProgress: UpdateProgressDto | null;
   checkForUpdates: (options?: { silent?: boolean }) => Promise<UpdateCheckDto | null>;
   openExternalUrl: (url: string) => Promise<void>;
   updateGaryCli: () => Promise<CliUpdateResultDto>;
+  installDesktopUpdate: (includeCli?: boolean) => Promise<void>;
 }
 
 export function useGary(): UseGaryResult {
@@ -368,6 +372,8 @@ export function useGary(): UseGaryResult {
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckDto | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
   const [updatingCli, setUpdatingCli] = useState<boolean>(false);
+  const [installingUpdate, setInstallingUpdate] = useState<boolean>(false);
+  const [updateProgress, setUpdateProgress] = useState<UpdateProgressDto | null>(null);
 
   const snapshotRef = useRef<DesktopSnapshot | null>(snapshot);
   snapshotRef.current = snapshot;
@@ -409,6 +415,7 @@ export function useGary(): UseGaryResult {
 
     let cancelled = false;
     let unlisten: UnlistenFn | null = null;
+    let unlistenProgress: UnlistenFn | null = null;
 
     async function bootstrap() {
       try {
@@ -443,6 +450,24 @@ export function useGary(): UseGaryResult {
           setError(err instanceof Error ? err.message : String(err));
         }
       }
+
+      try {
+        const fnProgress = await listen<UpdateProgressDto>(
+          "gary://update-progress",
+          (event) => {
+            if (!cancelled) {
+              setUpdateProgress(event.payload);
+            }
+          },
+        );
+        if (cancelled) {
+          fnProgress();
+        } else {
+          unlistenProgress = fnProgress;
+        }
+      } catch {
+        // Non-fatal: progress bar will remain indeterminate if listener setup fails.
+      }
     }
 
     void bootstrap();
@@ -451,6 +476,9 @@ export function useGary(): UseGaryResult {
       cancelled = true;
       if (unlisten) {
         unlisten();
+      }
+      if (unlistenProgress) {
+        unlistenProgress();
       }
     };
   }, [tauriAvailable]);
@@ -896,6 +924,8 @@ export function useGary(): UseGaryResult {
           cli_asset_name: null,
           desktop_asset_name: null,
           desktop_download_url: null,
+          auto_update_available: false,
+          auto_update_reason: null,
         };
         setUpdateInfo(mock);
         return mock;
@@ -954,6 +984,34 @@ export function useGary(): UseGaryResult {
     }
   }, [tauriAvailable]);
 
+  const installDesktopUpdate = useCallback(
+    async (includeCli = true): Promise<void> => {
+      if (!tauriAvailable) {
+        throw new Error(
+          "One-click desktop auto-update runs inside the native G.A.R.Y. Desktop App.",
+        );
+      }
+      setInstallingUpdate(true);
+      setUpdateProgress({
+        stage: "checking",
+        message: "Verifying signed update manifest…",
+        downloaded_bytes: 0,
+        total_bytes: null,
+        percent: null,
+      });
+      try {
+        await invoke<void>("install_desktop_update", {
+          include_cli: includeCli,
+        });
+      } catch (err) {
+        setInstallingUpdate(false);
+        setUpdateProgress(null);
+        throw err instanceof Error ? err : new Error(String(err));
+      }
+    },
+    [tauriAvailable],
+  );
+
   useEffect(() => {
     if (!tauriAvailable) return;
     void checkForUpdates({ silent: true });
@@ -983,8 +1041,11 @@ export function useGary(): UseGaryResult {
     updateInfo,
     checkingUpdate,
     updatingCli,
+    installingUpdate,
+    updateProgress,
     checkForUpdates,
     openExternalUrl,
     updateGaryCli,
+    installDesktopUpdate,
   };
 }

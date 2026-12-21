@@ -325,6 +325,16 @@ export interface UpdateCheckDto {
   cli_asset_name: string | null;
   desktop_asset_name: string | null;
   desktop_download_url: string | null;
+  auto_update_available: boolean;
+  auto_update_reason: string | null;
+}
+
+export interface UpdateProgressDto {
+  stage: "checking" | "updating_cli" | "downloading" | "installing" | "restarting";
+  message: string;
+  downloaded_bytes: number;
+  total_bytes: number | null;
+  percent: number | null;
 }
 
 export interface CliUpdateResultDto {

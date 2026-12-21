@@ -642,6 +642,8 @@ pub struct UpdateCheckDto {
     pub cli_asset_name: Option<String>,
     pub desktop_asset_name: Option<String>,
     pub desktop_download_url: Option<String>,
+    pub auto_update_available: bool,
+    pub auto_update_reason: Option<String>,
 }
 
 impl From<gary::core::update::UpdateCheck> for UpdateCheckDto {
@@ -657,8 +659,19 @@ impl From<gary::core::update::UpdateCheck> for UpdateCheckDto {
             cli_asset_name: c.cli_asset_name,
             desktop_asset_name: c.desktop_asset_name,
             desktop_download_url: c.desktop_download_url,
+            auto_update_available: false,
+            auto_update_reason: None,
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UpdateProgressDto {
+    pub stage: String,
+    pub message: String,
+    pub downloaded_bytes: u64,
+    pub total_bytes: Option<u64>,
+    pub percent: Option<u8>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

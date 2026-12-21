@@ -138,10 +138,21 @@ jobs:
 
       - name: Build Tauri desktop bundles
         working-directory: desktop
+        shell: bash
         env:
           CI: "true"
           NO_STRIP: "true"
-        run: npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          extra_args=()
+          if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            extra_args+=(--config src-tauri/tauri.updater.conf.json)
+          else
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not set; building unsigned desktop bundles without updater artifacts."
+          fi
+          npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} "${extra_args[@]}"
 
       - name: Collect desktop release bundles
         shell: bash
@@ -152,7 +163,16 @@ jobs:
           bundle_root="target/${{ matrix.target }}/release/bundle"
           for dir in dmg deb appimage msi nsis; do
             if [ -d "${bundle_root}/${dir}" ]; then
-              for file in "${bundle_root}/${dir}"/*.dmg "${bundle_root}/${dir}"/*.deb "${bundle_root}/${dir}"/*.AppImage "${bundle_root}/${dir}"/*.msi "${bundle_root}/${dir}"/*-setup.exe; do
+              for file in \
+                "${bundle_root}/${dir}"/*.dmg \
+                "${bundle_root}/${dir}"/*.deb \
+                "${bundle_root}/${dir}"/*.deb.sig \
+                "${bundle_root}/${dir}"/*.AppImage \
+                "${bundle_root}/${dir}"/*.AppImage.sig \
+                "${bundle_root}/${dir}"/*.msi \
+                "${bundle_root}/${dir}"/*.msi.sig \
+                "${bundle_root}/${dir}"/*-setup.exe \
+                "${bundle_root}/${dir}"/*-setup.exe.sig; do
                 cp -v "$file" release-bundles/
               done
             fi
@@ -216,17 +236,39 @@ jobs:
           build_cli aarch64-apple-darwin gary-darwin-arm64.tar.gz
           build_cli x86_64-apple-darwin gary-darwin-x86_64.tar.gz
 
-      - name: Build macOS Tauri desktop DMG (arm64)
+      - name: Build macOS Tauri desktop bundles (arm64)
         working-directory: desktop
+        shell: bash
         env:
           CI: "true"
-        run: npx tauri build --target aarch64-apple-darwin --bundles dmg
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          extra_args=()
+          if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            extra_args+=(--config src-tauri/tauri.updater.conf.json)
+          else
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not set; building unsigned macOS arm64 bundle."
+          fi
+          npx tauri build --target aarch64-apple-darwin --bundles app,dmg "${extra_args[@]}"
 
-      - name: Build macOS Tauri desktop DMG (x64)
+      - name: Build macOS Tauri desktop bundles (x64)
         working-directory: desktop
+        shell: bash
         env:
           CI: "true"
-        run: npx tauri build --target x86_64-apple-darwin --bundles dmg
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          extra_args=()
+          if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            extra_args+=(--config src-tauri/tauri.updater.conf.json)
+          else
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not set; building unsigned macOS x64 bundle."
+          fi
+          npx tauri build --target x86_64-apple-darwin --bundles app,dmg "${extra_args[@]}"
 
       - name: Collect and verify all macOS release assets
         shell: bash
@@ -241,6 +283,18 @@ jobs:
               cp -v "$file" release-assets/
             done
           done
+          if [ -f target/aarch64-apple-darwin/release/bundle/macos/gary.app.tar.gz ]; then
+            cp -v target/aarch64-apple-darwin/release/bundle/macos/gary.app.tar.gz release-assets/gary_aarch64.app.tar.gz
+          fi
+          if [ -f target/aarch64-apple-darwin/release/bundle/macos/gary.app.tar.gz.sig ]; then
+            cp -v target/aarch64-apple-darwin/release/bundle/macos/gary.app.tar.gz.sig release-assets/gary_aarch64.app.tar.gz.sig
+          fi
+          if [ -f target/x86_64-apple-darwin/release/bundle/macos/gary.app.tar.gz ]; then
+            cp -v target/x86_64-apple-darwin/release/bundle/macos/gary.app.tar.gz release-assets/gary_x64.app.tar.gz
+          fi
+          if [ -f target/x86_64-apple-darwin/release/bundle/macos/gary.app.tar.gz.sig ]; then
+            cp -v target/x86_64-apple-darwin/release/bundle/macos/gary.app.tar.gz.sig release-assets/gary_x64.app.tar.gz.sig
+          fi
           test -f release-assets/gary-darwin-arm64.tar.gz
           test -f release-assets/gary-darwin-x86_64.tar.gz
           arm_dmgs=( release-assets/*_aarch64.dmg )
@@ -263,11 +317,23 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Download all release artifacts
         uses: actions/download-artifact@v4
         with:
           path: release-assets
           merge-multiple: true
+
+      - name: Generate Tauri updater manifest (latest.json)
+        shell: bash
+        run: |
+          python3 scripts/generate_updater_manifest.py \
+            --assets-dir release-assets \
+            --tag "${GITHUB_REF_NAME}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --output release-assets/latest.json
 
       - name: Generate SHA256SUMS.txt
         shell: bash

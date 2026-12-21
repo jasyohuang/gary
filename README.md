@@ -30,7 +30,7 @@ G.A.R.Y. (`gary`) is a zero-dependency **CLI + terminal Watchtower (`gary tui`)*
 
 2. **Restart any open AI CLI or IDE** so it picks up `gary mcp` and the 3 skills (`gary-brainstorm`, `gary-mastermind`, `gary-worker`). Run `gary doctor` anytime to verify.
 
-3. **Updating later:** Run `gary update` to upgrade the CLI and skills from GitHub Releases, or click the update pill (`⌘K` / `Ctrl+K` → **Check for Updates**) in the Desktop App.
+3. **Updating later:** Click **`Update to vX.Y.Z`** in the Desktop App (one-click signed update & restart, including the `gary` CLI & AI skills), or run `gary update` from the terminal.
 
 <details>
 <summary>First Launch Note (Unsigned Binaries on macOS &amp; Windows)</summary>

@@ -4929,6 +4929,90 @@ dialog.gary-modal::backdrop {
   gap: 8px;
 }
 
+.gary-update-fallback-note {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--gary-radius-sm);
+  border: 1px solid var(--gary-border);
+  background: var(--gary-bg-elevated);
+  color: var(--gary-text-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.gary-update-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--gary-text);
+  cursor: pointer;
+  user-select: none;
+}
+
+.gary-update-checkbox input[type="checkbox"] {
+  accent-color: var(--gary-accent);
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
+}
+
+.gary-update-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--gary-radius-sm);
+  border: 1px solid var(--gary-accent-border);
+  background: var(--gary-accent-soft);
+}
+
+.gary-update-progress__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--gary-text);
+}
+
+.gary-update-progress__pct {
+  font-family: var(--gary-font-mono);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--gary-accent);
+}
+
+.gary-update-progress__track {
+  position: relative;
+  height: 6px;
+  width: 100%;
+  border-radius: 999px;
+  background: var(--gary-bg-elevated);
+  overflow: hidden;
+}
+
+.gary-update-progress__fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--gary-accent);
+  transition: width 160ms ease;
+}
+
+.gary-update-progress__fill--indeterminate {
+  width: 40%;
+  animation: gary-update-slide 1.2s ease-in-out infinite;
+}
+
+@keyframes gary-update-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
 .gary-update-footer {
   justify-content: space-between;
   align-items: center;

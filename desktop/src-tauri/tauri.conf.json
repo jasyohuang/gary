@@ -29,6 +29,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "createUpdaterArtifacts": false,
     "category": "DeveloperTool",
     "copyright": "Copyright © 2026 G.A.R.Y.",
     "license": "MIT",
@@ -69,6 +70,17 @@
         "type": "downloadBootstrapper"
       },
       "allowDowngrades": true
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEU5OTQ0MjA5RTkyNDE2QTgKUldTb0ZpVHBDVUtVNmZ0N0NteU1tKzQxbEhpNWx2SGNnMVBET2ZXTUd6OTlYeWV4NWVENXI3dFkK",
+      "endpoints": [
+        "https://github.com/jasyohuang/gary/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }

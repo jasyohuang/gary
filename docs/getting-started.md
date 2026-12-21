@@ -104,7 +104,7 @@ gary update --version v1.1.0
 ```
 
 - After updating, **restart any open AI CLI or IDE** so it reloads the updated `gary mcp` binary.
-- In the **Desktop App**, G.A.R.Y. silently checks GitHub Releases on launch and displays a **`vX.Y.Z available`** badge in the header (or use `⌘K` / `Ctrl+K` → **Check for Updates**). The update dialog lets you download the new Desktop installer directly or update your `gary` CLI & skills in-place.
+- In the **Desktop App**, G.A.R.Y. silently checks GitHub Releases on launch and displays an **`Update to vX.Y.Z`** pill in the header when a signed update is available (or use `⌘K` / `Ctrl+K` → **Check for Updates**). Clicking **Update & Restart** verifies the minisign signature via `latest.json`, optionally upgrades your `gary` CLI & AI skills too, installs the new app in-place, and restarts automatically. For unsigned releases, the modal falls back cleanly to downloading the platform installer and upgrading the CLI in-place.
 
 *(Contributors who want to compile from source can see the developer setup in [CONTRIBUTING.md](../CONTRIBUTING.md).)*
 

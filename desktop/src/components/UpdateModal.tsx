@@ -1,5 +1,9 @@
 import { useEffect, useId, useRef, useState } from "react";
-import type { CliUpdateResultDto, UpdateCheckDto } from "../types/gary";
+import type {
+  CliUpdateResultDto,
+  UpdateCheckDto,
+  UpdateProgressDto,
+} from "../types/gary";
 import { CheckIcon, CloseIcon, DownloadIcon, RefreshIcon } from "./Icons";
 
 export interface UpdateModalProps {
@@ -7,10 +11,13 @@ export interface UpdateModalProps {
   updateInfo: UpdateCheckDto | null;
   checking: boolean;
   updatingCli: boolean;
+  installingUpdate: boolean;
+  updateProgress: UpdateProgressDto | null;
   initialError?: string | null;
   onCheckAgain: () => Promise<UpdateCheckDto | null>;
   onOpenUrl: (url: string) => Promise<void>;
   onUpdateCli: () => Promise<CliUpdateResultDto>;
+  onInstallUpdate: (includeCli: boolean) => Promise<void>;
   onNotify?: (message: string) => void;
   onClose: () => void;
 }
@@ -20,10 +27,13 @@ export function UpdateModal({
   updateInfo,
   checking,
   updatingCli,
+  installingUpdate,
+  updateProgress,
   initialError = null,
   onCheckAgain,
   onOpenUrl,
   onUpdateCli,
+  onInstallUpdate,
   onNotify,
   onClose,
 }: UpdateModalProps) {
@@ -32,6 +42,7 @@ export function UpdateModal({
 
   const [cliResult, setCliResult] = useState<CliUpdateResultDto | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(initialError);
+  const [includeCli, setIncludeCli] = useState<boolean>(true);
 
   useEffect(() => {
     if (open) {
@@ -108,6 +119,21 @@ export function UpdateModal({
     }
   }
 
+  async function handleInstallUpdate() {
+    if (installingUpdate || updatingCli) return;
+    setErrorMessage(null);
+    try {
+      await onInstallUpdate(includeCli);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  function requestClose() {
+    if (installingUpdate) return;
+    onClose();
+  }
+
   const publishedDate = updateInfo?.published_at
     ? new Date(updateInfo.published_at).toLocaleDateString(undefined, {
         year: "numeric",
@@ -116,9 +142,13 @@ export function UpdateModal({
       })
     : null;
 
+  const canAutoUpdate = Boolean(
+    updateInfo?.update_available && updateInfo?.auto_update_available,
+  );
   const desktopLabel = updateInfo?.desktop_asset_name
     ? `Download ${updateInfo.desktop_asset_name}`
     : "Download Desktop Installer";
+  const progressPercent = updateProgress?.percent ?? null;
 
   return (
     <dialog
@@ -127,11 +157,11 @@ export function UpdateModal({
       aria-labelledby={titleId}
       onCancel={(e) => {
         e.preventDefault();
-        onClose();
+        requestClose();
       }}
       onClick={(e) => {
         if (e.target === dialogRef.current) {
-          onClose();
+          requestClose();
         }
       }}
     >
@@ -142,14 +172,17 @@ export function UpdateModal({
               G.A.R.Y. Release Updates
             </h2>
             <p className="gary-modal-subtitle">
-              Check GitHub Releases, download the desktop installer, or upgrade your `gary` CLI &amp; skills in-place.
+              {canAutoUpdate
+                ? "Signed update verified — update G.A.R.Y. Desktop, CLI & AI skills in one click."
+                : "Check GitHub Releases, download the desktop installer, or upgrade your `gary` CLI & skills in-place."}
             </p>
           </div>
           <button
             type="button"
             className="gary-btn gary-btn--icon gary-modal-close"
             aria-label="Close update dialog"
-            onClick={onClose}
+            disabled={installingUpdate}
+            onClick={requestClose}
           >
             <CloseIcon size={15} />
           </button>
@@ -229,30 +262,103 @@ export function UpdateModal({
             </div>
           ) : null}
 
-          <div className="gary-update-actions">
-            <button
-              type="button"
-              className="gary-btn gary-btn--primary"
-              onClick={() => void handleDownloadDesktop()}
-            >
-              <DownloadIcon size={15} />
-              <span>{desktopLabel}</span>
-            </button>
+          {updateInfo?.update_available && !updateInfo.auto_update_available && updateInfo.auto_update_reason ? (
+            <p className="gary-update-fallback-note" role="note">
+              {updateInfo.auto_update_reason}
+            </p>
+          ) : null}
 
-            <button
-              type="button"
-              className="gary-btn gary-btn--secondary"
-              disabled={updatingCli}
-              aria-busy={updatingCli}
-              onClick={() => void handleUpdateCli()}
-            >
-              <RefreshIcon className={updatingCli ? "gary-spin" : undefined} size={15} />
-              <span>
-                {updatingCli
-                  ? "Updating CLI & Skills…"
-                  : "Update `gary` CLI & Skills"}
-              </span>
-            </button>
+          {canAutoUpdate ? (
+            <label className="gary-update-checkbox">
+              <input
+                type="checkbox"
+                checked={includeCli}
+                disabled={installingUpdate}
+                onChange={(e) => setIncludeCli(e.target.checked)}
+              />
+              <span>Also update `gary` CLI &amp; AI skills</span>
+            </label>
+          ) : null}
+
+          {installingUpdate ? (
+            <div className="gary-update-progress" role="status" aria-live="polite">
+              <div className="gary-update-progress__head">
+                <span>{updateProgress?.message ?? "Preparing update…"}</span>
+                {progressPercent !== null ? (
+                  <span className="gary-update-progress__pct">{progressPercent}%</span>
+                ) : null}
+              </div>
+              <div className="gary-update-progress__track" aria-hidden="true">
+                <div
+                  className={`gary-update-progress__fill${
+                    progressPercent === null ? " gary-update-progress__fill--indeterminate" : ""
+                  }`}
+                  style={
+                    progressPercent !== null ? { width: `${progressPercent}%` } : undefined
+                  }
+                />
+              </div>
+            </div>
+          ) : null}
+
+          <div className="gary-update-actions">
+            {canAutoUpdate ? (
+              <>
+                <button
+                  type="button"
+                  className="gary-btn gary-btn--primary"
+                  disabled={installingUpdate || updatingCli}
+                  aria-busy={installingUpdate}
+                  onClick={() => void handleInstallUpdate()}
+                >
+                  <RefreshIcon
+                    className={installingUpdate ? "gary-spin" : undefined}
+                    size={15}
+                  />
+                  <span>
+                    {installingUpdate
+                      ? "Updating & Restarting…"
+                      : `Update & Restart (v${updateInfo?.latest_version})`}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="gary-btn gary-btn--ghost"
+                  disabled={installingUpdate}
+                  onClick={() => void handleDownloadDesktop()}
+                >
+                  <DownloadIcon size={15} />
+                  <span>Download Installer</span>
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="gary-btn gary-btn--primary"
+                  disabled={installingUpdate}
+                  onClick={() => void handleDownloadDesktop()}
+                >
+                  <DownloadIcon size={15} />
+                  <span>{desktopLabel}</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="gary-btn gary-btn--secondary"
+                  disabled={updatingCli || installingUpdate}
+                  aria-busy={updatingCli}
+                  onClick={() => void handleUpdateCli()}
+                >
+                  <RefreshIcon className={updatingCli ? "gary-spin" : undefined} size={15} />
+                  <span>
+                    {updatingCli
+                      ? "Updating CLI & Skills…"
+                      : "Update `gary` CLI & Skills"}
+                  </span>
+                </button>
+              </>
+            )}
           </div>
 
           <footer className="gary-modal-footer gary-update-footer">
@@ -260,7 +366,7 @@ export function UpdateModal({
               <button
                 type="button"
                 className="gary-btn gary-btn--ghost"
-                disabled={checking}
+                disabled={checking || installingUpdate}
                 onClick={() => void handleCheckAgain()}
               >
                 <RefreshIcon className={checking ? "gary-spin" : undefined} size={14} />
@@ -269,6 +375,7 @@ export function UpdateModal({
               <button
                 type="button"
                 className="gary-btn gary-btn--ghost"
+                disabled={installingUpdate}
                 onClick={() => void handleOpenReleasePage()}
               >
                 Open Release Page
@@ -277,7 +384,8 @@ export function UpdateModal({
             <button
               type="button"
               className="gary-btn gary-btn--secondary"
-              onClick={onClose}
+              disabled={installingUpdate}
+              onClick={requestClose}
             >
               Close
             </button>
