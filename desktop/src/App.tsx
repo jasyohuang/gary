@@ -17,6 +17,7 @@ import { PulseView } from "./components/PulseView";
 import { RadarView } from "./components/RadarView";
 import { SettingsModal } from "./components/SettingsModal";
 import { Sidebar, type DesktopTab } from "./components/Sidebar";
+import { TakeoverModal } from "./components/TakeoverModal";
 import { UpdateModal } from "./components/UpdateModal";
 import { useGary } from "./hooks/useGary";
 import type { DesktopSnapshot, StoreMode } from "./types/gary";
@@ -194,6 +195,7 @@ export function App() {
   const [focusedTaskId, setFocusedTaskId] = useState<string | null>(null);
   const [focusedFilePath, setFocusedFilePath] = useState<string | null>(null);
   const [takeoverBusy, setTakeoverBusy] = useState<"approve" | "deny" | null>(null);
+  const [dismissedTakeoverId, setDismissedTakeoverId] = useState<number | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   // Empty boot screen inline "Open / Initialize Repo…" form state
@@ -247,6 +249,20 @@ export function App() {
       setNowMs(Date.now());
     }
   }, [snapshot?.generated_at]);
+
+  useEffect(() => {
+    if (!snapshot?.pending_takeover && dismissedTakeoverId !== null) {
+      setDismissedTakeoverId(null);
+    }
+  }, [snapshot?.pending_takeover, dismissedTakeoverId]);
+
+  const takeoverModalOpen = Boolean(
+    snapshot?.pending_takeover &&
+      snapshot.pending_takeover.request_id !== dismissedTakeoverId &&
+      !commandPaletteOpen &&
+      !settingsOpen &&
+      !updateModalOpen,
+  );
 
   const clearFocusedTask = useCallback(() => {
     setFocusedTaskId(null);
@@ -902,6 +918,14 @@ export function App() {
                 <div className="gary-global-takeover__actions">
                   <button
                     type="button"
+                    className="gary-btn gary-btn--xs gary-btn--secondary"
+                    disabled={takeoverBusy !== null}
+                    onClick={() => setDismissedTakeoverId(null)}
+                  >
+                    Review Popup
+                  </button>
+                  <button
+                    type="button"
                     className="gary-btn gary-btn--xs gary-btn--primary"
                     disabled={takeoverBusy !== null}
                     onClick={() =>
@@ -1078,6 +1102,23 @@ export function App() {
             onClose={() => {
               setUpdateModalOpen(false);
               setUpdateInitialError(null);
+            }}
+          />
+
+          <TakeoverModal
+            open={takeoverModalOpen}
+            request={snapshot.pending_takeover}
+            busy={takeoverBusy}
+            onApprove={async (requestId) => {
+              await handleTakeoverAction("approve", requestId);
+            }}
+            onDeny={async (requestId) => {
+              await handleTakeoverAction("deny", requestId);
+            }}
+            onDefer={() => {
+              if (snapshot.pending_takeover) {
+                setDismissedTakeoverId(snapshot.pending_takeover.request_id);
+              }
             }}
           />
 

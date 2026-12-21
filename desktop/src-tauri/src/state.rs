@@ -11,6 +11,7 @@ use gary::core::liveness;
 use gary::core::locks::{self, LockRecord};
 use gary::core::mastermind::{self, MastermindDoc};
 use gary::core::pet::{self, PetState};
+use gary::core::plan;
 use gary::core::sessions;
 use gary::graph::query::{ModuleCouplingRow, file_neighbors, module_coupling_table};
 use gary::store::paths::{ProjectPaths, StoreMode, gary_data_dir};
@@ -20,8 +21,8 @@ use gary::worktree;
 
 use crate::types::{
     CollisionAlertDto, DesktopSnapshot, LockDto, MastermindDocDto, MastermindLogEntryDto,
-    PetDto, ProjectEntryDto, RadarNodeDto, SessionDto, TakeoverRequestDto, TaskDto, WaveDto,
-    WorkflowConfigDto,
+    PetDto, PlanDto, ProjectEntryDto, RadarNodeDto, SessionDto, TakeoverRequestDto, TaskDto,
+    WaveDto, WorkflowConfigDto,
 };
 
 #[derive(Debug, Default)]
@@ -252,6 +253,8 @@ pub fn build_empty_snapshot() -> DesktopSnapshot {
         mastermind_log: Vec::new(),
         pending_takeover: None,
         projects: list_project_entries(None),
+        plans: Vec::new(),
+        active_plan_id: None,
     }
 }
 
@@ -312,6 +315,9 @@ pub fn build_snapshot_from_store(store: &Store) -> anyhow::Result<DesktopSnapsho
         .collect();
     let pending_takeover = sessions::latest_pending_takeover(&store.conn)?
         .map(TakeoverRequestDto::from);
+    let plan_records = plan::list_plans(&store.conn)?;
+    let active_plan_id = plan::active_or_latest_plan_id(&plan_records);
+    let plans: Vec<PlanDto> = plan_records.into_iter().map(PlanDto::from).collect();
 
     // Compute dirty worktree files per `in_progress` task and 1-hop / 2-hop collisions.
     let mut dirty_by_task: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -384,6 +390,8 @@ pub fn build_snapshot_from_store(store: &Store) -> anyhow::Result<DesktopSnapsho
         mastermind_log,
         pending_takeover,
         projects,
+        plans,
+        active_plan_id,
     })
 }
 

@@ -59,6 +59,21 @@ pub struct SessionRecord {
     pub started_at: i64,
     pub last_seen: i64,
     pub proc_start_time: Option<i64>,
+    #[serde(default)]
+    pub last_completed_task_id: Option<String>,
+    #[serde(default)]
+    pub completed_tasks_count: u64,
+}
+
+impl SessionRecord {
+    /// Returns `true` when this worker session finished at least one task and is now idle
+    /// with no task assigned (so it does not need to wait on `claim_task`).
+    pub fn is_completed_worker(&self) -> bool {
+        self.role == Role::Worker
+            && self.status == "idle"
+            && self.current_task_id.is_none()
+            && self.completed_tasks_count > 0
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -215,10 +230,11 @@ fn register_inner(
             }
 
             if let Some((other_id, other_client, other_model, other_pid)) = live_others.first() {
-                if !force_takeover {
+                let done_reason = is_current_mastermind_done_tx(tx, other_id)?;
+                if !force_takeover && done_reason.is_none() {
                     if require_tui_confirm {
                         bail!(
-                            "mastermind lease held by session {other_id} ({other_client}, model {}, pid {other_pid}); pass force_takeover=true to request takeover confirmation in gary tui",
+                            "mastermind lease held by session {other_id} ({other_client}, model {}, pid {other_pid}); pass force_takeover=true to request handover confirmation in gary tui or the G.A.R.Y. Desktop App",
                             other_model.as_deref().unwrap_or("unknown")
                         );
                     } else {
@@ -229,6 +245,14 @@ fn register_inner(
                 }
 
                 if require_tui_confirm {
+                    let effective_reason = if !clean_reason.is_empty() {
+                        clean_reason.clone()
+                    } else if let Some(dr) = done_reason {
+                        dr.to_string()
+                    } else {
+                        "Mastermind handover requested".to_string()
+                    };
+
                     tx.execute(
                         "UPDATE sessions
                          SET model = ?1, last_seen = ?2,
@@ -252,21 +276,12 @@ fn register_inner(
                         .ok();
 
                     let req_id = if let Some(eid) = existing_id {
-                        if clean_reason.is_empty() {
-                            tx.execute(
-                                "UPDATE mastermind_takeovers
-                                 SET challenger_model = ?1
-                                 WHERE request_id = ?2",
-                                params![model, eid],
-                            )?;
-                        } else {
-                            tx.execute(
-                                "UPDATE mastermind_takeovers
-                                 SET challenger_model = ?1, reason = ?2
-                                 WHERE request_id = ?3",
-                                params![model, clean_reason, eid],
-                            )?;
-                        }
+                        tx.execute(
+                            "UPDATE mastermind_takeovers
+                             SET challenger_model = ?1, reason = ?2
+                             WHERE request_id = ?3",
+                            params![model, effective_reason, eid],
+                        )?;
                         eid
                     } else {
                         tx.execute(
@@ -282,7 +297,7 @@ fn register_inner(
                                 other_id,
                                 other_client,
                                 other_model,
-                                clean_reason,
+                                effective_reason,
                                 now
                             ],
                         )?;
@@ -294,12 +309,17 @@ fn register_inner(
                     return Ok(RegisterOutcome::PendingTakeover(req));
                 }
 
+                let reason_kind = if done_reason.is_some() && !force_takeover {
+                    "handover_after_done"
+                } else {
+                    "force_takeover"
+                };
                 for (oid, _, omodel, _) in live_others {
                     tx.execute(
                         "UPDATE sessions SET role = 'unassigned', last_seen = ?1 WHERE session_id = ?2",
                         params![now, oid],
                     )?;
-                    takeover_from = Some((oid, omodel, "force_takeover"));
+                    takeover_from = Some((oid, omodel, reason_kind));
                 }
             }
 
@@ -635,10 +655,42 @@ pub fn require_role(
     Ok(sess)
 }
 
+fn is_current_mastermind_done_tx(
+    tx: &Transaction<'_>,
+    current_session_id: &str,
+) -> anyhow::Result<Option<&'static str>> {
+    let latest_event: Option<String> = tx
+        .query_row(
+            "SELECT event_kind FROM mastermind_log
+             WHERE session_id = ?1
+             ORDER BY entry_id DESC
+             LIMIT 1",
+            [current_session_id],
+            |r| r.get(0),
+        )
+        .ok();
+    if latest_event.as_deref() == Some("handoff") {
+        return Ok(Some("Previous Mastermind logged a handoff checkpoint"));
+    }
+
+    let (total, non_done): (i64, i64) = tx.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(CASE WHEN status != 'done' THEN 1 ELSE 0 END), 0)
+         FROM tasks",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if total > 0 && non_done == 0 {
+        return Ok(Some("Previous Mastermind completed the current development plan"));
+    }
+
+    Ok(None)
+}
+
 pub fn get_session(conn: &Connection, session_id: &str) -> anyhow::Result<Option<SessionRecord>> {
     let mut stmt = conn.prepare(
         "SELECT session_id, client_name, client_version, model, pid, ppid,
-                role, status, current_task_id, started_at, last_seen, proc_start_time
+                role, status, current_task_id, started_at, last_seen, proc_start_time,
+                last_completed_task_id, completed_tasks_count
          FROM sessions WHERE session_id = ?1",
     )?;
     let mut rows = stmt.query_map([session_id], map_session_row)?;
@@ -652,7 +704,8 @@ pub fn get_session(conn: &Connection, session_id: &str) -> anyhow::Result<Option
 fn get_session_tx(tx: &Transaction<'_>, session_id: &str) -> anyhow::Result<Option<SessionRecord>> {
     let mut stmt = tx.prepare(
         "SELECT session_id, client_name, client_version, model, pid, ppid,
-                role, status, current_task_id, started_at, last_seen, proc_start_time
+                role, status, current_task_id, started_at, last_seen, proc_start_time,
+                last_completed_task_id, completed_tasks_count
          FROM sessions WHERE session_id = ?1",
     )?;
     let mut rows = stmt.query_map([session_id], map_session_row)?;
@@ -666,7 +719,8 @@ fn get_session_tx(tx: &Transaction<'_>, session_id: &str) -> anyhow::Result<Opti
 pub fn list_sessions(conn: &Connection) -> anyhow::Result<Vec<SessionRecord>> {
     let mut stmt = conn.prepare(
         "SELECT session_id, client_name, client_version, model, pid, ppid,
-                role, status, current_task_id, started_at, last_seen, proc_start_time
+                role, status, current_task_id, started_at, last_seen, proc_start_time,
+                last_completed_task_id, completed_tasks_count
          FROM sessions
          ORDER BY CASE WHEN status = 'disconnected' THEN 1 ELSE 0 END, last_seen DESC",
     )?;
@@ -694,5 +748,7 @@ fn map_session_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<SessionRecord> {
         started_at: r.get(9)?,
         last_seen: r.get(10)?,
         proc_start_time: r.get(11)?,
+        last_completed_task_id: r.get(12)?,
+        completed_tasks_count: r.get::<_, i64>(13)?.max(0) as u64,
     })
 }

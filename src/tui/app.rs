@@ -14,6 +14,7 @@ use crate::core::liveness;
 use crate::core::locks::{self, LockRecord};
 use crate::core::mastermind::{self, MastermindDoc, MastermindLogEntry};
 use crate::core::pet::{self, PetState};
+use crate::core::plan::{self, PlanRecord};
 use crate::core::sessions::{self, SessionRecord, TakeoverRequest};
 use crate::core::tasks;
 use crate::graph;
@@ -248,6 +249,8 @@ pub struct TuiSnapshot {
     pub mastermind_doc: MastermindDoc,
     pub mastermind_log: Vec<MastermindLogEntry>,
     pub pending_takeover: Option<TakeoverRequest>,
+    pub plans: Vec<PlanRecord>,
+    pub active_plan_id: Option<String>,
 }
 
 pub struct AppState {
@@ -268,6 +271,7 @@ pub struct AppState {
     pub selected_radar: usize,
     pub selected_gate: usize,
     pub selected_plan: usize,
+    pub selected_plan_filter: Option<String>,
     pub collapsed_radar_dirs: HashSet<String>,
     tracked_pulse_id: Option<String>,
     tracked_board_id: Option<String>,
@@ -313,6 +317,7 @@ impl AppState {
             selected_radar: 0,
             selected_gate: 0,
             selected_plan: 0,
+            selected_plan_filter: None,
             collapsed_radar_dirs: HashSet::new(),
             tracked_pulse_id: None,
             tracked_board_id: None,
@@ -700,6 +705,65 @@ impl AppState {
             .collect()
     }
 
+    /// Resolved plan ID currently focused in `[5] Plan` (`None` means All Plans).
+    pub fn effective_plan_id(&self) -> Option<&str> {
+        match self.selected_plan_filter.as_deref() {
+            Some("__all__") => None,
+            Some(pid) if self.snapshot.plans.iter().any(|p| p.plan_id == pid) => Some(pid),
+            _ => self.snapshot.active_plan_id.as_deref(),
+        }
+    }
+
+    pub fn cycle_plan(&mut self, dir: i32) {
+        if self.snapshot.plans.is_empty() {
+            return;
+        }
+        // Cycle: [P_0, P_1, ..., "__all__"]
+        let mut choices: Vec<String> = self
+            .snapshot
+            .plans
+            .iter()
+            .map(|p| p.plan_id.clone())
+            .collect();
+        if choices.len() > 1 {
+            choices.push("__all__".to_string());
+        }
+        if choices.len() <= 1 {
+            return;
+        }
+        let current_key = match self.selected_plan_filter.as_deref() {
+            Some("__all__") => "__all__",
+            Some(pid) => pid,
+            None => self
+                .snapshot
+                .active_plan_id
+                .as_deref()
+                .unwrap_or(&choices[0]),
+        };
+        let cur_idx = choices
+            .iter()
+            .position(|c| c == current_key)
+            .unwrap_or(0);
+        let len = choices.len() as isize;
+        let next_idx = ((cur_idx as isize) + (dir as isize)).rem_euclid(len) as usize;
+        let next_choice = choices[next_idx].clone();
+        self.selected_plan_filter = Some(next_choice);
+        self.selected_plan = 0;
+        self.sync_tracked_selections();
+    }
+
+    pub fn plan_scoped_tasks(&self) -> Vec<&TaskRecord> {
+        match self.effective_plan_id() {
+            Some(pid) => self
+                .snapshot
+                .tasks
+                .iter()
+                .filter(|t| t.plan_id.as_deref() == Some(pid))
+                .collect(),
+            None => self.snapshot.tasks.iter().collect(),
+        }
+    }
+
     pub fn ordered_plan_tasks(&self) -> Vec<&TaskRecord> {
         let q = self.filter_text.trim().to_ascii_lowercase();
         let sess_map: HashMap<&str, &SessionRecord> = self
@@ -709,9 +773,8 @@ impl AppState {
             .map(|s| (s.session_id.as_str(), s))
             .collect();
         let mut items: Vec<&TaskRecord> = self
-            .snapshot
-            .tasks
-            .iter()
+            .plan_scoped_tasks()
+            .into_iter()
             .filter(|t| {
                 if q.is_empty() {
                     return true;
@@ -1671,6 +1734,8 @@ pub fn load_snapshot(
     let mastermind_doc = mastermind::load_doc(&conn);
     let mastermind_log = mastermind::list_log(&conn, 12)?;
     let pending_takeover = sessions::latest_pending_takeover(&conn)?;
+    let plans = plan::list_plans(&conn)?;
+    let active_plan_id = plan::active_or_latest_plan_id(&plans);
     let task_wave = task_wave_map(&tasks);
     let waves = compute_execution_waves(&tasks, workflow_config.max_parallel_workers);
     let mut starter_prompts = HashMap::new();
@@ -1702,5 +1767,7 @@ pub fn load_snapshot(
         mastermind_doc,
         mastermind_log,
         pending_takeover,
+        plans,
+        active_plan_id,
     })
 }

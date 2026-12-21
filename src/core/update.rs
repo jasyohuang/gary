@@ -207,8 +207,34 @@ pub fn select_desktop_asset<'a>(
             }),
         ("linux", "x86_64") => assets
             .iter()
-            .find(|a| a.name.ends_with(".AppImage"))
-            .or_else(|| assets.iter().find(|a| a.name.to_ascii_lowercase().ends_with(".deb"))),
+            .find(|a| {
+                let lower = a.name.to_ascii_lowercase();
+                lower.ends_with(".appimage")
+                    && (lower.contains("amd64") || lower.contains("x86_64") || lower.contains("x64"))
+            })
+            .or_else(|| {
+                assets.iter().find(|a| {
+                    let lower = a.name.to_ascii_lowercase();
+                    lower.ends_with(".deb")
+                        && (lower.contains("amd64")
+                            || lower.contains("x86_64")
+                            || lower.contains("x64"))
+                })
+            }),
+        ("linux", "aarch64") => assets
+            .iter()
+            .find(|a| {
+                let lower = a.name.to_ascii_lowercase();
+                lower.ends_with(".appimage")
+                    && (lower.contains("aarch64") || lower.contains("arm64"))
+            })
+            .or_else(|| {
+                assets.iter().find(|a| {
+                    let lower = a.name.to_ascii_lowercase();
+                    lower.ends_with(".deb")
+                        && (lower.contains("aarch64") || lower.contains("arm64"))
+                })
+            }),
         ("windows", "x86_64") => assets
             .iter()
             .find(|a| a.name.to_ascii_lowercase().ends_with("-setup.exe"))
@@ -820,6 +846,7 @@ mod tests {
         let assets = vec![
             make_asset("gary_1.1.0_aarch64.dmg"),
             make_asset("gary_1.1.0_x64.dmg"),
+            make_asset("gary_1.1.0_arm64.deb"),
             make_asset("gary_1.1.0_amd64.deb"),
             make_asset("gary_1.1.0_amd64.AppImage"),
             make_asset("gary_1.1.0_x64_en-US.msi"),
@@ -836,6 +863,10 @@ mod tests {
         assert_eq!(
             select_desktop_asset(&assets, "linux", "x86_64").map(|a| a.name.as_str()),
             Some("gary_1.1.0_amd64.AppImage")
+        );
+        assert_eq!(
+            select_desktop_asset(&assets, "linux", "aarch64").map(|a| a.name.as_str()),
+            Some("gary_1.1.0_arm64.deb")
         );
         assert_eq!(
             select_desktop_asset(&assets, "windows", "x86_64").map(|a| a.name.as_str()),

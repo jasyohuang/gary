@@ -11,6 +11,7 @@ use crate::core::brief::{
 use crate::core::config::{self, WorkflowConfig};
 use crate::core::locks;
 use crate::core::mastermind::{self, MastermindDoc, MastermindDocPatch, MastermindLogEntry};
+use crate::core::plan::{self, PlanRecord};
 use crate::core::sessions::{self, Role, SessionRecord, TakeoverRequest};
 use crate::graph::query::{ActiveLockInfo, GraphSlice, query_graph};
 use crate::store::Store;
@@ -40,8 +41,20 @@ pub struct LockInput {
     pub expires_in_minutes: Option<i64>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PlanSpec {
+    pub plan_id: Option<String>,
+    pub plan_title: Option<String>,
+    pub plan_goal: Option<String>,
+    #[serde(default)]
+    pub new_plan: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlanResult {
+    pub plan_id: String,
+    pub plan_title: String,
+    pub created_new_plan: bool,
     pub task_ids: Vec<String>,
     pub lock_ids: Vec<i64>,
     pub waves: Vec<ExecutionWave>,
@@ -104,6 +117,10 @@ pub struct SyncStateResult {
     pub mastermind_doc: MastermindDoc,
     pub mastermind_log: Vec<MastermindLogEntry>,
     pub pending_takeover: Option<TakeoverRequest>,
+    #[serde(default)]
+    pub plans: Vec<PlanRecord>,
+    #[serde(default)]
+    pub active_plan_id: Option<String>,
 }
 
 /// Create/update DAG tasks and optional module locks (`Mastermind` only).
@@ -125,11 +142,38 @@ pub fn plan_tasks_with_doc(
     locks_in: Vec<LockInput>,
     doc_patch: Option<&MastermindDocPatch>,
 ) -> anyhow::Result<PlanResult> {
+    plan_tasks_with_options(store, session_id, tasks, locks_in, doc_patch, None)
+}
+
+/// Create/update DAG tasks, module locks, optional continuity doc, and explicit or
+/// automatic multi-plan selection (`Mastermind` only).
+pub fn plan_tasks_with_options(
+    store: &mut Store,
+    session_id: &str,
+    tasks: Vec<TaskInput>,
+    locks_in: Vec<LockInput>,
+    doc_patch: Option<&MastermindDocPatch>,
+    plan_spec: Option<&PlanSpec>,
+) -> anyhow::Result<PlanResult> {
     let sess = sessions::require_role(&store.conn, session_id, Role::Mastermind, "plan_tasks")?;
     let sess_model = sess.model;
     let now = now_ms();
 
-    let (assigned_ids, lock_ids, mastermind_doc) = store.tx(|tx| {
+    let (assigned_ids, lock_ids, mastermind_doc, resolved_plan_id, resolved_plan_title, created_new_plan) =
+        store.tx(|tx| {
+        // 1. Mark any active plan whose tasks are all done as completed so new features roll over.
+        auto_complete_finished_plans_tx(tx, now)?;
+
+        // 2. Resolve or create the target plan.
+        let (target_plan_id, target_plan_title, created_new_plan) = resolve_or_create_plan_tx(
+            tx,
+            session_id,
+            &tasks,
+            doc_patch,
+            plan_spec,
+            now,
+        )?;
+
         // Determine next T-number for auto-generated task IDs.
         let mut next_num = next_task_number(tx)?;
         let mut assigned_ids = Vec::with_capacity(tasks.len());
@@ -173,8 +217,8 @@ pub fn plan_tasks_with_doc(
                     tx.execute(
                         "INSERT INTO tasks
                          (task_id, title, spec, acceptance_criteria, status,
-                          depends_on_json, modules_json, priority, created_at, updated_at)
-                         VALUES (?1, ?2, ?3, ?4, 'ready', ?5, ?6, ?7, ?8, ?8)",
+                          depends_on_json, modules_json, priority, created_at, updated_at, plan_id)
+                         VALUES (?1, ?2, ?3, ?4, 'ready', ?5, ?6, ?7, ?8, ?8, ?9)",
                         params![
                             tid,
                             t.title,
@@ -183,7 +227,8 @@ pub fn plan_tasks_with_doc(
                             deps_json,
                             mods_json,
                             prio,
-                            now
+                            now,
+                            target_plan_id
                         ],
                     )?;
                 }
@@ -192,8 +237,8 @@ pub fn plan_tasks_with_doc(
                         "UPDATE tasks
                          SET title = ?1, spec = ?2, acceptance_criteria = ?3,
                              depends_on_json = ?4, modules_json = ?5, priority = ?6,
-                             updated_at = ?7
-                         WHERE task_id = ?8",
+                             updated_at = ?7, plan_id = COALESCE(plan_id, ?8)
+                         WHERE task_id = ?9",
                         params![
                             t.title,
                             t.spec,
@@ -202,6 +247,7 @@ pub fn plan_tasks_with_doc(
                             mods_json,
                             prio,
                             now,
+                            target_plan_id,
                             tid
                         ],
                     )?;
@@ -212,8 +258,8 @@ pub fn plan_tasks_with_doc(
                         "UPDATE tasks
                          SET title = ?1, spec = ?2, acceptance_criteria = ?3,
                              depends_on_json = ?4, modules_json = ?5, priority = ?6,
-                             updated_at = ?7
-                         WHERE task_id = ?8",
+                             updated_at = ?7, plan_id = COALESCE(plan_id, ?8)
+                         WHERE task_id = ?9",
                         params![
                             t.title,
                             t.spec,
@@ -222,12 +268,16 @@ pub fn plan_tasks_with_doc(
                             mods_json,
                             prio,
                             now,
+                            target_plan_id,
                             tid
                         ],
                     )?;
                 }
             }
         }
+
+        // Re-sync plan status after upserts (if an existing completed plan got a new unfinished task, reopen it).
+        sync_plan_status_tx(tx, &target_plan_id, now)?;
 
         // Validate all dependency references exist and the full graph is acyclic.
         validate_dag_tx(tx)?;
@@ -304,12 +354,23 @@ pub fn plan_tasks_with_doc(
             current
         };
 
-        Ok((assigned_ids, lock_ids, doc_after))
+        Ok((
+            assigned_ids,
+            lock_ids,
+            doc_after,
+            target_plan_id,
+            target_plan_title,
+            created_new_plan,
+        ))
     })?;
 
     let all_tasks = brief::list_tasks(&store.conn)?;
+    let scoped_tasks: Vec<TaskRecord> = all_tasks
+        .into_iter()
+        .filter(|t| t.plan_id.as_deref() == Some(resolved_plan_id.as_str()))
+        .collect();
     let cfg = config::load_workflow_config(&store.conn);
-    let waves = brief::compute_execution_waves(&all_tasks, cfg.max_parallel_workers);
+    let waves = brief::compute_execution_waves(&scoped_tasks, cfg.max_parallel_workers);
     let mut starter_prompts = Vec::new();
     for tid in &assigned_ids {
         if let Ok(sp) = brief::build_starter_prompt(store, tid) {
@@ -318,12 +379,229 @@ pub fn plan_tasks_with_doc(
     }
 
     Ok(PlanResult {
+        plan_id: resolved_plan_id,
+        plan_title: resolved_plan_title,
+        created_new_plan,
         task_ids: assigned_ids,
         lock_ids,
         waves,
         starter_prompts,
         mastermind_doc,
     })
+}
+
+fn auto_complete_finished_plans_tx(
+    tx: &rusqlite::Transaction<'_>,
+    now: i64,
+) -> anyhow::Result<()> {
+    tx.execute(
+        "UPDATE plans
+         SET status = 'completed',
+             completed_at = COALESCE(completed_at, ?1),
+             updated_at = ?1
+         WHERE status = 'active'
+           AND EXISTS (SELECT 1 FROM tasks t WHERE t.plan_id = plans.plan_id)
+           AND NOT EXISTS (
+               SELECT 1 FROM tasks t
+               WHERE t.plan_id = plans.plan_id AND t.status != 'done'
+           )",
+        [now],
+    )?;
+    Ok(())
+}
+
+fn sync_plan_status_tx(
+    tx: &rusqlite::Transaction<'_>,
+    plan_id: &str,
+    now: i64,
+) -> anyhow::Result<()> {
+    let (total, non_done): (i64, i64) = tx.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(CASE WHEN status != 'done' THEN 1 ELSE 0 END), 0)
+         FROM tasks WHERE plan_id = ?1",
+        [plan_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if total == 0 {
+        return Ok(());
+    }
+    if non_done == 0 {
+        tx.execute(
+            "UPDATE plans
+             SET status = 'completed',
+                 completed_at = COALESCE(completed_at, ?1),
+                 updated_at = ?1
+             WHERE plan_id = ?2 AND status != 'archived'",
+            params![now, plan_id],
+        )?;
+    } else {
+        tx.execute(
+            "UPDATE plans
+             SET status = 'active',
+                 completed_at = NULL,
+                 updated_at = ?1
+             WHERE plan_id = ?2 AND status != 'archived'",
+            params![now, plan_id],
+        )?;
+    }
+    Ok(())
+}
+
+fn next_plan_number_tx(tx: &rusqlite::Transaction<'_>) -> anyhow::Result<u64> {
+    let mut stmt = tx.prepare("SELECT plan_id FROM plans")?;
+    let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+    let mut max_n = 0u64;
+    for r in rows {
+        let id = r?;
+        if let Some(rest) = id.strip_prefix('P')
+            && let Ok(n) = rest.parse::<u64>()
+        {
+            max_n = max_n.max(n);
+        }
+    }
+    Ok(max_n + 1)
+}
+
+fn derive_plan_title(
+    next_num: u64,
+    tasks: &[TaskInput],
+    doc_patch: Option<&MastermindDocPatch>,
+    plan_spec: Option<&PlanSpec>,
+) -> String {
+    let candidate = plan_spec
+        .and_then(|s| s.plan_title.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            plan_spec
+                .and_then(|s| s.plan_goal.as_deref())
+                .and_then(|g| g.lines().map(str::trim).find(|l| !l.is_empty()))
+        })
+        .or_else(|| {
+            doc_patch
+                .and_then(|d| d.project_goal.as_deref())
+                .and_then(|g| g.lines().map(str::trim).find(|l| !l.is_empty()))
+        })
+        .or_else(|| {
+            tasks
+                .first()
+                .map(|t| t.title.trim())
+                .filter(|s| !s.is_empty())
+        });
+
+    match candidate {
+        Some(raw) => {
+            let mut chars = raw.chars();
+            let mut out: String = chars.by_ref().take(80).collect();
+            if chars.next().is_some() {
+                out.push('…');
+            }
+            out
+        }
+        None => format!("Development Plan {next_num}"),
+    }
+}
+
+fn resolve_or_create_plan_tx(
+    tx: &rusqlite::Transaction<'_>,
+    session_id: &str,
+    tasks: &[TaskInput],
+    doc_patch: Option<&MastermindDocPatch>,
+    plan_spec: Option<&PlanSpec>,
+    now: i64,
+) -> anyhow::Result<(String, String, bool)> {
+    let explicit_id = plan_spec
+        .and_then(|s| s.plan_id.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let force_new = plan_spec.is_some_and(|s| s.new_plan);
+    let explicit_title = plan_spec
+        .and_then(|s| s.plan_title.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let explicit_goal = plan_spec
+        .and_then(|s| s.plan_goal.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    if let Some(pid) = explicit_id {
+        worktree::validate_task_id(pid)?;
+        let existing: Option<String> = tx
+            .query_row("SELECT title FROM plans WHERE plan_id = ?1", [pid], |r| {
+                r.get(0)
+            })
+            .ok();
+        if let Some(cur_title) = existing {
+            let final_title = explicit_title.unwrap_or(&cur_title).to_string();
+            if explicit_title.is_some() || explicit_goal.is_some() {
+                tx.execute(
+                    "UPDATE plans
+                     SET title = ?1,
+                         goal = COALESCE(?2, goal),
+                         updated_at = ?3
+                     WHERE plan_id = ?4",
+                    params![final_title, explicit_goal, now, pid],
+                )?;
+            }
+            return Ok((pid.to_string(), final_title, false));
+        }
+        let next_n = next_plan_number_tx(tx)?;
+        let title = derive_plan_title(next_n, tasks, doc_patch, plan_spec);
+        let goal = explicit_goal
+            .or_else(|| doc_patch.and_then(|d| d.project_goal.as_deref()))
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        tx.execute(
+            "INSERT INTO plans
+             (plan_id, title, goal, status, blueprint_path, created_by_session_id, created_at, updated_at, completed_at)
+             VALUES (?1, ?2, ?3, 'active', NULL, ?4, ?5, ?5, NULL)",
+            params![pid, title, goal, session_id, now],
+        )?;
+        return Ok((pid.to_string(), title, true));
+    }
+
+    if !force_new {
+        let active: Option<(String, String)> = tx
+            .query_row(
+                "SELECT plan_id, title FROM plans
+                 WHERE status = 'active'
+                 ORDER BY created_at DESC, plan_id DESC
+                 LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .ok();
+        if let Some((pid, cur_title)) = active {
+            let final_title = explicit_title.unwrap_or(&cur_title).to_string();
+            if explicit_title.is_some() || explicit_goal.is_some() {
+                tx.execute(
+                    "UPDATE plans
+                     SET title = ?1,
+                         goal = COALESCE(?2, goal),
+                         updated_at = ?3
+                     WHERE plan_id = ?4",
+                    params![final_title, explicit_goal, now, pid],
+                )?;
+            }
+            return Ok((pid, final_title, false));
+        }
+    }
+
+    let next_n = next_plan_number_tx(tx)?;
+    let pid = format!("P{next_n:03}");
+    let title = derive_plan_title(next_n, tasks, doc_patch, plan_spec);
+    let goal = explicit_goal
+        .or_else(|| doc_patch.and_then(|d| d.project_goal.as_deref()))
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    tx.execute(
+        "INSERT INTO plans
+         (plan_id, title, goal, status, blueprint_path, created_by_session_id, created_at, updated_at, completed_at)
+         VALUES (?1, ?2, ?3, 'active', NULL, ?4, ?5, ?5, NULL)",
+        params![pid, title, goal, session_id, now],
+    )?;
+    Ok((pid, title, true))
 }
 
 fn next_task_number(tx: &rusqlite::Transaction<'_>) -> anyhow::Result<u64> {
@@ -471,7 +749,11 @@ pub fn claim_task(
                     break;
                 }
             }
-            picked.ok_or_else(|| anyhow::anyhow!("no unblocked ready or orphaned tasks available"))?
+            picked.ok_or_else(|| {
+                anyhow::anyhow!(
+                    "no unblocked ready or orphaned tasks available — worker session is complete and does not need to wait"
+                )
+            })?
         };
 
         let branch = format!("gary/{chosen_id}");
@@ -632,8 +914,14 @@ pub fn submit(
             params![now, task_id],
         )?;
         tx.execute(
-            "UPDATE sessions SET status = 'idle', current_task_id = NULL, last_seen = ?1 WHERE session_id = ?2",
-            params![now, session_id],
+            "UPDATE sessions
+             SET status = 'idle',
+                 current_task_id = NULL,
+                 last_completed_task_id = ?1,
+                 completed_tasks_count = completed_tasks_count + 1,
+                 last_seen = ?2
+             WHERE session_id = ?3",
+            params![task_id, now, session_id],
         )?;
         get_task_tx(tx, task_id)?.ok_or_else(|| anyhow::anyhow!("task '{task_id}' vanished"))
     })
@@ -677,6 +965,9 @@ pub fn approve(
             params![now, task_id],
         )?;
         locks::release_task_locks_tx(tx, task_id)?;
+        if let Some(pid) = task.plan_id.as_deref() {
+            sync_plan_status_tx(tx, pid, now)?;
+        }
         if let Some(n) = notes
             && !n.trim().is_empty()
         {
@@ -736,6 +1027,9 @@ pub fn reject(
              WHERE task_id = ?3",
             params![next_status, now, task_id],
         )?;
+        if let Some(pid) = task.plan_id.as_deref() {
+            sync_plan_status_tx(tx, pid, now)?;
+        }
         get_task_tx(tx, task_id)?.ok_or_else(|| anyhow::anyhow!("task '{task_id}' vanished"))
     })
 }
@@ -745,7 +1039,7 @@ pub fn select_rethink_candidate(conn: &Connection) -> anyhow::Result<TaskRecord>
     let mut stmt = conn.prepare(
         "SELECT task_id, title, spec, acceptance_criteria, status,
                 depends_on_json, modules_json, assigned_session_id,
-                worktree_path, branch_name, priority, created_at, updated_at
+                worktree_path, branch_name, priority, created_at, updated_at, plan_id
          FROM tasks
          WHERE status IN ('in_progress', 'orphaned')
          ORDER BY updated_at ASC",
@@ -767,6 +1061,7 @@ pub fn select_rethink_candidate(conn: &Connection) -> anyhow::Result<TaskRecord>
             priority: r.get(10)?,
             created_at: r.get(11)?,
             updated_at: r.get(12)?,
+            plan_id: r.get(13)?,
         })
     })?;
     let mut active = Vec::new();
@@ -1032,7 +1327,17 @@ pub fn sync_state_with_checkpoint(
         .collect();
 
     let workflow_config = config::load_workflow_config(&store.conn);
-    let waves = brief::compute_execution_waves(&all_tasks, workflow_config.max_parallel_workers);
+    let plans = plan::list_plans(&store.conn)?;
+    let active_plan_id = plan::active_or_latest_plan_id(&plans);
+    let wave_tasks: Vec<TaskRecord> = match active_plan_id.as_deref() {
+        Some(pid) => all_tasks
+            .iter()
+            .filter(|t| t.plan_id.as_deref() == Some(pid))
+            .cloned()
+            .collect(),
+        None => all_tasks.clone(),
+    };
+    let waves = brief::compute_execution_waves(&wave_tasks, workflow_config.max_parallel_workers);
     let mastermind_doc = mastermind::load_doc(&store.conn);
     let mastermind_log = mastermind::list_log(&store.conn, 20)?;
     let pending_takeover = sessions::latest_pending_takeover(&store.conn)?;
@@ -1055,6 +1360,8 @@ pub fn sync_state_with_checkpoint(
         mastermind_doc,
         mastermind_log,
         pending_takeover,
+        plans,
+        active_plan_id,
     })
 }
 
@@ -1070,7 +1377,7 @@ fn get_task_tx(tx: &rusqlite::Transaction<'_>, task_id: &str) -> anyhow::Result<
     let mut stmt = tx.prepare(
         "SELECT task_id, title, spec, acceptance_criteria, status,
                 depends_on_json, modules_json, assigned_session_id,
-                worktree_path, branch_name, priority, created_at, updated_at
+                worktree_path, branch_name, priority, created_at, updated_at, plan_id
          FROM tasks WHERE task_id = ?1",
     )?;
     let mut rows = stmt.query_map([task_id], |r| {
@@ -1090,6 +1397,7 @@ fn get_task_tx(tx: &rusqlite::Transaction<'_>, task_id: &str) -> anyhow::Result<
             priority: r.get(10)?,
             created_at: r.get(11)?,
             updated_at: r.get(12)?,
+            plan_id: r.get(13)?,
         })
     })?;
     if let Some(r) = rows.next() {

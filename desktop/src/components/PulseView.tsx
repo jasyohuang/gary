@@ -159,6 +159,13 @@ export function PulseView({
   const busyWorkers = liveWorkers.filter(
     (s) => s.status === "working" || s.status === "coding" || s.status === "testing",
   );
+  const completedWorkers = liveWorkers.filter(
+    (s) =>
+      s.role === "worker" &&
+      s.current_task_id === null &&
+      s.status === "idle" &&
+      s.completed_tasks_count > 0,
+  );
 
   const readyCount = getCount(snapshot, "ready");
   const inProgressCount = getCount(snapshot, "in_progress");
@@ -455,6 +462,7 @@ export function PulseView({
             <span className="gary-atc-kicker">WORKERS</span>
             <span className="gary-atc-count-badge">
               {liveWorkers.length} live · {busyWorkers.length} busy
+              {completedWorkers.length > 0 ? ` · ${completedWorkers.length} done` : ""}
             </span>
           </div>
           <div className="gary-atc-node-metric">
@@ -530,6 +538,14 @@ export function PulseView({
                 const task = session.current_task_id
                   ? taskMap.get(session.current_task_id)
                   : undefined;
+                const isCompletedWorker =
+                  session.role === "worker" &&
+                  session.current_task_id === null &&
+                  session.status === "idle" &&
+                  session.completed_tasks_count > 0;
+                const completedTask = session.last_completed_task_id
+                  ? taskMap.get(session.last_completed_task_id)
+                  : undefined;
                 const dirtyTouches = getDirtyTouches(session, task, snapshot);
 
                 return (
@@ -563,15 +579,22 @@ export function PulseView({
                       <div className="gary-session-health">
                         <span
                           className={`gary-status-dot ${
-                            session.is_alive
+                            isCompletedWorker || session.is_alive
                               ? "gary-status-dot--live"
                               : "gary-status-dot--idle"
                           }`}
                           aria-hidden="true"
                         />
-                        <span className="gary-session-status-text">
-                          {session.status}
-                        </span>
+                        {isCompletedWorker ? (
+                          <span className="gary-worker-completed-pill">
+                            <CheckIcon size={12} />
+                            <span>Completed</span>
+                          </span>
+                        ) : (
+                          <span className="gary-session-status-text">
+                            {session.status}
+                          </span>
+                        )}
                         <span className="gary-session-alive-tag">
                           {session.is_alive ? "Alive" : "Offline"}
                         </span>
@@ -624,6 +647,43 @@ export function PulseView({
                             {task ? ` — ${task.title}` : ""}
                           </span>
                         )
+                      ) : isCompletedWorker ? (
+                        <div className="gary-worker-done-detail">
+                          {session.last_completed_task_id && onInspectTask ? (
+                            <button
+                              type="button"
+                              className="gary-session-task-pill gary-session-task-pill--done"
+                              style={{
+                                cursor: "pointer",
+                                font: "inherit",
+                                textAlign: "left",
+                              }}
+                              title={`Inspect ${session.last_completed_task_id} in ${
+                                completedTask?.status === "review" ? "Gate" : "Board"
+                              }`}
+                              onClick={() =>
+                                onInspectTask(
+                                  session.last_completed_task_id!,
+                                  completedTask?.status === "review" ? "gate" : "board",
+                                )
+                              }
+                            >
+                              <CheckIcon size={12} />{" "}
+                              <strong>{session.last_completed_task_id}</strong>
+                              {completedTask ? ` — ${completedTask.title}` : ""}
+                            </button>
+                          ) : (
+                            <span className="gary-session-task-pill gary-session-task-pill--done">
+                              <CheckIcon size={12} />{" "}
+                              <strong>
+                                {session.last_completed_task_id ?? "Task submitted"}
+                              </strong>
+                            </span>
+                          )}
+                          <span className="gary-muted" style={{ fontSize: "11.5px" }}>
+                            {session.completed_tasks_count} submitted · finished (no need to wait for claim_task)
+                          </span>
+                        </div>
                       ) : (
                         <span className="gary-muted">Unassigned</span>
                       )}

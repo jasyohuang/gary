@@ -13,6 +13,10 @@ pub struct PlanArgs {
     #[arg(long)]
     pub json: bool,
 
+    /// Filter output to a specific development plan ID (e.g. P001, P002, or 'all')
+    #[arg(long, value_name = "ID")]
+    pub plan: Option<String>,
+
     /// Filter output to a specific execution wave number
     #[arg(long, value_name = "N")]
     pub wave: Option<usize>,
@@ -38,7 +42,7 @@ pub fn run(repo: &Path, args: PlanArgs) -> ExitCode {
 
 fn run_inner(repo: &Path, args: PlanArgs) -> anyhow::Result<()> {
     let store = Store::open(repo)?;
-    let full = plan::build_development_plan(&store)?;
+    let full = plan::build_development_plan_for(&store, args.plan.as_deref())?;
 
     let output = if args.json {
         let filtered = plan::filter_plan(full, args.wave, args.status.as_deref());

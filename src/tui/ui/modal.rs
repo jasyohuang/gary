@@ -94,7 +94,7 @@ pub fn render_confirm_takeover(
     let cur_model = req.current_model.as_deref().unwrap_or("unknown");
     let mut text = vec![
         Line::from(Span::styled(
-            "Allow new LLM session to overtake Mastermind role? [y/N]",
+            "Approve Mastermind handover to incoming LLM session? [y/N]",
             Style::default().fg(pal.amber).add_modifier(Modifier::BOLD),
         )),
         Line::from(""),
@@ -135,11 +135,11 @@ pub fn render_confirm_takeover(
         Style::default().fg(pal.mint),
     )));
     text.push(Line::from(Span::styled(
-        "Press y to APPROVE, n to DENY, or Esc / Enter to defer (reopen with O).",
+        "[y] Approve  [n] Deny  [Esc] Decide later (reopen with O)",
         theme::muted_style_cfg(cfg),
     )));
 
-    let title = format!("Mastermind Overtake Request #{}", req.request_id);
+    let title = format!("Mastermind Handover Request #{}", req.request_id);
     let block = theme::modal_block(&title, cfg);
     frame.render_widget(
         Paragraph::new(text).block(block).wrap(Wrap { trim: false }),

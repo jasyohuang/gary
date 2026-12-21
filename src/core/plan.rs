@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use anyhow::bail;
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use crate::core::brief::{self, TaskRecord};
@@ -63,6 +65,26 @@ pub struct PlanSummary {
     pub percent_done: u8,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PlanRecord {
+    pub plan_id: String,
+    pub title: String,
+    pub goal: String,
+    pub status: String,
+    pub blueprint_path: Option<String>,
+    pub created_by_session_id: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub completed_at: Option<i64>,
+    pub total_tasks: usize,
+    pub done_tasks: usize,
+    pub in_progress_tasks: usize,
+    pub review_tasks: usize,
+    pub ready_tasks: usize,
+    pub blocked_or_orphaned_tasks: usize,
+    pub percent_done: u8,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DevelopmentPlan {
     pub repo_root: String,
@@ -74,6 +96,91 @@ pub struct DevelopmentPlan {
     pub active_workers: Vec<SessionRecord>,
     pub waves: Vec<PlanWaveGroup>,
     pub active_locks: Vec<ActiveLockInfo>,
+    #[serde(default)]
+    pub plans: Vec<PlanRecord>,
+    #[serde(default)]
+    pub selected_plan_id: Option<String>,
+    #[serde(default)]
+    pub selected_plan: Option<PlanRecord>,
+}
+
+/// List all development plans ordered newest-active first, with aggregated task counts.
+pub fn list_plans(conn: &Connection) -> anyhow::Result<Vec<PlanRecord>> {
+    let mut counts: HashMap<String, (usize, usize, usize, usize, usize, usize)> = HashMap::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT plan_id, status, COUNT(*)
+             FROM tasks
+             WHERE plan_id IS NOT NULL
+             GROUP BY plan_id, status",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?.max(0) as usize,
+            ))
+        })?;
+        for r in rows {
+            let (pid, status, cnt) = r?;
+            let entry = counts.entry(pid).or_insert((0, 0, 0, 0, 0, 0));
+            entry.0 += cnt;
+            match status.as_str() {
+                "done" => entry.1 += cnt,
+                "in_progress" => entry.2 += cnt,
+                "review" => entry.3 += cnt,
+                "ready" => entry.4 += cnt,
+                "blocked" | "orphaned" => entry.5 += cnt,
+                _ => {}
+            }
+        }
+    }
+
+    let mut stmt = conn.prepare(
+        "SELECT plan_id, title, goal, status, blueprint_path, created_by_session_id,
+                created_at, updated_at, completed_at
+         FROM plans
+         ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'completed' THEN 1 ELSE 2 END,
+                  created_at DESC, plan_id DESC",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        let plan_id: String = r.get(0)?;
+        let (total, done, in_prog, review, ready, blocked_orph) =
+            counts.get(&plan_id).copied().unwrap_or((0, 0, 0, 0, 0, 0));
+        Ok(PlanRecord {
+            plan_id,
+            title: r.get(1)?,
+            goal: r.get(2)?,
+            status: r.get(3)?,
+            blueprint_path: r.get(4)?,
+            created_by_session_id: r.get(5)?,
+            created_at: r.get(6)?,
+            updated_at: r.get(7)?,
+            completed_at: r.get(8)?,
+            total_tasks: total,
+            done_tasks: done,
+            in_progress_tasks: in_prog,
+            review_tasks: review,
+            ready_tasks: ready,
+            blocked_or_orphaned_tasks: blocked_orph,
+            percent_done: percent(done, total),
+        })
+    })?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
+}
+
+/// Choose the preferred default plan: newest `active`, else newest `completed`, else first.
+pub fn active_or_latest_plan_id(plans: &[PlanRecord]) -> Option<String> {
+    plans
+        .iter()
+        .find(|p| p.status == "active")
+        .or_else(|| plans.iter().find(|p| p.status == "completed"))
+        .or_else(|| plans.first())
+        .map(|p| p.plan_id.clone())
 }
 
 /// Resolve the live assigned session or latest attempt contributor for `task`.
@@ -121,9 +228,16 @@ pub fn resolve_task_worker(
     None
 }
 
-/// Aggregate the project's Mastermind continuity doc, topological waves,
-/// completion percentages, and per-task worker attribution into a `DevelopmentPlan`.
+/// Aggregate the project's active/latest development plan (see `build_development_plan_for`).
 pub fn build_development_plan(store: &Store) -> anyhow::Result<DevelopmentPlan> {
+    build_development_plan_for(store, None)
+}
+
+/// Aggregate a specific development plan (or `"all"` / `None` for active-or-latest).
+pub fn build_development_plan_for(
+    store: &Store,
+    plan_filter: Option<&str>,
+) -> anyhow::Result<DevelopmentPlan> {
     let repo_root = store.paths.root.display().to_string();
     let project_name = store
         .paths
@@ -136,7 +250,29 @@ pub fn build_development_plan(store: &Store) -> anyhow::Result<DevelopmentPlan> 
 
     let mastermind_doc = mastermind::load_doc(&store.conn);
     let workflow_config = config::load_workflow_config(&store.conn);
-    let tasks = brief::list_tasks(&store.conn)?;
+    let plans = list_plans(&store.conn)?;
+    let selected_plan_id = match plan_filter.map(str::trim).filter(|s| !s.is_empty()) {
+        Some("all") | Some("__all__") => None,
+        Some(pid) => {
+            if !plans.iter().any(|p| p.plan_id == pid) {
+                bail!("development plan '{pid}' not found");
+            }
+            Some(pid.to_string())
+        }
+        None => active_or_latest_plan_id(&plans),
+    };
+    let selected_plan = selected_plan_id
+        .as_deref()
+        .and_then(|pid| plans.iter().find(|p| p.plan_id == pid).cloned());
+
+    let all_tasks = brief::list_tasks(&store.conn)?;
+    let tasks: Vec<TaskRecord> = match selected_plan_id.as_deref() {
+        Some(pid) => all_tasks
+            .into_iter()
+            .filter(|t| t.plan_id.as_deref() == Some(pid))
+            .collect(),
+        None => all_tasks,
+    };
     let sessions = sessions::list_sessions(&store.conn)?;
     let active_locks = brief::list_active_locks(&store.conn, None)?;
     let raw_waves = brief::compute_execution_waves(&tasks, workflow_config.max_parallel_workers);
@@ -238,6 +374,9 @@ pub fn build_development_plan(store: &Store) -> anyhow::Result<DevelopmentPlan> 
         active_workers,
         waves,
         active_locks,
+        plans,
+        selected_plan_id,
+        selected_plan,
     })
 }
 
@@ -285,8 +424,32 @@ pub fn format_development_plan_text(
     ));
     out.push_str(&format!("Repo: {}\n", plan.repo_root));
 
+    if !plan.plans.is_empty() {
+        out.push_str("\nPlans:\n");
+        for p in &plan.plans {
+            let marker = if plan.selected_plan_id.as_deref() == Some(p.plan_id.as_str()) {
+                "*"
+            } else {
+                " "
+            };
+            out.push_str(&format!(
+                "  {marker} {} [{}] {} ({}% · {}/{})\n",
+                p.plan_id,
+                p.status.to_ascii_uppercase(),
+                p.title,
+                p.percent_done,
+                p.done_tasks,
+                p.total_tasks
+            ));
+        }
+    }
+
     let doc = &plan.mastermind_doc;
-    if !doc.project_goal.trim().is_empty() {
+    if let Some(sp) = &plan.selected_plan {
+        if !sp.goal.trim().is_empty() {
+            out.push_str(&format!("\nGoal ({}): {}\n", sp.plan_id, sp.goal.trim()));
+        }
+    } else if !doc.project_goal.trim().is_empty() {
         out.push_str(&format!("Goal: {}\n", doc.project_goal.trim()));
     }
     if !doc.current_phase.trim().is_empty() {
@@ -321,13 +484,23 @@ pub fn format_development_plan_text(
     } else {
         for w in &plan.active_workers {
             let model = w.model.as_deref().unwrap_or("unknown");
-            let task = w.current_task_id.as_deref().unwrap_or("idle");
+            let (badge, task) = if w.is_completed_worker() {
+                (
+                    "COMPLETED".to_string(),
+                    w.last_completed_task_id
+                        .as_deref()
+                        .map(|t| format!("completed {t} (no need to wait)"))
+                        .unwrap_or_else(|| "completed".to_string()),
+                )
+            } else {
+                (
+                    w.status.to_ascii_uppercase(),
+                    w.current_task_id.as_deref().unwrap_or("idle").to_string(),
+                )
+            };
             out.push_str(&format!(
                 "  - {} · {} [{}] -> {}\n",
-                w.client_name,
-                model,
-                w.status.to_ascii_uppercase(),
-                task
+                w.client_name, model, badge, task
             ));
         }
     }

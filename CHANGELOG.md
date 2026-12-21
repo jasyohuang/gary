@@ -2,6 +2,26 @@
 
 All notable changes to **G.A.R.Y.** (*Get Agents Ready for You*) are documented in this file.
 
+## [1.2.0] - 2026-12-21
+
+Minor feature release adding **Multi-Plan Management**, **Automatic Mastermind Handover Popups** across both GUI and TUI, **Completed Worker Session Indicators**, and **All-Platform Release Reliability Fixes**.
+
+### Highlights
+- **Multiple Development Plans (`plans` table, schema v4):**
+  - Automatically rolls over completed plans (`P001`) into new plans (`P002`, `P003`, ...) when requesting new features from the same Mastermind session, with scoped per-plan execution waves and starter prompts.
+  - Added optional `plan_id`, `plan_title`, `plan_goal`, and `new_plan` parameters to `plan_tasks`, `gary plan --plan <ID|all>`, `[`/`]` plan switching in the TUI `[5] Plan` view, and a clickable Multi-Plan Selector Bar in the Desktop App.
+  - Backfills existing v3 task databases to `P001` cleanly on startup.
+- **Automatic Mastermind Handover Popups (GUI & TUI):**
+  - Detects when the current Mastermind session is done (latest `mastermind_log` event is `handoff` or all tasks are `done`) and automatically opens a takeover approval request even without `force_takeover = true`—while still protecting active mid-flight Masterminds.
+  - Added an interactive **`TakeoverModal`** approval popup in the Desktop App and updated the TUI `ConfirmTakeover` modal to clearly confirm handovers across different LLM apps/sessions.
+- **Completed Worker Indicators & Updated Skills:**
+  - Tracks `last_completed_task_id` and `completed_tasks_count` on worker sessions, displaying green `DONE` / `Completed` badges in TUI `[1] Pulse` and the Desktop Watchtower view.
+  - Updated `gary-worker/SKILL.md` Phase 5 (**Submit & Finish**) so workers finish cleanly after submitting instead of waiting or polling on `claim_task`.
+  - Updated `gary-mastermind/SKILL.md` with multi-plan rollover and automatic handover approval guidance.
+- **All-Platform Release Workflow Fix & Linux arm64 Desktop:**
+  - Consolidated all 4 macOS release artifacts (`gary-darwin-arm64.tar.gz`, `gary-darwin-x86_64.tar.gz`, arm64 `.dmg`, x64 `.dmg`) into a single `macos-latest` runner job to prevent GitHub runner queue timeouts that starved previous macOS release jobs.
+  - Added Linux `aarch64` Desktop `.deb` builds on `ubuntu-24.04-arm` and updated `select_desktop_asset` in `gary update` to match Linux `x86_64` vs. `aarch64` bundles accurately.
+
 ## [1.1.0] - 2026-12-17
 
 Minor feature release adding **GitHub Releases Self-Updating (`gary update`)**, the **Watchtower UI/UX Overhaul** across both the Desktop App and Terminal TUI, and direct project initialization from the GUI.

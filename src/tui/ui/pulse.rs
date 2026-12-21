@@ -122,13 +122,38 @@ fn render_session_list(
     let items: Vec<ListItem> = sessions
         .iter()
         .map(|s| {
-            let spinner = anim::status_spinner_cfg(&s.status, app.tick_count, cfg);
+            let is_done_worker = s.is_completed_worker();
+            let spinner = if is_done_worker {
+                g.ok
+            } else {
+                anim::status_spinner_cfg(&s.status, app.tick_count, cfg)
+            };
             let role_tag = match s.role {
                 Role::Mastermind => "TOWER ",
                 Role::Worker => "WORKER",
                 Role::Unassigned => "WAIT  ",
             };
-            let task_lbl = s.current_task_id.as_deref().unwrap_or("-");
+            let status_txt = if is_done_worker {
+                "DONE".to_string()
+            } else {
+                s.status.to_uppercase()
+            };
+            let status_style = if is_done_worker {
+                Style::default().fg(pal.green).add_modifier(Modifier::BOLD)
+            } else {
+                theme::status_pill_style_cfg(&s.status, cfg)
+            };
+            let task_lbl = if is_done_worker {
+                s.last_completed_task_id
+                    .as_deref()
+                    .map(|t| format!("done:{t}"))
+                    .unwrap_or_else(|| "done".to_string())
+            } else {
+                s.current_task_id
+                    .as_deref()
+                    .map(|t| format!("@{t}"))
+                    .unwrap_or_else(|| "@-".to_string())
+            };
             let model_lbl = s.model.as_deref().unwrap_or("unknown");
             let name_model = theme::truncate_end(
                 &format!("{} {} {}", s.client_name, g.sep.trim(), model_lbl),
@@ -136,7 +161,7 @@ fn render_session_list(
                 cfg.ascii,
             );
             ListItem::new(Line::from(vec![
-                Span::styled(format!("{spinner} "), theme::status_pill_style_cfg(&s.status, cfg)),
+                Span::styled(format!("{spinner} "), status_style),
                 Span::styled(
                     format!("{role_tag} "),
                     theme::role_badge_style_cfg(s.role.as_str(), cfg),
@@ -145,11 +170,15 @@ fn render_session_list(
                     format!("{name_model} "),
                     Style::default().fg(pal.text_primary),
                 ),
+                Span::styled(format!("{status_txt} "), status_style),
                 Span::styled(
-                    format!("{} ", s.status.to_uppercase()),
-                    theme::status_pill_style_cfg(&s.status, cfg),
+                    task_lbl,
+                    if is_done_worker {
+                        Style::default().fg(pal.green)
+                    } else {
+                        theme::muted_style_cfg(cfg)
+                    },
                 ),
-                Span::styled(format!("@{task_lbl}"), theme::muted_style_cfg(cfg)),
             ]))
         })
         .collect();
@@ -229,10 +258,22 @@ fn render_session_inspector(
         ]));
         lines.push(Line::from(vec![
             Span::styled("Task:     ", theme::muted_style_cfg(cfg)),
-            Span::styled(
-                s.current_task_id.as_deref().unwrap_or("none"),
-                Style::default().fg(pal.cyan),
-            ),
+            if s.is_completed_worker() {
+                Span::styled(
+                    format!(
+                        "{} completed {} ({} submitted — no need to claim another task)",
+                        g.ok,
+                        s.last_completed_task_id.as_deref().unwrap_or("task"),
+                        s.completed_tasks_count
+                    ),
+                    Style::default().fg(pal.green).add_modifier(Modifier::BOLD),
+                )
+            } else {
+                Span::styled(
+                    s.current_task_id.as_deref().unwrap_or("none"),
+                    Style::default().fg(pal.cyan),
+                )
+            },
         ]));
     } else {
         lines.push(Line::from(Span::styled(

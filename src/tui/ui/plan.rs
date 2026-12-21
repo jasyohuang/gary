@@ -20,7 +20,13 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
     let pal = cfg.palette();
     let g = cfg.glyphs();
 
-    let banner_h = if area.height >= 16 { 5 } else { 2 };
+    let banner_h = if area.height >= 18 && !app.snapshot.plans.is_empty() {
+        6
+    } else if area.height >= 16 {
+        5
+    } else {
+        2
+    };
     let vchunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Length(banner_h), Constraint::Min(3)])
@@ -302,14 +308,13 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
 fn render_progress_banner(frame: &mut Frame, area: Rect, app: &AppState) {
     let cfg = &app.config;
     let pal = cfg.palette();
-    let total = app.snapshot.tasks.len();
-    let done = app.snapshot.tasks.iter().filter(|t| t.status == "done").count();
-    let active = app.snapshot.tasks.iter().filter(|t| t.status == "in_progress").count();
-    let review = app.snapshot.tasks.iter().filter(|t| t.status == "review").count();
-    let ready = app.snapshot.tasks.iter().filter(|t| t.status == "ready").count();
-    let blocked = app
-        .snapshot
-        .tasks
+    let scoped = app.plan_scoped_tasks();
+    let total = scoped.len();
+    let done = scoped.iter().filter(|t| t.status == "done").count();
+    let active = scoped.iter().filter(|t| t.status == "in_progress").count();
+    let review = scoped.iter().filter(|t| t.status == "review").count();
+    let ready = scoped.iter().filter(|t| t.status == "ready").count();
+    let blocked = scoped
         .iter()
         .filter(|t| matches!(t.status.as_str(), "blocked" | "orphaned"))
         .count();
@@ -323,8 +328,16 @@ fn render_progress_banner(frame: &mut Frame, area: Rect, app: &AppState) {
         .filter(|s| s.status != "disconnected" && s.current_task_id.is_some())
         .count();
 
+    let selected_plan_rec = app
+        .effective_plan_id()
+        .and_then(|pid| app.snapshot.plans.iter().find(|p| p.plan_id == pid));
+
     let doc = &app.snapshot.mastermind_doc;
-    let goal = if !doc.project_goal.trim().is_empty() {
+    let goal = if let Some(sp) = selected_plan_rec
+        && !sp.goal.trim().is_empty()
+    {
+        sp.goal.trim()
+    } else if !doc.project_goal.trim().is_empty() {
         doc.project_goal.trim()
     } else if !doc.current_phase.trim().is_empty() {
         doc.current_phase.trim()
@@ -357,6 +370,44 @@ fn render_progress_banner(frame: &mut Frame, area: Rect, app: &AppState) {
         return;
     }
 
+    let mut banner_lines = Vec::new();
+    if let Some(sp) = selected_plan_rec {
+        let st_color = if sp.status == "completed" {
+            pal.green
+        } else {
+            pal.cyan
+        };
+        let switch_hint = if app.snapshot.plans.len() > 1 {
+            format!("  ({} plans · [/] switch)", app.snapshot.plans.len())
+        } else {
+            String::new()
+        };
+        banner_lines.push(Line::from(vec![
+            Span::styled(" Plan: ", theme::muted_style_cfg(cfg)),
+            Span::styled(
+                format!("{} ", sp.plan_id),
+                Style::default().fg(pal.text_primary).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                format!("[{}] ", sp.status.to_ascii_uppercase()),
+                Style::default().fg(st_color).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                theme::truncate_end(&sp.title, area.width.saturating_sub(36) as usize, cfg.ascii),
+                Style::default().fg(pal.text_primary),
+            ),
+            Span::styled(switch_hint, theme::muted_style_cfg(cfg)),
+        ]));
+    } else if !app.snapshot.plans.is_empty() {
+        banner_lines.push(Line::from(vec![
+            Span::styled(" Plan: ", theme::muted_style_cfg(cfg)),
+            Span::styled(
+                format!("All Plans ({} total · [/] switch)", app.snapshot.plans.len()),
+                Style::default().fg(pal.cyan).add_modifier(Modifier::BOLD),
+            ),
+        ]));
+    }
+
     let goal_line = Line::from(vec![
         Span::styled(" Goal: ", theme::muted_style_cfg(cfg)),
         Span::styled(
@@ -364,11 +415,15 @@ fn render_progress_banner(frame: &mut Frame, area: Rect, app: &AppState) {
             Style::default().fg(pal.cyan),
         ),
     ]);
+    banner_lines.push(progress_line);
+    if area.height >= 6 || banner_lines.len() < 3 {
+        banner_lines.push(goal_line);
+    }
+    if area.height >= 6 || banner_lines.len() < 3 {
+        banner_lines.push(bp_line);
+    }
     let block = theme::panel_block("Overall Build Progress", false, cfg);
-    frame.render_widget(
-        Paragraph::new(vec![progress_line, goal_line, bp_line]).block(block),
-        area,
-    );
+    frame.render_widget(Paragraph::new(banner_lines).block(block), area);
 }
 
 /// Detect `<repo_root>/docs/BLUEPRINT.md` (with fallback to `BLUEPRINT.md`).

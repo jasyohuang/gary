@@ -281,6 +281,7 @@ export function PlanView({
 }: PlanViewProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<PlanStatusFilter>("all");
+  const [selectedPlanFilter, setSelectedPlanFilter] = useState<string | null>(null);
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
   const [copiedTaskId, setCopiedTaskId] = useState<string | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
@@ -297,16 +298,40 @@ export function PlanView({
     return map;
   }, [snapshot.sessions]);
 
+  const effectivePlanKey = useMemo(() => {
+    if (selectedPlanFilter === "all") return "all";
+    if (
+      selectedPlanFilter &&
+      snapshot.plans.some((p) => p.plan_id === selectedPlanFilter)
+    ) {
+      return selectedPlanFilter;
+    }
+    return snapshot.active_plan_id ?? snapshot.plans[0]?.plan_id ?? "all";
+  }, [selectedPlanFilter, snapshot.plans, snapshot.active_plan_id]);
+
+  const selectedPlan = useMemo(
+    () =>
+      effectivePlanKey === "all"
+        ? null
+        : snapshot.plans.find((p) => p.plan_id === effectivePlanKey) ?? null,
+    [effectivePlanKey, snapshot.plans],
+  );
+
+  const scopedTasks = useMemo(() => {
+    if (effectivePlanKey === "all") return snapshot.tasks;
+    return snapshot.tasks.filter((t) => t.plan_id === effectivePlanKey);
+  }, [effectivePlanKey, snapshot.tasks]);
+
   const taskById = useMemo(() => {
     const map = new Map<string, TaskDto>();
-    for (const t of snapshot.tasks) {
+    for (const t of scopedTasks) {
       map.set(t.task_id, t);
     }
     return map;
-  }, [snapshot.tasks]);
+  }, [scopedTasks]);
 
   const summary = useMemo(() => {
-    const total = snapshot.tasks.length;
+    const total = scopedTasks.length;
     let done = 0;
     let inProgress = 0;
     let review = 0;
@@ -314,7 +339,7 @@ export function PlanView({
     let blocked = 0;
     let orphaned = 0;
 
-    for (const t of snapshot.tasks) {
+    for (const t of scopedTasks) {
       switch (t.status) {
         case "done":
           done++;
@@ -359,7 +384,7 @@ export function PlanView({
       inProgressPct,
       unstartedPct,
     };
-  }, [snapshot.tasks]);
+  }, [scopedTasks]);
 
   const activeWorkers = useMemo(
     () =>
@@ -382,19 +407,55 @@ export function PlanView({
     }>
   >(() => {
     const q = searchQuery.trim().toLowerCase();
-    const wavesSource: WaveDto[] =
-      snapshot.waves.length > 0
-        ? snapshot.waves
-        : snapshot.tasks.length > 0
-          ? [
-              {
-                wave_number: 1,
-                mode: "serial",
-                task_ids: snapshot.tasks.map((t) => t.task_id),
-                blocked_by_waves: [],
-              },
-            ]
-          : [];
+    const wavesSource: WaveDto[] = (() => {
+      if (effectivePlanKey === "all" && snapshot.waves.length > 0) {
+        return snapshot.waves;
+      }
+      if (scopedTasks.length === 0) return [];
+      const inPlan = new Set(scopedTasks.map((t) => t.task_id));
+      const depth = new Map<string, number>();
+      const visiting = new Set<string>();
+      const resolveDepth = (tid: string): number => {
+        const cached = depth.get(tid);
+        if (cached !== undefined) return cached;
+        if (visiting.has(tid)) return 1;
+        visiting.add(tid);
+        const t = taskById.get(tid);
+        let d = 1;
+        if (t) {
+          for (const dep of t.depends_on) {
+            if (inPlan.has(dep)) {
+              d = Math.max(d, resolveDepth(dep) + 1);
+            }
+          }
+        }
+        visiting.delete(tid);
+        depth.set(tid, d);
+        return d;
+      };
+      const grouped = new Map<number, TaskDto[]>();
+      for (const t of scopedTasks) {
+        const w = resolveDepth(t.task_id);
+        const arr = grouped.get(w) ?? [];
+        arr.push(t);
+        grouped.set(w, arr);
+      }
+      const waveNums = Array.from(grouped.keys()).sort((a, b) => a - b);
+      const maxPar = Math.max(1, snapshot.workflow_config.max_parallel_workers || 1);
+      return waveNums.map((wn, idx) => {
+        const tasksInWave = (grouped.get(wn) ?? []).sort((a, b) =>
+          b.priority !== a.priority
+            ? b.priority - a.priority
+            : a.task_id.localeCompare(b.task_id),
+        );
+        return {
+          wave_number: wn,
+          mode: tasksInWave.length > 1 && maxPar > 1 ? "parallel" : "serial",
+          task_ids: tasksInWave.map((t) => t.task_id),
+          blocked_by_waves: idx === 0 ? [] : [waveNums[idx - 1]],
+        };
+      });
+    })();
 
     return wavesSource
       .map((wave) => {
@@ -430,7 +491,16 @@ export function PlanView({
         (group) =>
           group.tasks.length > 0 || (statusFilter === "all" && !searchQuery.trim()),
       );
-  }, [snapshot.waves, snapshot.tasks, taskById, sessionById, statusFilter, searchQuery]);
+  }, [
+    effectivePlanKey,
+    snapshot.waves,
+    snapshot.workflow_config.max_parallel_workers,
+    scopedTasks,
+    taskById,
+    sessionById,
+    statusFilter,
+    searchQuery,
+  ]);
 
   async function handleCopyStarterPrompt(task: TaskDto) {
     setCopyError(null);
@@ -512,14 +582,71 @@ export function PlanView({
 
   return (
     <div className="gary-plan-view">
+      {/* 0. Multi-Plan Selector Bar */}
+      {snapshot.plans.length > 0 ? (
+        <nav className="gary-plan-selector" aria-label="Development plans">
+          {snapshot.plans.map((p) => {
+            const isSelected = effectivePlanKey === p.plan_id;
+            const isComplete = p.status === "completed";
+            return (
+              <button
+                key={p.plan_id}
+                type="button"
+                aria-pressed={isSelected}
+                className={`gary-plan-tab${
+                  isSelected ? " gary-plan-tab--active" : ""
+                }${isComplete ? " gary-plan-tab--completed" : ""}`}
+                onClick={() => {
+                  setSelectedPlanFilter(p.plan_id);
+                  setExpandedTaskId(null);
+                }}
+              >
+                <span className="gary-plan-tab__id">{p.plan_id}</span>
+                <span className="gary-plan-tab__title">{p.title}</span>
+                <span
+                  className={`gary-plan-tab__status${
+                    isComplete ? " gary-plan-tab__status--done" : ""
+                  }`}
+                >
+                  {isComplete ? "Completed" : `${p.percent_done}%`}
+                </span>
+              </button>
+            );
+          })}
+          {snapshot.plans.length > 1 ? (
+            <button
+              type="button"
+              aria-pressed={effectivePlanKey === "all"}
+              className={`gary-plan-tab${
+                effectivePlanKey === "all" ? " gary-plan-tab--active" : ""
+              }`}
+              onClick={() => {
+                setSelectedPlanFilter("all");
+                setExpandedTaskId(null);
+              }}
+            >
+              <span className="gary-plan-tab__id">All Plans</span>
+              <span className="gary-plan-tab__status">
+                {snapshot.tasks.length} tasks
+              </span>
+            </button>
+          ) : null}
+        </nav>
+      ) : null}
+
       {/* 1. Hero Overview & Overall Build Progress */}
       <section className="gary-card gary-plan-hero" aria-label="Development plan overview">
         <div className="gary-plan-hero__top">
           <div className="gary-plan-hero__headline">
             <div className="gary-plan-hero__eyebrow">
               <span className="gary-badge gary-badge--live gary-tag gary-tag--accent">
-                Development Plan
+                {selectedPlan ? `Plan ${selectedPlan.plan_id}` : "Development Plan"}
               </span>
+              {selectedPlan?.status === "completed" ? (
+                <span className="gary-pill gary-pill--success">
+                  Plan Complete
+                </span>
+              ) : null}
               <span className="gary-badge gary-tag gary-tag--muted">
                 Doc Rev #{doc.revision}
               </span>
@@ -535,10 +662,17 @@ export function PlanView({
               ) : null}
             </div>
             <h2 className="gary-plan-hero__title">
-              {doc.project_goal.trim() ||
-                `${snapshot.project_name} — Build Roadmap & Progress`}
+              {selectedPlan
+                ? selectedPlan.goal.trim() || selectedPlan.title
+                : doc.project_goal.trim() ||
+                  `${snapshot.project_name} — Build Roadmap & Progress`}
             </h2>
-            {doc.architecture_overview.trim() ? (
+            {selectedPlan?.status === "completed" ? (
+              <p className="gary-plan-hero__arch">
+                This plan is 100% complete. Requesting a new feature from the same Mastermind
+                will automatically start a separate plan.
+              </p>
+            ) : doc.architecture_overview.trim() ? (
               <p className="gary-plan-hero__arch">{doc.architecture_overview}</p>
             ) : null}
           </div>

@@ -19,7 +19,7 @@ use crate::core::brief;
 use crate::core::liveness;
 use crate::core::mastermind::MastermindDocPatch;
 use crate::core::sessions::{self, RegisterOutcome, Role, TakeoverRequest};
-use crate::core::tasks::{self, LockInput, TaskInput};
+use crate::core::tasks::{self, LockInput, PlanSpec, TaskInput};
 use crate::graph;
 use crate::store::Store;
 use crate::store::paths::{self, ProjectPaths, StoreMode};
@@ -178,6 +178,14 @@ pub struct PlanTasksParams {
     pub locks: Option<Vec<LockInputParam>>,
     /// Optional persistent Mastermind continuity doc patch saved atomically with this plan
     pub mastermind_doc: Option<MastermindDocPatchParam>,
+    /// Optional target plan ID (e.g. "P002"); omit to use the active plan or auto-create a new plan when previous plans are complete
+    pub plan_id: Option<String>,
+    /// Optional short title when creating or updating a development plan
+    pub plan_title: Option<String>,
+    /// Optional high-level goal for this specific development plan
+    pub plan_goal: Option<String>,
+    /// Set true to force creation of a brand-new separate development plan even if an active plan exists
+    pub new_plan: Option<bool>,
     /// Session ID returned by register_session (required when multiple conversations share one MCP server process)
     pub session_id: Option<String>,
 }
@@ -378,7 +386,7 @@ impl GaryServer {
         }
     }
 
-    #[tool(description = "Register this conversation as mastermind (exclusive lease) or worker and bind to repo_path. Overtaking a live mastermind requires user confirmation in gary tui. Always returns a unique session_id to pass to subsequent tools when sharing one MCP process.")]
+    #[tool(description = "Register this conversation as mastermind (exclusive lease) or worker and bind to repo_path. If another live mastermind holds the lease and is already done (plan complete or handoff logged), handover confirmation pops up automatically in gary tui and the G.A.R.Y. Desktop App even without force_takeover=true. Always returns a unique session_id.")]
     async fn register_session(
         &self,
         Parameters(p): Parameters<RegisterSessionParams>,
@@ -598,12 +606,26 @@ impl GaryServer {
         .await
     }
 
-    #[tool(description = "Mastermind only: create/update DAG tasks, dependencies, acceptance criteria, module locks, and optional mastermind_doc continuity snapshot.")]
+    #[tool(description = "Mastermind only: create/update DAG tasks, dependencies, acceptance criteria, module locks, and optional mastermind_doc snapshot. Automatically creates a new separate plan when all prior plans are complete, or when new_plan=true.")]
     async fn plan_tasks(
         &self,
         Parameters(p): Parameters<PlanTasksParams>,
     ) -> Result<CallToolResult, McpError> {
         let doc_patch = p.mastermind_doc.map(MastermindDocPatch::from);
+        let plan_spec = if p.plan_id.is_some()
+            || p.plan_title.is_some()
+            || p.plan_goal.is_some()
+            || p.new_plan.unwrap_or(false)
+        {
+            Some(PlanSpec {
+                plan_id: p.plan_id,
+                plan_title: p.plan_title,
+                plan_goal: p.plan_goal,
+                new_plan: p.new_plan.unwrap_or(false),
+            })
+        } else {
+            None
+        };
         self.run_with_session(p.session_id, None, SessionHint::Mastermind, move |store, sid| {
             let task_inputs = p
                 .tasks
@@ -629,12 +651,13 @@ impl GaryServer {
                     expires_in_minutes: l.expires_in_minutes,
                 })
                 .collect();
-            tasks::plan_tasks_with_doc(
+            tasks::plan_tasks_with_options(
                 store,
                 sid,
                 task_inputs,
                 lock_inputs,
                 doc_patch.as_ref(),
+                plan_spec.as_ref(),
             )
         })
         .await
@@ -871,7 +894,7 @@ async fn wait_for_takeover_confirmation(
                 }
                 "denied" => {
                     return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
-                        "mastermind overtake request #{} was denied by user in gary tui; existing mastermind retains the lease",
+                        "mastermind handover request #{} was denied by user in gary tui / Desktop App; existing mastermind retains the lease",
                         req.request_id
                     ))]));
                 }
@@ -904,7 +927,7 @@ async fn wait_for_takeover_confirmation(
                 "current_mastermind_model": req.current_model,
                 "reason": req.reason,
                 "message": format!(
-                    "Mastermind overtake request #{} requires user confirmation in `gary tui`. Ask the user to press `y` to approve (or `n` to deny) in `gary tui`, then retry `register_session(role=\"mastermind\", model=\"{}\", session_id=\"{}\", force_takeover=true)` or call `sync_state(session_id=\"{}\")`.",
+                    "Mastermind handover request #{} requires user approval. Approve or deny the Mastermind Handover popup in gary tui or the G.A.R.Y. Desktop App, then retry `register_session(role=\"mastermind\", model=\"{}\", session_id=\"{}\", force_takeover=true)` or call `sync_state(session_id=\"{}\")`.",
                     req.request_id, req.challenger_model, sid, sid
                 ),
             });

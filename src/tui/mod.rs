@@ -406,6 +406,8 @@ pub fn handle_key(app: &mut AppState, key: KeyEvent) {
         }
         KeyCode::Char('g') | KeyCode::Home => app.jump_start(),
         KeyCode::Char('G') | KeyCode::End => app.jump_end(),
+        KeyCode::Char(']') if app.tab == Tab::Plan => app.cycle_plan(1),
+        KeyCode::Char('[') if app.tab == Tab::Plan => app.cycle_plan(-1),
         KeyCode::Char(']') => app.jump_gate_hunk(true),
         KeyCode::Char('[') => app.jump_gate_hunk(false),
         KeyCode::Up | KeyCode::Char('k') => {

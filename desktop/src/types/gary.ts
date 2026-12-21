@@ -48,6 +48,26 @@ export interface TaskDto {
   attempts: AttemptDto[];
   created_at: number;
   updated_at: number;
+  plan_id: string | null;
+}
+
+export interface PlanDto {
+  plan_id: string;
+  title: string;
+  goal: string;
+  status: "active" | "completed" | "archived" | string;
+  blueprint_path: string | null;
+  created_by_session_id: string | null;
+  created_at: number;
+  updated_at: number;
+  completed_at: number | null;
+  total_tasks: number;
+  done_tasks: number;
+  in_progress_tasks: number;
+  review_tasks: number;
+  ready_tasks: number;
+  blocked_or_orphaned_tasks: number;
+  percent_done: number;
 }
 
 export interface SessionDto {
@@ -64,6 +84,8 @@ export interface SessionDto {
   last_seen: number;
   proc_start_time: number | null;
   is_alive: boolean;
+  last_completed_task_id: string | null;
+  completed_tasks_count: number;
 }
 
 export interface LockDto {
@@ -288,6 +310,8 @@ export interface DesktopSnapshot {
   mastermind_log: MastermindLogEntryDto[];
   pending_takeover: TakeoverRequestDto | null;
   projects: ProjectEntryDto[];
+  plans: PlanDto[];
+  active_plan_id: string | null;
 }
 
 export interface UpdateCheckDto {

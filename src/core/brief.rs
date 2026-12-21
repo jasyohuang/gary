@@ -24,6 +24,8 @@ pub struct TaskRecord {
     pub priority: i64,
     pub created_at: i64,
     pub updated_at: i64,
+    #[serde(default)]
+    pub plan_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -152,7 +154,7 @@ pub fn list_tasks(conn: &Connection) -> anyhow::Result<Vec<TaskRecord>> {
     let mut stmt = conn.prepare(
         "SELECT task_id, title, spec, acceptance_criteria, status,
                 depends_on_json, modules_json, assigned_session_id,
-                worktree_path, branch_name, priority, created_at, updated_at
+                worktree_path, branch_name, priority, created_at, updated_at, plan_id
          FROM tasks
          ORDER BY priority DESC, created_at ASC, task_id ASC",
     )?;
@@ -168,7 +170,7 @@ pub fn get_task(conn: &Connection, task_id: &str) -> anyhow::Result<Option<TaskR
     let mut stmt = conn.prepare(
         "SELECT task_id, title, spec, acceptance_criteria, status,
                 depends_on_json, modules_json, assigned_session_id,
-                worktree_path, branch_name, priority, created_at, updated_at
+                worktree_path, branch_name, priority, created_at, updated_at, plan_id
          FROM tasks
          WHERE task_id = ?1",
     )?;
@@ -548,5 +550,6 @@ fn map_task_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRecord> {
         priority: r.get(10)?,
         created_at: r.get(11)?,
         updated_at: r.get(12)?,
+        plan_id: r.get(13)?,
     })
 }

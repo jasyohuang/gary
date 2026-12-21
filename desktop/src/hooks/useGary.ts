@@ -57,6 +57,7 @@ export function createMockSnapshot(): DesktopSnapshot {
         attempts: [],
         created_at: now - 3600_000,
         updated_at: now - 1800_000,
+        plan_id: "P001",
       },
       {
         task_id: "T003",
@@ -77,6 +78,7 @@ export function createMockSnapshot(): DesktopSnapshot {
         attempts: [],
         created_at: now - 1500_000,
         updated_at: now - 120_000,
+        plan_id: "P002",
       },
       {
         task_id: "T004",
@@ -97,6 +99,7 @@ export function createMockSnapshot(): DesktopSnapshot {
         attempts: [],
         created_at: now - 1400_000,
         updated_at: now - 60_000,
+        plan_id: "P002",
       },
     ],
     sessions: [
@@ -114,6 +117,8 @@ export function createMockSnapshot(): DesktopSnapshot {
         last_seen: now - 5_000,
         proc_start_time: now - 3600_000,
         is_alive: true,
+        last_completed_task_id: null,
+        completed_tasks_count: 0,
       },
       {
         session_id: "sess-worker-1",
@@ -126,9 +131,11 @@ export function createMockSnapshot(): DesktopSnapshot {
         status: "idle",
         current_task_id: null,
         started_at: now - 3600_000,
-        last_seen: now - 1800_000,
+        last_seen: now - 120_000,
         proc_start_time: now - 3600_000,
-        is_alive: false,
+        is_alive: true,
+        last_completed_task_id: "T001",
+        completed_tasks_count: 1,
       },
       {
         session_id: "sess-worker-2",
@@ -144,6 +151,8 @@ export function createMockSnapshot(): DesktopSnapshot {
         last_seen: now - 2_000,
         proc_start_time: now - 900_000,
         is_alive: true,
+        last_completed_task_id: null,
+        completed_tasks_count: 0,
       },
       {
         session_id: "sess-worker-3",
@@ -159,6 +168,8 @@ export function createMockSnapshot(): DesktopSnapshot {
         last_seen: now - 45_000,
         proc_start_time: now - 1200_000,
         is_alive: true,
+        last_completed_task_id: null,
+        completed_tasks_count: 0,
       },
     ],
     locks: [
@@ -262,6 +273,45 @@ export function createMockSnapshot(): DesktopSnapshot {
         is_active: true,
       },
     ],
+    plans: [
+      {
+        plan_id: "P002",
+        title: "Desktop Cockpit Views",
+        goal: "Ship Watchtower, Board, Radar, Gate, and Plan views.",
+        status: "active",
+        blueprint_path: "docs/BLUEPRINT.md",
+        created_by_session_id: "sess-mastermind-1",
+        created_at: now - 1800_000,
+        updated_at: now - 60_000,
+        completed_at: null,
+        total_tasks: 2,
+        done_tasks: 0,
+        in_progress_tasks: 1,
+        review_tasks: 1,
+        ready_tasks: 0,
+        blocked_or_orphaned_tasks: 0,
+        percent_done: 0,
+      },
+      {
+        plan_id: "P001",
+        title: "Tauri v2 Bootstrap",
+        goal: "Scaffold desktop workspace and mirrored IPC types.",
+        status: "completed",
+        blueprint_path: "docs/BLUEPRINT.md",
+        created_by_session_id: "sess-mastermind-1",
+        created_at: now - 3600_000,
+        updated_at: now - 1800_000,
+        completed_at: now - 1800_000,
+        total_tasks: 1,
+        done_tasks: 1,
+        in_progress_tasks: 0,
+        review_tasks: 0,
+        ready_tasks: 0,
+        blocked_or_orphaned_tasks: 0,
+        percent_done: 100,
+      },
+    ],
+    active_plan_id: "P002",
   };
 }
 
@@ -836,9 +886,9 @@ export function useGary(): UseGaryResult {
       const silent = options?.silent ?? false;
       if (!tauriAvailable) {
         const mock: UpdateCheckDto = {
-          current_version: "1.1.0",
-          latest_version: "1.1.0",
-          latest_tag: "v1.1.0",
+          current_version: "1.2.0",
+          latest_version: "1.2.0",
+          latest_tag: "v1.2.0",
           update_available: false,
           release_url: "https://github.com/jasyohuang/gary/releases",
           release_notes: "Running in browser preview mode.",
@@ -884,8 +934,8 @@ export function useGary(): UseGaryResult {
   const updateGaryCli = useCallback(async (): Promise<CliUpdateResultDto> => {
     if (!tauriAvailable) {
       return {
-        previous_version: "1.1.0",
-        new_version: "1.1.0",
+        previous_version: "1.2.0",
+        new_version: "1.2.0",
         installed_path: "~/.local/bin/gary",
         sha256_verified: true,
         already_up_to_date: true,

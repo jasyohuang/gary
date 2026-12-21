@@ -94,11 +94,11 @@ If tests fail, an approach hits a dead end, or you get stuck:
    - Use `outcome="failed"` if you are continuing to debug/fix (include exact compiler/test stderr in `error_log` and what failed in `rejected_approach`).
    - Use `outcome="abandoned"` if you cannot finish or need a different model/approach to take over (include `error_log` and a clear `rejected_approach` explaining why that path failed and what remains).
 
-### Phase 5: Submit & Loop
+### Phase 5: Submit & Finish
 1. Confirm `git status` inside `worktree_path` has no temporary/scratch files, build artifacts, or locked-module edits, and confirm tests pass after your final edit.
 2. Call `submit_or_review(task_id=..., action="submit", session_id="<your-session-id>", notes="<tests run + exact results + summary of changes>")`.
 3. Note: `submit` automatically stages (`git add -A`) and commits dirty/untracked changes inside `worktree_path`, triggering the pre-commit module lock hook. If the hook rejects a locked file, revert that locked file (`git reset HEAD <file> && git checkout -- <file>`) and resubmit only if your task still passes without touching it; otherwise call `log_checkpoint(outcome="failed", ...)` explaining why the lock blocks the task.
-4. Once `submit` succeeds, clearly report the completed `task_id`, `branch`, and exact test results so the user can review/merge in `gary tui` Gate, the G.A.R.Y. Desktop App, or ask the Mastermind to validate. Claim the next ready task only if the user asked you to continue looping.
+4. Once `submit` succeeds, **your worker session is completed.** Report the completed `task_id`, `branch`, and exact test results so the user can review/merge in `gary tui` Gate, the G.A.R.Y. Desktop App, or ask the Mastermind to validate. **Do NOT wait, poll, or loop for `claim_task()`** — stop cleanly unless the user explicitly asks you to claim another task.
 
 ---
 
@@ -107,6 +107,6 @@ If tests fail, an approach hits a dead end, or you get stuck:
 | Situation | Exact Action |
 | :--- | :--- |
 | `claim_task()` says you already hold an `in_progress` task | Continue working on that returned `task_id` in its `worktree_path`; finish and submit or `abandoned`-checkpoint it before claiming another. |
-| `claim_task()` says no tasks available | Stop immediately and report the empty/blocked queue to the user. |
+| `claim_task()` says no tasks available | Your worker session is complete — do **not** wait or poll. Stop immediately and report the empty/blocked queue to the user. |
 | Pre-commit hook rejects `GARY: <file> is locked` | Never use `--no-verify`. Unstage & restore `<file>`. If `<file>` change is required to satisfy the spec, call `log_checkpoint(task_id, outcome="failed", summary="blocked by module lock on <file>", rejected_approach=...)` and ask the Mastermind/user. |
 | Task was previously `orphaned` or `rethink`-ed | Inspect `git status` and `git stash list` in `worktree_path` plus `attempts` before writing new code. |

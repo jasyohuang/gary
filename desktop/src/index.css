@@ -4943,3 +4943,188 @@ dialog.gary-modal::backdrop {
   gap: 6px;
   flex-wrap: wrap;
 }
+
+/* Mastermind Handover Popup Modal */
+.gary-takeover-modal {
+  width: min(600px, 94vw);
+}
+
+.gary-takeover-modal__eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--gary-warn);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.gary-takeover-transfer {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 12px;
+}
+
+.gary-takeover-party {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 12px;
+  border-radius: var(--gary-radius-sm);
+  border: 1px solid var(--gary-border);
+  background: var(--gary-bg-elevated);
+}
+
+.gary-takeover-party--incoming {
+  border-color: var(--gary-accent-border);
+  background: var(--gary-accent-soft);
+}
+
+.gary-takeover-party__label {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--gary-text-muted);
+}
+
+.gary-takeover-party__client {
+  font-size: 14px;
+  color: var(--gary-text);
+}
+
+.gary-takeover-party__model {
+  font-family: var(--gary-font-mono);
+  font-size: 12px;
+  color: var(--gary-text-secondary);
+}
+
+.gary-takeover-party__id {
+  font-family: var(--gary-font-mono);
+  font-size: 11px;
+  color: var(--gary-text-muted);
+}
+
+.gary-takeover-transfer__arrow {
+  color: var(--gary-text-muted);
+  display: flex;
+  align-items: center;
+}
+
+.gary-takeover-reason {
+  padding: 10px 12px;
+  border-radius: var(--gary-radius-sm);
+  border: 1px solid var(--gary-warn-border);
+  background: var(--gary-warn-soft);
+}
+
+.gary-takeover-reason p {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--gary-text);
+}
+
+/* Multi-Plan Selector Bar */
+.gary-plan-selector {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.gary-plan-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: var(--gary-radius-sm);
+  border: 1px solid var(--gary-border);
+  background: var(--gary-surface);
+  color: var(--gary-text-secondary);
+  font-family: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.gary-plan-tab:hover {
+  background: var(--gary-surface-hover);
+  color: var(--gary-text);
+}
+
+.gary-plan-tab--active {
+  border-color: var(--gary-accent-border);
+  background: var(--gary-accent-soft);
+  color: var(--gary-text);
+}
+
+.gary-plan-tab__id {
+  font-family: var(--gary-font-mono);
+  font-weight: 700;
+  font-size: 11.5px;
+}
+
+.gary-plan-tab__title {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gary-plan-tab__status {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: var(--gary-surface-2);
+  color: var(--gary-text-muted);
+}
+
+.gary-plan-tab__status--done {
+  background: var(--gary-success-soft);
+  color: var(--gary-success);
+}
+
+/* Completed Worker Session Indicator */
+.gary-worker-completed-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--gary-success-border);
+  background: var(--gary-success-soft);
+  color: var(--gary-success);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.gary-worker-done-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.gary-session-task-pill--done {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-color: var(--gary-success-border);
+  background: var(--gary-success-soft);
+  color: var(--gary-success);
+}
+
+@media (max-width: 640px) {
+  .gary-takeover-transfer {
+    grid-template-columns: 1fr;
+  }
+
+  .gary-takeover-transfer__arrow {
+    justify-content: center;
+    transform: rotate(90deg);
+  }
+}

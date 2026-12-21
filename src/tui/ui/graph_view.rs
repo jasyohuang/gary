@@ -204,14 +204,36 @@ pub fn render_watchtower(frame: &mut Frame, area: Rect, app: &AppState) {
     } else {
         let w_budget = cols[2].width.saturating_sub(4) as usize;
         for w in workers.iter().take(workers_cap) {
-            let sp = anim::status_spinner_cfg(&w.status, app.tick_count, cfg);
-            let task_lbl = w.current_task_id.as_deref().unwrap_or("unclaimed");
+            let is_done_worker = w.is_completed_worker();
+            let sp = if is_done_worker {
+                g.ok
+            } else {
+                anim::status_spinner_cfg(&w.status, app.tick_count, cfg)
+            };
+            let task_lbl = if is_done_worker {
+                w.last_completed_task_id
+                    .as_deref()
+                    .unwrap_or("done")
+                    .to_string()
+            } else {
+                w.current_task_id
+                    .as_deref()
+                    .unwrap_or("unclaimed")
+                    .to_string()
+            };
+            let status_word = if is_done_worker {
+                "DONE".to_string()
+            } else {
+                w.status.to_uppercase()
+            };
             let has_col = w
                 .current_task_id
                 .as_ref()
                 .is_some_and(|tid| colliding_tasks.contains(tid));
             let col = if has_col {
                 pal.red
+            } else if is_done_worker {
+                pal.green
             } else {
                 match w.status.as_str() {
                     "coding" => pal.green,
@@ -222,7 +244,7 @@ pub fn render_watchtower(frame: &mut Frame, area: Rect, app: &AppState) {
             };
             let model = w.model.as_deref().unwrap_or(&w.client_name);
             let txt = theme::truncate_end(
-                &format!("{task_lbl} {} ({model})", w.status.to_uppercase()),
+                &format!("{task_lbl} {status_word} ({model})"),
                 w_budget.saturating_sub(4),
                 cfg.ascii,
             );

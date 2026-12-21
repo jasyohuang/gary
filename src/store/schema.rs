@@ -1,6 +1,6 @@
-use rusqlite::{Connection, TransactionBehavior};
+use rusqlite::{Connection, TransactionBehavior, params};
 
-const SCHEMA_VERSION: i32 = 3;
+const SCHEMA_VERSION: i32 = 4;
 
 /// Apply standard WAL / concurrency / foreign-key pragmas on a SQLite connection.
 pub fn apply_pragmas(conn: &Connection) -> anyhow::Result<()> {
@@ -33,9 +33,99 @@ pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
     if version < 3 {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute_batch(MIGRATION_V3)?;
+        tx.pragma_update(None, "user_version", 3)?;
+        tx.commit()?;
+    }
+    if version < 4 {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute_batch(MIGRATION_V4)?;
+        backfill_v4(&tx)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
     }
+    Ok(())
+}
+
+fn backfill_v4(tx: &rusqlite::Transaction<'_>) -> anyhow::Result<()> {
+    let legacy_count: i64 =
+        tx.query_row("SELECT COUNT(*) FROM tasks WHERE plan_id IS NULL", [], |r| {
+            r.get(0)
+        })?;
+    if legacy_count > 0 {
+        let now = crate::util::now_ms();
+        let doc_json: Option<String> = tx
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'mastermind_doc'",
+                [],
+                |r| r.get(0),
+            )
+            .ok();
+        let goal = doc_json
+            .as_deref()
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+            .and_then(|v| v.get("project_goal").and_then(|g| g.as_str()).map(str::to_string))
+            .unwrap_or_default();
+        let title = goal
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .map(|l| {
+                let mut chars = l.chars();
+                let mut out: String = chars.by_ref().take(80).collect();
+                if chars.next().is_some() {
+                    out.push('…');
+                }
+                out
+            })
+            .unwrap_or_else(|| "Development Plan 1".to_string());
+
+        let non_done: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM tasks WHERE status != 'done'",
+            [],
+            |r| r.get(0),
+        )?;
+        let status = if non_done == 0 { "completed" } else { "active" };
+        let completed_at: Option<i64> = if non_done == 0 { Some(now) } else { None };
+        let created_at: i64 = tx
+            .query_row("SELECT COALESCE(MIN(created_at), ?1) FROM tasks", [now], |r| {
+                r.get(0)
+            })?;
+        let updated_at: i64 = tx
+            .query_row("SELECT COALESCE(MAX(updated_at), ?1) FROM tasks", [now], |r| {
+                r.get(0)
+            })?;
+
+        tx.execute(
+            "INSERT OR IGNORE INTO plans
+             (plan_id, title, goal, status, blueprint_path, created_by_session_id, created_at, updated_at, completed_at)
+             VALUES ('P001', ?1, ?2, ?3, NULL, NULL, ?4, ?5, ?6)",
+            params![title, goal, status, created_at, updated_at, completed_at],
+        )?;
+        tx.execute(
+            "UPDATE tasks SET plan_id = 'P001' WHERE plan_id IS NULL",
+            [],
+        )?;
+    }
+
+    tx.execute(
+        "UPDATE sessions
+         SET completed_tasks_count = (
+                 SELECT COUNT(*) FROM attempts a
+                 WHERE a.session_id = sessions.session_id AND a.outcome = 'submitted'
+             ),
+             last_completed_task_id = (
+                 SELECT a.task_id FROM attempts a
+                 WHERE a.session_id = sessions.session_id AND a.outcome = 'submitted'
+                 ORDER BY a.created_at DESC, a.attempt_id DESC
+                 LIMIT 1
+             )
+         WHERE EXISTS (
+             SELECT 1 FROM attempts a
+             WHERE a.session_id = sessions.session_id AND a.outcome = 'submitted'
+         )",
+        [],
+    )?;
+
     Ok(())
 }
 
@@ -213,4 +303,27 @@ CREATE TABLE IF NOT EXISTS mastermind_takeovers (
 
 CREATE INDEX IF NOT EXISTS idx_mastermind_takeovers_status
     ON mastermind_takeovers(status, request_id DESC);
+"#;
+
+const MIGRATION_V4: &str = r#"
+CREATE TABLE IF NOT EXISTS plans (
+    plan_id               TEXT PRIMARY KEY,
+    title                 TEXT NOT NULL,
+    goal                  TEXT NOT NULL DEFAULT '',
+    status                TEXT NOT NULL DEFAULT 'active'
+                              CHECK (status IN ('active', 'completed', 'archived')),
+    blueprint_path        TEXT NULL,
+    created_by_session_id TEXT NULL,
+    created_at            INTEGER NOT NULL,
+    updated_at            INTEGER NOT NULL,
+    completed_at          INTEGER NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_plans_status ON plans(status, created_at DESC);
+
+ALTER TABLE tasks ADD COLUMN plan_id TEXT NULL REFERENCES plans(plan_id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_tasks_plan ON tasks(plan_id);
+
+ALTER TABLE sessions ADD COLUMN last_completed_task_id TEXT NULL;
+ALTER TABLE sessions ADD COLUMN completed_tasks_count INTEGER NOT NULL DEFAULT 0;
 "#;

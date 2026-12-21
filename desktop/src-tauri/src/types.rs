@@ -5,6 +5,7 @@ use gary::core::config::WorkflowConfig;
 use gary::core::locks::LockRecord;
 use gary::core::mastermind::{MastermindDoc, MastermindLogEntry};
 use gary::core::pet::PetState;
+use gary::core::plan::PlanRecord;
 use gary::core::sessions::{SessionRecord, TakeoverRequest};
 use gary::graph::query::{
     ActiveLockInfo, CouplingMetrics, EdgeNodeRef, GraphSlice, Hop2Slice, SymbolMatch,
@@ -59,6 +60,7 @@ pub struct TaskDto {
     pub attempts: Vec<AttemptDto>,
     pub created_at: i64,
     pub updated_at: i64,
+    pub plan_id: Option<String>,
 }
 
 impl TaskDto {
@@ -79,6 +81,7 @@ impl TaskDto {
             attempts: attempts.into_iter().map(AttemptDto::from).collect(),
             created_at: task.created_at,
             updated_at: task.updated_at,
+            plan_id: task.plan_id,
         }
     }
 }
@@ -98,6 +101,8 @@ pub struct SessionDto {
     pub last_seen: i64,
     pub proc_start_time: Option<i64>,
     pub is_alive: bool,
+    pub last_completed_task_id: Option<String>,
+    pub completed_tasks_count: u64,
 }
 
 impl SessionDto {
@@ -116,6 +121,8 @@ impl SessionDto {
             last_seen: s.last_seen,
             proc_start_time: s.proc_start_time,
             is_alive,
+            last_completed_task_id: s.last_completed_task_id,
+            completed_tasks_count: s.completed_tasks_count,
         }
     }
 }
@@ -555,6 +562,49 @@ impl From<TakeoverRequest> for TakeoverRequestDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PlanDto {
+    pub plan_id: String,
+    pub title: String,
+    pub goal: String,
+    pub status: String,
+    pub blueprint_path: Option<String>,
+    pub created_by_session_id: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub completed_at: Option<i64>,
+    pub total_tasks: usize,
+    pub done_tasks: usize,
+    pub in_progress_tasks: usize,
+    pub review_tasks: usize,
+    pub ready_tasks: usize,
+    pub blocked_or_orphaned_tasks: usize,
+    pub percent_done: u8,
+}
+
+impl From<PlanRecord> for PlanDto {
+    fn from(p: PlanRecord) -> Self {
+        Self {
+            plan_id: p.plan_id,
+            title: p.title,
+            goal: p.goal,
+            status: p.status,
+            blueprint_path: p.blueprint_path,
+            created_by_session_id: p.created_by_session_id,
+            created_at: p.created_at,
+            updated_at: p.updated_at,
+            completed_at: p.completed_at,
+            total_tasks: p.total_tasks,
+            done_tasks: p.done_tasks,
+            in_progress_tasks: p.in_progress_tasks,
+            review_tasks: p.review_tasks,
+            ready_tasks: p.ready_tasks,
+            blocked_or_orphaned_tasks: p.blocked_or_orphaned_tasks,
+            percent_done: p.percent_done,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DesktopSnapshot {
     pub generated_at: i64,
     pub project_name: String,
@@ -576,6 +626,8 @@ pub struct DesktopSnapshot {
     pub mastermind_log: Vec<MastermindLogEntryDto>,
     pub pending_takeover: Option<TakeoverRequestDto>,
     pub projects: Vec<ProjectEntryDto>,
+    pub plans: Vec<PlanDto>,
+    pub active_plan_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
