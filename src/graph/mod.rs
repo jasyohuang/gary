@@ -2,6 +2,7 @@
 
 pub mod indexer;
 pub mod languages;
+pub mod overview;
 pub mod query;
 pub mod resolve;
 

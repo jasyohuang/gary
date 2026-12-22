@@ -145,6 +145,8 @@ pub struct SyncStateParams {
     pub checkpoint_summary: Option<String>,
     /// Set true when logging a pre-takeover handoff (e.g., running low on tokens/context)
     pub handoff: Option<bool>,
+    /// Set true to force returning the full mastermind_doc even if its revision is unchanged since last sync
+    pub full_doc: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -160,6 +162,10 @@ pub struct TaskInputParam {
     #[serde(default)]
     pub modules: Vec<String>,
     pub priority: Option<i64>,
+    /// Optional routing complexity: "low", "medium", or "high"
+    pub complexity: Option<String>,
+    /// Optional recommended worker model/tier hint (e.g. "haiku", "flash", "codex", "opus")
+    pub recommended_model: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -573,20 +579,26 @@ impl GaryServer {
         }
     }
 
-    #[tool(description = "Query 1-2 hop callers, callees, imports, coupling, and active locks around a file or symbol.")]
+    #[tool(description = "Query 1-2 hop callers, callees, imports, symbol signatures, coupling, and active locks around a file or symbol. Pass target=\"overview\" for a zero-token repo map (languages, dirs, manifests, docs, detected test commands, and top fan_in hubs).")]
     async fn query_graph(
         &self,
         Parameters(p): Parameters<QueryGraphParams>,
     ) -> Result<CallToolResult, McpError> {
         self.run_with_session(p.session_id, p.repo_path, SessionHint::Any, move |store, _sid| {
             let _ = graph::ensure_fresh(store, 30_000);
+            let target_lower = p.target.trim().to_ascii_lowercase();
+            if matches!(target_lower.as_str(), "overview" | "*" | "repo" | "architecture") {
+                let ov = graph::overview::build_repo_overview(store)?;
+                return serde_json::to_value(ov).map_err(Into::into);
+            }
             let depth = p.depth.unwrap_or(1).clamp(1, 2);
-            graph::query::query_graph(&store.conn, &p.target, depth)
+            let slice = graph::query::query_graph(&store.conn, &p.target, depth)?;
+            serde_json::to_value(slice).map_err(Into::into)
         })
         .await
     }
 
-    #[tool(description = "Mastermind only: sync delta (tasks, failures, orphans, reviews, locks, waves), optionally save a continuity checkpoint/handoff, and return living mastermind_doc + mastermind_log.")]
+    #[tool(description = "Mastermind only: sync delta (tasks, failures, orphans, reviews, locks, waves), optionally save a continuity checkpoint/handoff, and return repo_overview on first sync plus living mastermind_doc (delta-omitted when unchanged unless full_doc=true).")]
     async fn sync_state(
         &self,
         Parameters(p): Parameters<SyncStateParams>,
@@ -594,14 +606,34 @@ impl GaryServer {
         let patch = p.checkpoint.map(MastermindDocPatch::from);
         let summary = p.checkpoint_summary;
         let handoff = p.handoff.unwrap_or(false);
+        let full_doc = p.full_doc.unwrap_or(false);
         self.run_with_session(p.session_id, None, SessionHint::Mastermind, move |store, sid| {
-            tasks::sync_state_with_checkpoint(
+            let res = tasks::sync_state_with_checkpoint(
                 store,
                 sid,
                 patch.as_ref(),
                 summary.as_deref(),
                 handoff,
-            )
+            )?;
+            let mut val = serde_json::to_value(&res)?;
+            if res.mastermind_doc_unchanged
+                && !full_doc
+                && let Some(obj) = val.as_object_mut()
+            {
+                let rev = res.mastermind_doc.revision;
+                obj.remove("mastermind_doc");
+                obj.insert("mastermind_doc_revision".to_string(), serde_json::json!(rev));
+                let delta_log: Vec<_> = res
+                    .mastermind_log
+                    .into_iter()
+                    .filter(|e| e.entry_id > res.last_seen_log_id)
+                    .collect();
+                obj.insert(
+                    "mastermind_log".to_string(),
+                    serde_json::to_value(delta_log)?,
+                );
+            }
+            Ok(val)
         })
         .await
     }
@@ -638,6 +670,8 @@ impl GaryServer {
                     depends_on: t.depends_on,
                     modules: t.modules,
                     priority: t.priority,
+                    complexity: t.complexity,
+                    recommended_model: t.recommended_model,
                 })
                 .collect();
             let lock_inputs = p

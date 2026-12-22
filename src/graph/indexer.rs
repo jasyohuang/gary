@@ -30,6 +30,7 @@ struct ParsedDef {
     kind: String,
     start_line: i64,
     end_line: i64,
+    signature: String,
 }
 
 struct ParsedCall {
@@ -153,8 +154,8 @@ pub fn index_repo(store: &mut Store, full: bool) -> anyhow::Result<IndexStats> {
              VALUES (?1, ?2, ?3, ?4)",
         )?;
         let mut ins_node = tx.prepare(
-            "INSERT INTO graph_nodes (file_path, file_hash, symbol_name, kind, start_line, end_line)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO graph_nodes (file_path, file_hash, symbol_name, kind, start_line, end_line, signature)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         )?;
         let mut ins_edge = tx.prepare(
             "INSERT INTO graph_edges (src_node_id, dst_node_id, dst_name, edge_kind)
@@ -173,7 +174,8 @@ pub fn index_repo(store: &mut Store, full: bool) -> anyhow::Result<IndexStats> {
                 pf.file_path,
                 "file",
                 1i64,
-                pf.line_count.max(1)
+                pf.line_count.max(1),
+                ""
             ])?;
             let file_node_id = tx.last_insert_rowid();
 
@@ -185,7 +187,8 @@ pub fn index_repo(store: &mut Store, full: bool) -> anyhow::Result<IndexStats> {
                     d.symbol_name,
                     d.kind,
                     d.start_line,
-                    d.end_line
+                    d.end_line,
+                    d.signature
                 ])?;
                 let nid = tx.last_insert_rowid();
                 def_ranges.push((d.start_line, d.end_line, nid));
@@ -206,7 +209,7 @@ pub fn index_repo(store: &mut Store, full: bool) -> anyhow::Result<IndexStats> {
         drop(ins_node);
         drop(ins_edge);
 
-        resolve::resolve_edges(tx)?;
+        resolve::resolve_edges(tx, &root)?;
 
         let ts_str = now.to_string();
         tx.execute(
@@ -266,12 +269,31 @@ fn parse_file(
     let mut defs = Vec::new();
     let mut calls = Vec::new();
     let mut seen_defs = HashSet::new();
+    let mut seen_calls = HashSet::new();
 
     if let Some(q) = &spec.tags_query {
-        collect_tags(q, root, bytes, &mut defs, &mut calls, &mut seen_defs);
+        collect_tags(
+            q,
+            spec.id,
+            root,
+            bytes,
+            &mut defs,
+            &mut calls,
+            &mut seen_defs,
+            &mut seen_calls,
+        );
     }
     if let Some(q) = &spec.extra_query {
-        collect_tags(q, root, bytes, &mut defs, &mut calls, &mut seen_defs);
+        collect_tags(
+            q,
+            spec.id,
+            root,
+            bytes,
+            &mut defs,
+            &mut calls,
+            &mut seen_defs,
+            &mut seen_calls,
+        );
     }
 
     let imports = collect_imports(&spec.import_query, spec.id, root, bytes);
@@ -287,13 +309,16 @@ fn parse_file(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collect_tags(
     query: &Query,
+    lang: LangId,
     root: tree_sitter::Node<'_>,
     bytes: &[u8],
     defs: &mut Vec<ParsedDef>,
     calls: &mut Vec<ParsedCall>,
     seen_defs: &mut HashSet<(String, String, i64, i64)>,
+    seen_calls: &mut HashSet<(String, i64)>,
 ) {
     let capture_names = query.capture_names();
     let mut cursor = QueryCursor::new();
@@ -336,19 +361,27 @@ fn collect_tags(
                 end_line,
             );
             if seen_defs.insert(key) {
+                let signature = dn
+                    .utf8_text(bytes)
+                    .ok()
+                    .map(|raw| extract_signature(lang, raw))
+                    .unwrap_or_default();
                 defs.push(ParsedDef {
                     symbol_name,
                     kind: dk.to_string(),
                     start_line,
                     end_line,
+                    signature,
                 });
             }
         } else if let Some(cn) = call_node {
             let line = cn.start_position().row as i64 + 1;
-            calls.push(ParsedCall {
-                callee_name: symbol_name,
-                line,
-            });
+            if seen_calls.insert((symbol_name.clone(), line)) {
+                calls.push(ParsedCall {
+                    callee_name: symbol_name,
+                    line,
+                });
+            }
         }
     }
 }
@@ -380,6 +413,56 @@ fn collect_imports(
         }
     }
     out
+}
+
+fn extract_signature(lang: LangId, raw: &str) -> String {
+    let header = match lang {
+        LangId::Python | LangId::Bash => {
+            let first_non_empty = raw
+                .lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+                .unwrap_or("");
+            if matches!(lang, LangId::Python) {
+                // Keep multi-line def headers up to the closing ':' if needed.
+                let mut acc = String::new();
+                for line in raw.lines() {
+                    let t = line.trim();
+                    if t.is_empty() {
+                        continue;
+                    }
+                    if !acc.is_empty() {
+                        acc.push(' ');
+                    }
+                    acc.push_str(t);
+                    if t.ends_with(':') {
+                        break;
+                    }
+                    if acc.len() >= 160 {
+                        break;
+                    }
+                }
+                acc
+            } else {
+                first_non_empty
+                    .split('{')
+                    .next()
+                    .unwrap_or(first_non_empty)
+                    .to_string()
+            }
+        }
+        _ => raw.split('{').next().unwrap_or(raw).to_string(),
+    };
+
+    let collapsed = header.split_whitespace().collect::<Vec<_>>().join(" ");
+    let trimmed = collapsed.trim().trim_end_matches(';').trim();
+    let mut chars = trimmed.chars();
+    let out: String = chars.by_ref().take(140).collect();
+    if chars.next().is_some() {
+        format!("{out}…")
+    } else {
+        out
+    }
 }
 
 fn clean_import_text(lang: LangId, raw: &str) -> String {

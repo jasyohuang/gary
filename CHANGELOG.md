@@ -2,6 +2,26 @@
 
 All notable changes to **G.A.R.Y.** (*Get Agents Ready for You*) are documented in this file.
 
+## [1.4.0] - 2026-12-22
+
+Minor feature release focused on **Existing (Brownfield) Codebase Onboarding**, **Token Savings**, and **Multi-Model Routing**—still keeping the exact 7 MCP tools.
+
+### Highlights
+- **Zero-Token Repo Overview, 1-Line Symbol Signatures (Schema v5) & Auto-Detected Test Commands:**
+  - Added pure-Rust `RepoOverview` (`query_graph(target="overview")`, `gary ask "overview"`, and auto-included on first `sync_state()` when `mastermind_doc` is empty) summarizing languages, top directories, manifests, existing docs (`README.md`, `AGENTS.md`, `CLAUDE.md`, `docs/BLUEPRINT.md`), entrypoints, detected test commands, and top-15 highest-`fan_in` coupling hubs.
+  - Extracted compact 1-line symbol signatures during offline `tree-sitter` indexing (`graph_nodes.signature`) and surfaced them across `query_graph`, `claim_task()`, and `gary ask` so agents design specs and locks without opening whole source files. Existing v4 databases automatically backfill signatures on next refresh.
+  - `gary init` now auto-detects and saves default `test_command` from `Cargo.toml`, `package.json` (`pnpm`/`yarn`/`bun`/`npm`), `pyproject.toml`, `go.mod`, `Makefile`, Maven, or Gradle.
+- **CodeGraph Resolver Accuracy for Mature Repos:**
+  - Multi-crate Rust workspaces now resolve `crate::` relative to each file's enclosing crate `src/` directory instead of hardcoded root `src/`.
+  - TypeScript/JavaScript indexing now parses `tsconfig.json` / `jsconfig.json` (including JSONC comments, `baseUrl`, and `paths`) across root and sub-packages so `@/*` and `~/*` aliases resolve cleanly.
+  - Eliminated noisy blind `cands.first()` global call-edge false positives (no bogus cross-file edges on generic names like `new`, `get`, `run`, `render`) and deduplicated duplicate call edges during indexing.
+- **Token-Lean Multi-Model Handoffs & Routing:**
+  - Added optional `complexity` (`"low" | "medium" | "high"`) and `recommended_model` fields on `plan_tasks`, displayed in Starter Prompts, `gary plan`, TUI (`[2] Board`, `[5] Plan`), and the Desktop App (`Board`, `Plan`) so teams can route leaf tasks to fast/cheap models and complex tasks to strong reasoning models.
+  - Slimmed Starter Prompts to concise non-duplicating pointers (~10 lines + 240-char summary) while `claim_task()` delivers full spec, capped `graph_slices` (`cap=20`) with signatures, locks, attempts, and a new **`repo_context`** block (`architecture_overview`, `conventions`, `risks_and_constraints`, `test_command`, `project_notes`).
+  - Repeat MCP `sync_state()` calls now delta-omit unchanged `mastermind_doc` and previously seen `mastermind_log` entries (`mastermind_doc_unchanged: true`, `mastermind_doc_revision`), with `full_doc: true` available anytime.
+- **Brownfield-Aware Skills (`gary-mastermind`, `gary-brainstorm`, `gary-worker`):**
+  - Updated all 3 embedded skills so Mastermind learns existing repos from `repo_overview` + existing docs/manifests before asking questions (never asking greenfield stack questions), Brainstorm offers explicit **Brownfield Mode** (**As-Built Baseline** vs. **Feature Delta Blueprint**), and Workers follow injected `repo_context` and signatures without scanning unrelated files.
+
 ## [1.3.0] - 2026-12-21
 
 Minor feature release adding **One-Click Signed Auto-Updates** for the G.A.R.Y. Desktop App (unified with `gary` CLI & AI skills updating) and signed multi-platform `latest.json` manifests on GitHub Releases.

@@ -16,6 +16,8 @@ pub struct SymbolMatch {
     pub file: String,
     pub start_line: i64,
     pub end_line: i64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub signature: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -32,7 +34,7 @@ pub struct Hop2Slice {
     pub imported_by: Vec<EdgeNodeRef>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActiveLockInfo {
     pub lock_id: i64,
     pub module_path: String,
@@ -124,7 +126,7 @@ pub fn fts_search(conn: &Connection, query: &str, limit: usize) -> anyhow::Resul
         return Ok(Vec::new());
     };
     let mut stmt = conn.prepare(
-        "SELECT n.node_id, n.symbol_name, n.kind, n.file_path, n.start_line, n.end_line
+        "SELECT n.node_id, n.symbol_name, n.kind, n.file_path, n.start_line, n.end_line, n.signature
          FROM graph_fts f
          JOIN graph_nodes n ON n.node_id = f.rowid
          WHERE graph_fts MATCH ?1
@@ -139,6 +141,7 @@ pub fn fts_search(conn: &Connection, query: &str, limit: usize) -> anyhow::Resul
             file: r.get(3)?,
             start_line: r.get(4)?,
             end_line: r.get(5)?,
+            signature: r.get(6)?,
         })
     })?;
     let mut out = Vec::new();
@@ -167,7 +170,7 @@ fn query_nodes_where<P: rusqlite::Params>(
     params: P,
 ) -> anyhow::Result<Vec<SymbolMatch>> {
     let sql = format!(
-        "SELECT node_id, symbol_name, kind, file_path, start_line, end_line
+        "SELECT node_id, symbol_name, kind, file_path, start_line, end_line, signature
          FROM graph_nodes
          WHERE {where_and_order}"
     );
@@ -180,6 +183,7 @@ fn query_nodes_where<P: rusqlite::Params>(
             file: r.get(3)?,
             start_line: r.get(4)?,
             end_line: r.get(5)?,
+            signature: r.get(6)?,
         })
     })?;
     let mut out = Vec::new();
@@ -192,11 +196,23 @@ fn query_nodes_where<P: rusqlite::Params>(
 /// Query 1–2 hop callers, callees, imports, imported_by, coupling, and active locks
 /// around `target`.
 pub fn query_graph(conn: &Connection, target: &str, depth: u8) -> anyhow::Result<GraphSlice> {
+    query_graph_capped(conn, target, depth, LIST_CAP)
+}
+
+/// Same as [`query_graph`] with a caller-supplied per-list cap (e.g. `20` for
+/// compact worker context packs in `claim_task`).
+pub fn query_graph_capped(
+    conn: &Connection,
+    target: &str,
+    depth: u8,
+    cap: usize,
+) -> anyhow::Result<GraphSlice> {
+    let cap = cap.max(1);
     let depth = depth.clamp(1, 2);
     let mut matches = resolve_target(conn, target)?;
     let mut truncated = false;
-    if matches.len() > LIST_CAP {
-        matches.truncate(LIST_CAP);
+    if matches.len() > cap {
+        matches.truncate(cap);
         truncated = true;
     }
 
@@ -214,10 +230,10 @@ pub fn query_graph(conn: &Connection, target: &str, depth: u8) -> anyhow::Result
     let imports_full = fetch_imports(conn, &target_files)?;
     let (imported_by_full, importer_files) = fetch_imported_by(conn, &target_files)?;
 
-    let (callers, t1) = cap_list(callers_full);
-    let (callees, t2) = cap_list(callees_full);
-    let (imports, t3) = cap_list(imports_full);
-    let (imported_by, t4) = cap_list(imported_by_full);
+    let (callers, t1) = cap_list_n(callers_full, cap);
+    let (callees, t2) = cap_list_n(callees_full, cap);
+    let (imports, t3) = cap_list_n(imports_full, cap);
+    let (imported_by, t4) = cap_list_n(imported_by_full, cap);
     truncated |= t1 || t2 || t3 || t4;
 
     let hop2 = if depth >= 2 {
@@ -238,23 +254,26 @@ pub fn query_graph(conn: &Connection, target: &str, depth: u8) -> anyhow::Result
         let (h2_callees_raw, _) = fetch_callees(conn, &next_callee_ids)?;
         let (h2_imp_raw, _) = fetch_imported_by(conn, &importer_files)?;
 
-        let (h2_callers, tc) = cap_list(
+        let (h2_callers, tc) = cap_list_n(
             h2_callers_raw
                 .into_iter()
                 .filter(|r| !hop1_caller_set.contains(r))
                 .collect(),
+            cap,
         );
-        let (h2_callees, tl) = cap_list(
+        let (h2_callees, tl) = cap_list_n(
             h2_callees_raw
                 .into_iter()
                 .filter(|r| !hop1_callee_set.contains(r))
                 .collect(),
+            cap,
         );
-        let (h2_imp, ti) = cap_list(
+        let (h2_imp, ti) = cap_list_n(
             h2_imp_raw
                 .into_iter()
                 .filter(|r| !target_files.contains(&r.file) && !hop1_imp_set.contains(r))
                 .collect(),
+            cap,
         );
         truncated |= tc || tl || ti;
 
@@ -308,9 +327,9 @@ pub fn query_graph(conn: &Connection, target: &str, depth: u8) -> anyhow::Result
     })
 }
 
-fn cap_list<T>(mut list: Vec<T>) -> (Vec<T>, bool) {
-    if list.len() > LIST_CAP {
-        list.truncate(LIST_CAP);
+fn cap_list_n<T>(mut list: Vec<T>, cap: usize) -> (Vec<T>, bool) {
+    if list.len() > cap {
+        list.truncate(cap);
         (list, true)
     } else {
         (list, false)

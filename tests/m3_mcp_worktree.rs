@@ -111,6 +111,7 @@ fn plan_cycles_deps_priority_and_3x_reject_blocked() {
                     depends_on: vec!["C2".into()],
                     modules: vec![],
                     priority: None,
+                    ..Default::default()
                 },
                 TaskInput {
                     task_id: Some("C2".into()),
@@ -120,6 +121,7 @@ fn plan_cycles_deps_priority_and_3x_reject_blocked() {
                     depends_on: vec!["C1".into()],
                     modules: vec![],
                     priority: None,
+                    ..Default::default()
                 },
             ],
             vec![],
@@ -141,6 +143,7 @@ fn plan_cycles_deps_priority_and_3x_reject_blocked() {
                     depends_on: vec![],
                     modules: vec!["src/a.rs".into()],
                     priority: Some(50),
+                    ..Default::default()
                 },
                 TaskInput {
                     task_id: Some("T002".into()),
@@ -150,6 +153,7 @@ fn plan_cycles_deps_priority_and_3x_reject_blocked() {
                     depends_on: vec!["T001".into()],
                     modules: vec!["src/b.rs".into()],
                     priority: Some(500),
+                    ..Default::default()
                 },
                 TaskInput {
                     task_id: Some("T003".into()),
@@ -159,6 +163,7 @@ fn plan_cycles_deps_priority_and_3x_reject_blocked() {
                     depends_on: vec![],
                     modules: vec!["src/b.rs".into()],
                     priority: Some(200),
+                    ..Default::default()
                 },
             ],
             vec![],
@@ -205,6 +210,7 @@ fn pre_commit_hook_blocks_locked_file_and_rethink_stashes() {
                 depends_on: vec![],
                 modules: vec!["src/a.rs".into()],
                 priority: None,
+                    ..Default::default()
             }],
             vec![LockInput {
                 module_path: "src/shared.rs".into(),

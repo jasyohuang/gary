@@ -49,6 +49,8 @@ export interface TaskDto {
   created_at: number;
   updated_at: number;
   plan_id: string | null;
+  complexity?: string | null;
+  recommended_model?: string | null;
 }
 
 export interface PlanDto {
@@ -113,6 +115,8 @@ export interface StarterPromptDto {
   execution_mode: WaveMode | string;
   can_start_now: boolean;
   depends_on: string[];
+  complexity?: string | null;
+  recommended_model?: string | null;
   prompt_text: string;
 }
 
@@ -140,6 +144,7 @@ export interface SymbolMatchDto {
   file: string;
   start_line: number;
   end_line: number;
+  signature?: string;
 }
 
 export interface EdgeNodeRefDto {

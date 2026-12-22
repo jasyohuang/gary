@@ -7,13 +7,14 @@ use crate::core::brief::{self, HandoffBrief, TaskRecord};
 use crate::core::mastermind::{self, MastermindDoc, MastermindLogEntry};
 use crate::core::plan;
 use crate::graph::ensure_fresh;
+use crate::graph::overview;
 use crate::graph::query::{ActiveLockInfo, GraphSlice, SymbolMatch, fts_search, query_graph};
 use crate::store::Store;
 use crate::util::clipboard;
 
 #[derive(Debug, Args)]
 pub struct AskArgs {
-    /// Query text (e.g. "callers of foo", "impact bar", "brief T001", "plan", "takeover", "mastermind log")
+    /// Query text (e.g. "overview", "callers of foo", "impact bar", "brief T001", "plan", "takeover", "mastermind log")
     #[arg(required = true)]
     pub query: Vec<String>,
 
@@ -27,6 +28,7 @@ pub struct AskArgs {
 }
 
 enum AskRoute {
+    Overview,
     Callers(String),
     Callees(String),
     Impact(String),
@@ -60,6 +62,13 @@ fn run_inner(repo: &Path, args: AskArgs) -> anyhow::Result<()> {
     let raw = args.query.join(" ").trim().to_string();
 
     let (text_out, json_out) = match route_query(&raw) {
+        AskRoute::Overview => {
+            let ov = overview::build_repo_overview(&store)?;
+            (
+                overview::format_repo_overview_text(&ov),
+                serde_json::to_string_pretty(&ov)?,
+            )
+        }
         AskRoute::Callers(target) => {
             let slice = query_graph(&store.conn, &target, 1)?;
             (
@@ -185,6 +194,12 @@ fn route_query(raw: &str) -> AskRoute {
     let trimmed = raw.trim();
     let lower = trimmed.to_ascii_lowercase();
 
+    if matches!(
+        lower.as_str(),
+        "overview" | "repo" | "architecture" | "hubs" | "summary" | "repo overview"
+    ) {
+        return AskRoute::Overview;
+    }
     for prefix in ["callers of ", "who calls "] {
         if let Some(rest) = strip_prefix_ci(trimmed, &lower, prefix) {
             return AskRoute::Callers(rest);
@@ -285,10 +300,17 @@ fn format_slice(slice: &GraphSlice, focus: Option<&str>) -> String {
         slice.coupling.fan_out
     ));
     for m in &slice.matches {
-        out.push_str(&format!(
-            "  [{}] {} ({}:{}-{})\n",
-            m.kind, m.symbol, m.file, m.start_line, m.end_line
-        ));
+        if m.signature.is_empty() {
+            out.push_str(&format!(
+                "  [{}] {} ({}:{}-{})\n",
+                m.kind, m.symbol, m.file, m.start_line, m.end_line
+            ));
+        } else {
+            out.push_str(&format!(
+                "  [{}] {} ({}:{}-{})  |  {}\n",
+                m.kind, m.symbol, m.file, m.start_line, m.end_line, m.signature
+            ));
+        }
     }
 
     if matches!(focus, None | Some("callers")) && !slice.callers.is_empty() {
@@ -471,10 +493,17 @@ fn format_fts(query: &str, hits: &[SymbolMatch]) -> String {
     }
     let mut out = format!("Matches for '{query}':\n");
     for h in hits {
-        out.push_str(&format!(
-            "  [{}] {} ({}:{}-{})\n",
-            h.kind, h.symbol, h.file, h.start_line, h.end_line
-        ));
+        if h.signature.is_empty() {
+            out.push_str(&format!(
+                "  [{}] {} ({}:{}-{})\n",
+                h.kind, h.symbol, h.file, h.start_line, h.end_line
+            ));
+        } else {
+            out.push_str(&format!(
+                "  [{}] {} ({}:{}-{})  |  {}\n",
+                h.kind, h.symbol, h.file, h.start_line, h.end_line, h.signature
+            ));
+        }
     }
     out
 }

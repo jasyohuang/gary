@@ -100,6 +100,8 @@ fn embedded_skills_have_complete_contracts_and_guardrails() {
         "register_session",
         "plan_tasks",
         "Individual Starter Prompts",
+        "overview",
+        "Brownfield Mode",
     ] {
         assert!(
             BRAINSTORM_SKILL_MD.contains(required),
@@ -134,6 +136,10 @@ fn embedded_skills_have_complete_contracts_and_guardrails() {
         "gary-brainstorm",
         "docs/BLUEPRINT.md",
         "gary tui",
+        "overview",
+        "complexity",
+        "recommended_model",
+        "repo_context",
     ] {
         assert!(
             MASTERMIND_SKILL_MD.contains(required),
@@ -159,6 +165,8 @@ fn embedded_skills_have_complete_contracts_and_guardrails() {
         "NEVER bypass git hooks",
         "NEVER invent or fabricate tasks",
         "NEVER install, download, build, or compile `gary` itself",
+        "repo_context",
+        "overview",
     ] {
         assert!(
             WORKER_SKILL_MD.contains(required),

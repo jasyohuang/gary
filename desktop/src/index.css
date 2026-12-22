@@ -5186,6 +5186,16 @@ dialog.gary-modal::backdrop {
   font-weight: 700;
 }
 
+.gary-badge--tier {
+  border: 1px solid var(--gary-accent-border);
+  background: var(--gary-accent-soft);
+  color: var(--gary-accent);
+  font-family: var(--gary-font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: lowercase;
+}
+
 .gary-worker-done-detail {
   display: flex;
   flex-direction: column;

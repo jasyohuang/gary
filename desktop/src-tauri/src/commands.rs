@@ -1097,6 +1097,7 @@ rename to src/new_mod.rs
                     depends_on: vec![],
                     modules: vec!["src/lib.rs".to_string()],
                     priority: Some(100),
+                    ..Default::default()
                 }],
                 vec![],
             )
@@ -1135,6 +1136,7 @@ rename to src/new_mod.rs
                     depends_on: vec![],
                     modules: vec!["src/lib.rs".to_string()],
                     priority: Some(100),
+                    ..Default::default()
                 }],
                 vec![],
             )

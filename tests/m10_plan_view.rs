@@ -77,6 +77,7 @@ fn development_plan_tracks_progress_waves_and_workers() {
                     depends_on: vec![],
                     modules: vec!["src/lib.rs".into()],
                     priority: Some(200),
+                    ..Default::default()
                 },
                 TaskInput {
                     task_id: Some("T002".into()),
@@ -86,6 +87,7 @@ fn development_plan_tracks_progress_waves_and_workers() {
                     depends_on: vec!["T001".into()],
                     modules: vec!["src/routes.rs".into()],
                     priority: Some(150),
+                    ..Default::default()
                 },
                 TaskInput {
                     task_id: Some("T003".into()),
@@ -95,6 +97,7 @@ fn development_plan_tracks_progress_waves_and_workers() {
                     depends_on: vec!["T001".into()],
                     modules: vec!["tests/smoke.rs".into()],
                     priority: Some(100),
+                    ..Default::default()
                 },
             ],
             vec![LockInput {

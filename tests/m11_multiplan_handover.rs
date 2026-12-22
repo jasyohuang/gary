@@ -103,6 +103,7 @@ fn auto_handover_when_previous_mastermind_plan_complete_or_handoff_logged() {
                 depends_on: vec![],
                 modules: vec!["hello.txt".to_string()],
                 priority: Some(100),
+                    ..Default::default()
             }],
             vec![],
         )
@@ -176,6 +177,7 @@ fn auto_handover_when_previous_mastermind_plan_complete_or_handoff_logged() {
                 depends_on: vec![],
                 modules: vec!["second.txt".to_string()],
                 priority: Some(100),
+                    ..Default::default()
             }],
             vec![],
         )
@@ -221,6 +223,7 @@ fn multi_plan_auto_rollover_and_cli_plan_filter() {
                 depends_on: vec![],
                 modules: vec!["p1.txt".to_string()],
                 priority: Some(100),
+                    ..Default::default()
             }],
             vec![],
         )
@@ -252,6 +255,7 @@ fn multi_plan_auto_rollover_and_cli_plan_filter() {
                 depends_on: vec![],
                 modules: vec!["p2.txt".to_string()],
                 priority: Some(100),
+                    ..Default::default()
             }],
             vec![],
         )
@@ -351,6 +355,8 @@ fn migration_v3_to_v4_backfills_legacy_plan_and_completed_workers() {
             diff_summary TEXT, created_at INTEGER NOT NULL
         );
         CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE graph_files (file_path TEXT PRIMARY KEY, file_hash TEXT NOT NULL, language TEXT NOT NULL, indexed_at INTEGER NOT NULL);
+        CREATE TABLE graph_nodes (node_id INTEGER PRIMARY KEY AUTOINCREMENT, file_path TEXT NOT NULL, file_hash TEXT NOT NULL, symbol_name TEXT NOT NULL, kind TEXT NOT NULL, start_line INTEGER NOT NULL, end_line INTEGER NOT NULL);
         INSERT INTO meta VALUES ('mastermind_doc', '{\"project_goal\":\"Legacy Goal\\nDetails\"}');
         INSERT INTO sessions VALUES ('wk-old', 'claude', '1.0', 'sonnet', 100, 99, 'worker', 'idle', NULL, 10, 20, NULL);
         INSERT INTO tasks VALUES ('T001', 'Old Task', '', '', 'done', '[]', '[]', NULL, NULL, NULL, 100, 10, 20);
@@ -363,7 +369,7 @@ fn migration_v3_to_v4_backfills_legacy_plan_and_completed_workers() {
 
     gary::store::schema::migrate(&mut conn).unwrap();
     let ver: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-    assert_eq!(ver, 4);
+    assert_eq!(ver, 5);
 
     let (pid, title, status): (String, String, String) = conn
         .query_row("SELECT plan_id, title, status FROM plans WHERE plan_id = 'P001'", [], |r| {

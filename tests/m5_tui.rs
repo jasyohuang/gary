@@ -152,6 +152,7 @@ fn test_backend_renders_all_views_at_wide_and_narrow() {
                 depends_on: vec![],
                 modules: vec!["src/lib.rs".into()],
                 priority: Some(100),
+                    ..Default::default()
             }],
             vec![LockInput {
                 module_path: "src/lib.rs".into(),
@@ -276,6 +277,7 @@ fn breakpoint_and_accessibility_modes_render_cleanly() {
                 depends_on: vec![],
                 modules: vec!["src/lib.rs".into()],
                 priority: Some(100),
+                    ..Default::default()
             }],
             vec![],
         )
@@ -347,6 +349,7 @@ fn stable_id_selection_survives_live_refresh() {
                     depends_on: vec![],
                     modules: vec![],
                     priority: Some(100),
+                    ..Default::default()
                 },
                 TaskInput {
                     task_id: Some("T002".into()),
@@ -356,6 +359,7 @@ fn stable_id_selection_survives_live_refresh() {
                     depends_on: vec![],
                     modules: vec![],
                     priority: Some(50),
+                    ..Default::default()
                 },
             ],
             vec![],
@@ -379,6 +383,7 @@ fn stable_id_selection_survives_live_refresh() {
                 depends_on: vec![],
                 modules: vec![],
                 priority: Some(500),
+                    ..Default::default()
             }],
             vec![],
         )
@@ -409,6 +414,7 @@ fn confirm_modal_defaults_to_no_and_sticky_errors_log() {
                 depends_on: vec![],
                 modules: vec![],
                 priority: None,
+                    ..Default::default()
             }],
             vec![],
         )

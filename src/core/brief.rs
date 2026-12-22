@@ -9,6 +9,25 @@ use crate::graph::query::{ActiveLockInfo, GraphSlice, query_graph};
 use crate::store::Store;
 use crate::util::now_ms;
 
+/// Format a human-readable model-tier routing hint from optional `complexity`
+/// and `recommended_model` task fields.
+pub fn model_tier_hint(
+    complexity: Option<&str>,
+    recommended_model: Option<&str>,
+) -> Option<String> {
+    let comp = complexity.map(str::trim).filter(|s| !s.is_empty());
+    let model = recommended_model.map(str::trim).filter(|s| !s.is_empty());
+    match (comp, model) {
+        (Some(c), Some(m)) => Some(format!("{c} · {m}")),
+        (Some("low"), None) => Some("low · fast/cheap model".to_string()),
+        (Some("medium"), None) => Some("medium · standard model".to_string()),
+        (Some("high"), None) => Some("high · strong reasoning model".to_string()),
+        (Some(c), None) => Some(c.to_string()),
+        (None, Some(m)) => Some(m.to_string()),
+        (None, None) => None,
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TaskRecord {
     pub task_id: String,
@@ -26,6 +45,10 @@ pub struct TaskRecord {
     pub updated_at: i64,
     #[serde(default)]
     pub plan_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub complexity: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recommended_model: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -154,7 +177,8 @@ pub fn list_tasks(conn: &Connection) -> anyhow::Result<Vec<TaskRecord>> {
     let mut stmt = conn.prepare(
         "SELECT task_id, title, spec, acceptance_criteria, status,
                 depends_on_json, modules_json, assigned_session_id,
-                worktree_path, branch_name, priority, created_at, updated_at, plan_id
+                worktree_path, branch_name, priority, created_at, updated_at, plan_id,
+                complexity, recommended_model
          FROM tasks
          ORDER BY priority DESC, created_at ASC, task_id ASC",
     )?;
@@ -170,7 +194,8 @@ pub fn get_task(conn: &Connection, task_id: &str) -> anyhow::Result<Option<TaskR
     let mut stmt = conn.prepare(
         "SELECT task_id, title, spec, acceptance_criteria, status,
                 depends_on_json, modules_json, assigned_session_id,
-                worktree_path, branch_name, priority, created_at, updated_at, plan_id
+                worktree_path, branch_name, priority, created_at, updated_at, plan_id,
+                complexity, recommended_model
          FROM tasks
          WHERE task_id = ?1",
     )?;
@@ -282,6 +307,10 @@ pub struct StarterPrompt {
     pub execution_mode: String,
     pub can_start_now: bool,
     pub depends_on: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub complexity: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recommended_model: Option<String>,
     pub prompt_text: String,
 }
 
@@ -408,14 +437,12 @@ pub fn build_starter_prompt(store: &Store, task_id: &str) -> anyhow::Result<Star
             .iter()
             .all(|d| status_map.get(d.as_str()).copied() == Some("done"));
 
-    let locks = list_active_locks(&store.conn, None)?;
-    let other_locks: Vec<&ActiveLockInfo> = locks
-        .iter()
-        .filter(|l| l.locked_by == "human" || l.task_id.as_deref() != Some(task.task_id.as_str()))
-        .collect();
-
-    let attempts = list_attempts(&store.conn, &task.task_id)?;
     let repo_str = store.paths.root.display().to_string();
+    let tier_hint = model_tier_hint(
+        task.complexity.as_deref(),
+        task.recommended_model.as_deref(),
+    );
+    let compact_summary = compact_spec_preview(&task.spec, 240);
 
     let mut p = String::new();
     p.push_str(&format!(
@@ -432,78 +459,34 @@ pub fn build_starter_prompt(store: &Store, task_id: &str) -> anyhow::Result<Star
 
     if execution_mode == "parallel" && !parallel_peers.is_empty() {
         p.push_str(&format!(
-            "- **Schedule:** Wave {wave} (**PARALLEL** — safe to run concurrently alongside {})\n",
+            "- **Schedule:** Wave {wave} (**PARALLEL** — safe alongside {})\n",
             parallel_peers.join(", ")
         ));
     } else if !task.depends_on.is_empty() {
         p.push_str(&format!(
-            "- **Schedule:** Wave {wave} (**SERIAL** — depends on: {}; start only after upstream merges)\n",
+            "- **Schedule:** Wave {wave} (**SERIAL** — after {})\n",
             task.depends_on.join(", ")
         ));
     } else {
         p.push_str(&format!("- **Schedule:** Wave {wave} (standalone)\n"));
     }
 
+    if let Some(hint) = &tier_hint {
+        p.push_str(&format!("- **Model Routing:** {hint}\n"));
+    }
     if !task.modules.is_empty() {
         p.push_str(&format!("- **Target Modules:** {}\n", task.modules.join(", ")));
     }
-    if !task.spec.is_empty() {
-        p.push_str(&format!("\n### Specification\n{}\n", task.spec));
-    }
-    if !task.acceptance_criteria.is_empty() {
-        p.push_str(&format!(
-            "\n### Acceptance Criteria\n{}\n",
-            task.acceptance_criteria
-        ));
+    if !compact_summary.is_empty() {
+        p.push_str(&format!("- **Summary:** {compact_summary}\n"));
     }
     if !cfg.test_command.trim().is_empty() {
-        p.push_str(&format!(
-            "\n### Verification Command\nRun `{}` inside your assigned `worktree_path` before submitting.\n",
-            cfg.test_command.trim()
-        ));
+        p.push_str(&format!("- **Verification:** `{}`\n", cfg.test_command.trim()));
     }
-    if !cfg.project_notes.trim().is_empty() {
-        p.push_str(&format!(
-            "\n### Project Notes\n{}\n",
-            cfg.project_notes.trim()
-        ));
-    }
-    if !other_locks.is_empty() {
-        p.push_str("\n### Locked Modules (DO NOT MODIFY)\n");
-        for l in other_locks {
-            p.push_str(&format!("- `{}` ({})\n", l.module_path, l.reason));
-        }
-    }
-
-    let prior_warnings: Vec<&AttemptRecord> = attempts
-        .iter()
-        .filter(|a| {
-            a.rejected_approach
-                .as_deref()
-                .is_some_and(|s| !s.trim().is_empty())
-                || a.error_log
-                    .as_deref()
-                    .is_some_and(|s| !s.trim().is_empty())
-        })
-        .collect();
-    if !prior_warnings.is_empty() {
-        p.push_str("\n### Prior Dead Ends / Errors (DO NOT REPEAT)\n");
-        for a in prior_warnings {
-            if let Some(rej) = &a.rejected_approach
-                && !rej.trim().is_empty()
-            {
-                p.push_str(&format!("- Attempt #{} rejected: {}\n", a.attempt_id, rej.trim()));
-            }
-            if let Some(err) = &a.error_log
-                && !err.trim().is_empty()
-            {
-                p.push_str(&format!("- Attempt #{} error: {}\n", a.attempt_id, err.trim()));
-            }
-        }
-    }
+    p.push_str("- **Context:** Full spec, acceptance criteria, repo conventions, active locks, CodeGraph signatures, and prior dead ends are returned automatically by `claim_task()`.\n");
 
     p.push_str(&format!(
-        "\nWhen tests pass, call `submit_or_review(task_id=\"{}\", action=\"submit\", session_id=\"<your-session-id>\", notes=\"...\")` and report your summary to the user.\n",
+        "\nWhen tests pass inside `worktree_path`, call `submit_or_review(task_id=\"{}\", action=\"submit\", session_id=\"<your-session-id>\", notes=\"...\")` and finish.\n",
         task.task_id
     ));
 
@@ -514,8 +497,24 @@ pub fn build_starter_prompt(store: &Store, task_id: &str) -> anyhow::Result<Star
         execution_mode,
         can_start_now,
         depends_on: task.depends_on,
+        complexity: task.complexity,
+        recommended_model: task.recommended_model,
         prompt_text: p,
     })
+}
+
+fn compact_spec_preview(raw: &str, max_chars: usize) -> String {
+    let single = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if single.is_empty() {
+        return String::new();
+    }
+    let mut chars = single.chars();
+    let out: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{out}…")
+    } else {
+        out
+    }
 }
 
 /// Build Starter Prompts for all non-done tasks, ordered by wave and priority.
@@ -551,5 +550,7 @@ fn map_task_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRecord> {
         created_at: r.get(11)?,
         updated_at: r.get(12)?,
         plan_id: r.get(13)?,
+        complexity: r.get(14)?,
+        recommended_model: r.get(15)?,
     })
 }

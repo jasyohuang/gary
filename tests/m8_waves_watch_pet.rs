@@ -82,6 +82,7 @@ fn execution_waves_and_starter_prompts_respect_dag_and_parallelism() {
                     depends_on: vec![],
                     modules: vec!["src/lib.rs".into()],
                     priority: Some(90),
+                    ..Default::default()
                 },
                 TaskInput {
                     task_id: Some("T002".into()),
@@ -91,6 +92,7 @@ fn execution_waves_and_starter_prompts_respect_dag_and_parallelism() {
                     depends_on: vec![],
                     modules: vec![],
                     priority: Some(80),
+                    ..Default::default()
                 },
                 TaskInput {
                     task_id: Some("T003".into()),
@@ -100,6 +102,7 @@ fn execution_waves_and_starter_prompts_respect_dag_and_parallelism() {
                     depends_on: vec!["T001".into(), "T002".into()],
                     modules: vec!["src/lib.rs".into()],
                     priority: Some(70),
+                    ..Default::default()
                 },
             ],
             vec![],
@@ -237,6 +240,7 @@ fn cli_config_roundtrip_and_watch_wakeup_and_timeout() {
                 depends_on: vec![],
                 modules: vec![],
                 priority: None,
+                    ..Default::default()
             }],
             vec![],
         )

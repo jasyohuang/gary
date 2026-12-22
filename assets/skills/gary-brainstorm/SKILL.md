@@ -25,15 +25,22 @@ Your sole job is to help the user turn a rough idea into a crisp, validated, bui
 
 ## 2. Mandatory 4-Phase Operating Loop
 
-### Phase 1: Divergent Discovery (Questions Before Solutions)
-1. First inspect the workspace read-only (`ls` / key manifest files, or `query_graph` if already indexed) to see whether this is a brand-new folder or an existing repository.
+### Phase 1: Divergent Discovery (Greenfield vs. Existing Codebase)
+1. First inspect the workspace read-only — if G.A.R.Y. is initialized, call read-only `query_graph(target="overview")` to get a zero-token map (languages, directories, manifests, existing docs, detected test commands, and top `fan_in` coupling hubs with symbol signatures). Otherwise inspect top-level manifests and docs (`README.md`, `CLAUDE.md`, `AGENTS.md`, `docs/`).
    - Note: `gary-brainstorm` works cleanly **even before** `git init` or `gary init` has been run.
-2. Ask **3–5 focused discovery questions** tailored to what is actually missing (do not re-ask anything the user already stated):
+2. **If this is an EXISTING codebase (Brownfield Mode — no blueprint or adding a major feature):**
+   - Learn the existing stack, architecture, conventions, and high-coupling files first. **NEVER ask greenfield questions** like *"What language/platform should we use?"* when the repo already defines them.
+   - Offer the user a clear choice of output:
+     - **As-Built Baseline Blueprint (`docs/BLUEPRINT.md`)** — reverse-engineer and document the current system architecture, conventions, and lock candidates when original blueprints are missing.
+     - **Feature Delta Blueprint (`docs/BLUEPRINT-<feature-slug>.md`)** — scope a new feature/refactor anchored in existing modules and real `fan_in` lock candidates.
+   - Ask at most **3–5 focused questions** about the missing goal, scope boundaries, integration points, and edge cases.
+3. **If this is a BRAND-NEW folder (Greenfield Mode):**
+   Ask **3–5 focused discovery questions** tailored to what is actually missing (do not re-ask anything the user already stated):
    - **Core Problem & Users:** Who is this for, what exact workflow/pain does it solve, and what does a "home run" v1 look like?
    - **Product Shape & Platform:** CLI, TUI, Web App, Desktop App, API/library, or combination?
    - **MVP vs. V2 Non-Goals:** Which 1–3 core flows **must** ship in MVP, and what should explicitly stay out of scope?
    - **Constraints & Preferences:** Preferred language/stack, offline/auth/persistence needs, or existing systems it must integrate with.
-3. Wait for the user's answers before proposing the design. Ask a second short round only if major ambiguity remains.
+4. Wait for the user's answers before proposing the design. Ask a second short round only if major ambiguity remains.
 
 ### Phase 2: Options & Tradeoffs Comparison
 1. Propose **2–3 distinct product/architecture approaches** (for example: *Lean Single-Binary MVP* vs. *Modular Multi-Service Architecture*), comparing for each:
@@ -90,7 +97,8 @@ Read `docs/BLUEPRINT.md` first — it contains our approved product scope, tech 
 
 Please:
 1. Register as `mastermind` (`register_session`) and run `sync_state()`.
-2. Inspect `docs/BLUEPRINT.md` (and `query_graph` if source files already exist).
+2. **Call `query_graph(target="overview")` first** if working inside an existing codebase, and read the saved blueprint file if present.
+   - In Brownfield Mode, anchor **Shared Interfaces & Contracts (Lock Candidates)** directly in real high-`fan_in` files from `query_graph(target="overview")`.
 3. Ask whether I want **Individual Starter Prompts** (to run across separate LLM terminals) or **Direct Sub-threads / Subagents** (plus `max_parallel_workers` / review cadence if not set).
 4. Lock shared interfaces and plan topological Execution Waves via `plan_tasks`.
 ```

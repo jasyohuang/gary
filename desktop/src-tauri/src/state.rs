@@ -863,6 +863,7 @@ mod tests {
                         depends_on: vec![],
                         modules: vec!["src/lib.rs".to_string()],
                         priority: Some(200),
+                    ..Default::default()
                     },
                     TaskInput {
                         task_id: Some("T002".to_string()),
@@ -872,6 +873,7 @@ mod tests {
                         depends_on: vec![],
                         modules: vec!["src/b.rs".to_string()],
                         priority: Some(150),
+                    ..Default::default()
                     },
                     TaskInput {
                         task_id: Some("T003".to_string()),
@@ -881,6 +883,7 @@ mod tests {
                         depends_on: vec!["T001".to_string()],
                         modules: vec![],
                         priority: Some(100),
+                    ..Default::default()
                     },
                 ],
                 vec![LockInput {

@@ -94,6 +94,7 @@ fn mastermind_doc_patch_log_and_takeover_flow() {
                 depends_on: vec![],
                 modules: vec!["src/lib.rs".into()],
                 priority: Some(200),
+                    ..Default::default()
             }],
             vec![LockInput {
                 module_path: "src/shared.rs".into(),

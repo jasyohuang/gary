@@ -30,8 +30,8 @@ The `gary` MCP server exposes **exactly 7 tools total**, and only these **5 tool
 | Tool | Exact Arguments | Purpose & Constraints |
 | :--- | :--- | :--- |
 | `register_session` | `role`: `"worker"` (required)<br>`model`: exact model string (required)<br>`repo_path`: absolute workspace path (recommended; always pass!)<br>`session_id`: optional existing ID to re-register | Registers this conversation as a distinct worker session, binds to `repo_path`, and returns a unique `session_id`. Save it and pass `session_id` on all subsequent calls! |
-| `claim_task` | `task_id`: string (optional)<br>`session_id`: string (recommended; required when multiple workers share one MCP server) | Claims the requested task or highest-priority unblocked `ready`/`orphaned` task, provisions `worktree_path` on `branch` (`gary/<task_id>`), and returns exact keys: `task`, `worktree_path`, `branch`, `attempts`, `graph_slices`, and `locks`. Idempotent if your `session_id` already holds an `in_progress` task. |
-| `query_graph` | `target`: file path, suffix, or symbol name (required)<br>`depth`: `1` (default) or `2`<br>`session_id`: optional<br>`repo_path`: optional | Queries callers, callees, imports, coupling, and active locks around any symbol or file before/during edits. |
+| `claim_task` | `task_id`: string (optional)<br>`session_id`: string (recommended; required when multiple workers share one MCP server) | Claims the requested task or highest-priority unblocked `ready`/`orphaned` task, provisions `worktree_path` on `branch` (`gary/<task_id>`), and returns exact keys: `task`, `worktree_path`, `branch`, `attempts`, `graph_slices` (capped, with 1-line symbol `signature`s), `locks`, and **`repo_context`** (shared `architecture_overview`, `conventions`, `risks_and_constraints`, `test_command`, `project_notes`). Idempotent if your `session_id` already holds an `in_progress` task. |
+| `query_graph` | `target`: file path, suffix, symbol name, or `"overview"` (required)<br>`depth`: `1` (default) or `2`<br>`session_id`: optional<br>`repo_path`: optional | Queries callers, callees, imports, symbol `signature`s, coupling, and active locks around any symbol/file (or `"overview"` for a zero-token repo map). |
 | `log_checkpoint` | `task_id`: string (required)<br>`outcome`: **exact enum** `"checkpoint"`, `"failed"`, or `"abandoned"` (required — never `"error"`, `"blocked"`, or `"done"`)<br>`summary`: string (required)<br>`error_log`: string (optional)<br>`rejected_approach`: string (optional)<br>`session_id`: string (recommended) | Records progress, test failures, or dead ends into the forensic ledger. `"abandoned"` resets the task to `ready` while preserving `worktree_path` for the next model. |
 | `submit_or_review` | `task_id`: string (required)<br>`action`: `"submit"` (required)<br>`notes`: string (optional)<br>`session_id`: string (recommended) | Only valid while `task.status == "in_progress"` for your `session_id`. Auto-stages (`git add -A`) and commits dirty/untracked files inside `worktree_path` (running the pre-commit lock hook) and moves the task to `review`. |
 
@@ -73,12 +73,13 @@ The `gary` MCP server exposes **exactly 7 tools total**, and only these **5 tool
 3. Call `claim_task(task_id="<id>", session_id="<your-session-id>")` if a specific `task_id` was given in the Starter Prompt, or `claim_task(session_id="<your-session-id>")` to claim the highest-priority unblocked ready/orphaned task.
 4. If `claim_task()` returns an error saying no unblocked ready/orphaned tasks are available (or dependencies are not `done` yet), **stop** and report that to the user.
 
-### Phase 2: Mandatory Pre-Edit Forensic Review
-Before touching any file in `worktree_path`, read every field returned by `claim_task()`:
+### Phase 2: Mandatory Pre-Edit Forensic Review (Token-Lean)
+Before touching any file in `worktree_path`, read every field returned by `claim_task()` — **do NOT scan unrelated directories or read whole sibling files unnecessarily**:
 1. **`task.spec` & `task.acceptance_criteria`**: Note exact requirements and how completion will be verified.
-2. **`locks`**: List every active lock. Treat every locked path where `task_id != your_task_id` or `locked_by == "human"` as strictly **read-only**.
-3. **`attempts` (Forensic Handoff Ledger)**: If `attempts` is non-empty, a previous worker/model already tried this task or hit a rejection/rethink. Read every `rejected_approach` and `error_log` carefully and verify `git status` / `git diff` inside `worktree_path` to see what already exists on branch `gary/<task_id>`.
-4. **`graph_slices`**: Check callers/callees/imports for `task.modules`. Call `query_graph(target=..., depth=2)` for any additional symbols you need to understand before editing.
+2. **`repo_context`** *(when present)*: Follow `conventions`, `architecture_overview`, `risks_and_constraints`, `project_notes`, and `test_command` inherited from Mastermind so your edits match existing repo style on the first try.
+3. **`locks`**: List every active lock. Treat every locked path where `task_id != your_task_id` or `locked_by == "human"` as strictly **read-only**.
+4. **`attempts` (Forensic Handoff Ledger)**: If `attempts` is non-empty, a previous worker/model already tried this task or hit a rejection/rethink. Read every `rejected_approach` and `error_log` carefully and verify `git status` / `git diff` inside `worktree_path` to see what already exists on branch `gary/<task_id>`.
+5. **`graph_slices`**: Check callers/callees/imports and 1-line symbol **`signature`s** for `task.modules`. Call `query_graph(target=..., depth=2)` only for extra symbols you actually need before editing.
 
 ### Phase 3: Implement & Verify Inside `worktree_path`
 1. Use absolute paths under `worktree_path` (or `cd <worktree_path>`) for **every** file read, edit, build, and test command.

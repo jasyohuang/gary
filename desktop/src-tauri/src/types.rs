@@ -61,6 +61,8 @@ pub struct TaskDto {
     pub created_at: i64,
     pub updated_at: i64,
     pub plan_id: Option<String>,
+    pub complexity: Option<String>,
+    pub recommended_model: Option<String>,
 }
 
 impl TaskDto {
@@ -82,6 +84,8 @@ impl TaskDto {
             created_at: task.created_at,
             updated_at: task.updated_at,
             plan_id: task.plan_id,
+            complexity: task.complexity,
+            recommended_model: task.recommended_model,
         }
     }
 }
@@ -196,6 +200,8 @@ pub struct StarterPromptDto {
     pub execution_mode: String,
     pub can_start_now: bool,
     pub depends_on: Vec<String>,
+    pub complexity: Option<String>,
+    pub recommended_model: Option<String>,
     pub prompt_text: String,
 }
 
@@ -208,6 +214,8 @@ impl From<StarterPrompt> for StarterPromptDto {
             execution_mode: sp.execution_mode,
             can_start_now: sp.can_start_now,
             depends_on: sp.depends_on,
+            complexity: sp.complexity,
+            recommended_model: sp.recommended_model,
             prompt_text: sp.prompt_text,
         }
     }
@@ -239,6 +247,7 @@ pub struct SymbolMatchDto {
     pub file: String,
     pub start_line: i64,
     pub end_line: i64,
+    pub signature: String,
 }
 
 impl From<SymbolMatch> for SymbolMatchDto {
@@ -249,6 +258,7 @@ impl From<SymbolMatch> for SymbolMatchDto {
             file: m.file,
             start_line: m.start_line,
             end_line: m.end_line,
+            signature: m.signature,
         }
     }
 }

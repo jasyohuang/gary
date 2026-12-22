@@ -114,11 +114,12 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
                         .add_modifier(Modifier::BOLD),
                 ),
             ]));
+            let tier_lbl = gary_tier_badge(t.complexity.as_deref(), t.recommended_model.as_deref());
             lines.push(Line::from(vec![
                 Span::styled("Status: ", theme::muted_style_cfg(cfg)),
                 Span::styled(&t.status, theme::task_status_style_cfg(&t.status, cfg)),
                 Span::styled(
-                    format!("  Wave {wave_num} ({mode_str})  P{}", t.priority),
+                    format!("  Wave {wave_num} ({mode_str})  P{}{tier_lbl}", t.priority),
                     theme::muted_style_cfg(cfg),
                 ),
             ]));
@@ -256,6 +257,13 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
                 &mut sb_state,
             );
         }
+    }
+}
+
+fn gary_tier_badge(complexity: Option<&str>, model: Option<&str>) -> String {
+    match crate::core::brief::model_tier_hint(complexity, model) {
+        Some(h) => format!("  [{h}]"),
+        None => String::new(),
     }
 }
 

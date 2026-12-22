@@ -1,6 +1,6 @@
 use rusqlite::{Connection, TransactionBehavior, params};
 
-const SCHEMA_VERSION: i32 = 4;
+const SCHEMA_VERSION: i32 = 5;
 
 /// Apply standard WAL / concurrency / foreign-key pragmas on a SQLite connection.
 pub fn apply_pragmas(conn: &Connection) -> anyhow::Result<()> {
@@ -40,6 +40,12 @@ pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute_batch(MIGRATION_V4)?;
         backfill_v4(&tx)?;
+        tx.pragma_update(None, "user_version", 4)?;
+        tx.commit()?;
+    }
+    if version < 5 {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute_batch(MIGRATION_V5)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
     }
@@ -326,4 +332,13 @@ CREATE INDEX IF NOT EXISTS idx_tasks_plan ON tasks(plan_id);
 
 ALTER TABLE sessions ADD COLUMN last_completed_task_id TEXT NULL;
 ALTER TABLE sessions ADD COLUMN completed_tasks_count INTEGER NOT NULL DEFAULT 0;
+"#;
+
+const MIGRATION_V5: &str = r#"
+ALTER TABLE graph_nodes ADD COLUMN signature TEXT NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN complexity TEXT NULL
+    CHECK (complexity IS NULL OR complexity IN ('low', 'medium', 'high'));
+ALTER TABLE tasks ADD COLUMN recommended_model TEXT NULL;
+DELETE FROM meta WHERE key = 'last_index_ms';
+UPDATE graph_files SET file_hash = '';
 "#;

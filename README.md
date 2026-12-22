@@ -120,7 +120,7 @@ Monitor everything in **`gary tui`** (`1`–`5` or `Tab`) or the **Desktop App**
 | `gary tui` | Open the 5-tab passive terminal Watchtower alongside your AI terminals |
 | `gary index` | Refresh the offline CodeGraph index (useful after pulling upstream changes) |
 | `gary plan` | Print roadmap progress, execution waves, and worker assignments |
-| `gary ask "<query>"` | Zero-token lookup (`"impact <X>"`, `"waves"`, `"prompt T001" --copy`, `"takeover" --copy`) |
+| `gary ask "<query>"` | Zero-token lookup (`"overview"`, `"impact <X>"`, `"waves"`, `"prompt T001" --copy`, `"takeover" --copy`) |
 | `gary rethink --task <id>` | Freeze a stalled worker attempt and reset the task for another model |
 | `gary update` | Update `gary` and AI CLI skills from GitHub Releases (`--check` to preview) |
 | `gary doctor` | Verify `git`, SQLite health, provisioned AI CLI configs/skills, and clean dead sessions |
@@ -139,7 +139,7 @@ Monitor everything in **`gary tui`** (`1`–`5` or `Tab`) or the **Desktop App**
 | [**MCP Server & Skills**](docs/mcp-and-skills.md) | All 7 `gary mcp` tools, shared-process isolation, and all 3 skill contracts |
 | [**System Architecture**](docs/architecture.md) | Storage modes, SQLite WAL + FTS5 schema, CodeGraph, worktrees, and liveness |
 | [**Troubleshooting**](docs/troubleshooting.md) | `gary doctor` diagnostics, lock hook rejections, orphan recovery, and logs |
-| [**Changelog**](CHANGELOG.md) | Release notes (`v1.3.0`, `v1.2.0`, `v1.1.0`, `v1.0.0`, `v0.1.0`) |
+| [**Changelog**](CHANGELOG.md) | Release notes (`v1.4.0`, `v1.3.0`, `v1.2.0`, `v1.1.0`, `v1.0.0`, `v0.1.0`) |
 | [**Contributing Guide**](CONTRIBUTING.md) | Building from source, architecture notes, and PR checklist |
 | [**Third-Party Notices**](THIRD_PARTY_NOTICES) | Credits and dependency notices (`gary --credits`) |
 

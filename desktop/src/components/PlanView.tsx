@@ -1075,6 +1075,14 @@ export function PlanView({
                               {task.status.replace("_", " ")}
                             </span>
                             <code className="gary-plan-task-id">{task.task_id}</code>
+                            {(task.complexity || task.recommended_model) ? (
+                              <span
+                                className="gary-badge gary-badge--tier"
+                                title="Recommended model routing tier"
+                              >
+                                {[task.complexity, task.recommended_model].filter(Boolean).join(" · ")}
+                              </span>
+                            ) : null}
                             <span className="gary-plan-task-title">{task.title}</span>
                           </div>
 

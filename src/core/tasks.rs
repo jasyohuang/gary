@@ -13,12 +13,13 @@ use crate::core::locks;
 use crate::core::mastermind::{self, MastermindDoc, MastermindDocPatch, MastermindLogEntry};
 use crate::core::plan::{self, PlanRecord};
 use crate::core::sessions::{self, Role, SessionRecord, TakeoverRequest};
-use crate::graph::query::{ActiveLockInfo, GraphSlice, query_graph};
+use crate::graph::overview::{self, RepoOverview};
+use crate::graph::query::{ActiveLockInfo, GraphSlice, query_graph_capped};
 use crate::store::Store;
 use crate::util::now_ms;
 use crate::worktree;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TaskInput {
     pub task_id: Option<String>,
     pub title: String,
@@ -31,6 +32,10 @@ pub struct TaskInput {
     #[serde(default)]
     pub modules: Vec<String>,
     pub priority: Option<i64>,
+    #[serde(default)]
+    pub complexity: Option<String>,
+    #[serde(default)]
+    pub recommended_model: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -62,6 +67,32 @@ pub struct PlanResult {
     pub mastermind_doc: MastermindDoc,
 }
 
+/// Compact repository context injected into `claim_task()` so workers inherit
+/// conventions and architectural constraints without scanning unrelated files.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkerRepoContext {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub architecture_overview: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conventions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub risks_and_constraints: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub test_command: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub project_notes: String,
+}
+
+impl WorkerRepoContext {
+    fn is_empty(&self) -> bool {
+        self.architecture_overview.trim().is_empty()
+            && self.conventions.is_empty()
+            && self.risks_and_constraints.is_empty()
+            && self.test_command.trim().is_empty()
+            && self.project_notes.trim().is_empty()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClaimResult {
     pub task: TaskRecord,
@@ -70,6 +101,8 @@ pub struct ClaimResult {
     pub attempts: Vec<AttemptRecord>,
     pub graph_slices: Vec<GraphSlice>,
     pub locks: Vec<ActiveLockInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_context: Option<WorkerRepoContext>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -121,6 +154,12 @@ pub struct SyncStateResult {
     pub plans: Vec<PlanRecord>,
     #[serde(default)]
     pub active_plan_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_overview: Option<RepoOverview>,
+    #[serde(default)]
+    pub mastermind_doc_unchanged: bool,
+    #[serde(default)]
+    pub last_seen_log_id: i64,
 }
 
 /// Create/update DAG tasks and optional module locks (`Mastermind` only).
@@ -203,6 +242,22 @@ pub fn plan_tasks_with_options(
             let deps_json = serde_json::to_string(&t.depends_on)?;
             let mods_json = serde_json::to_string(&t.modules)?;
             let prio = t.priority.unwrap_or(100);
+            let complexity: Option<String> = match t.complexity.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                Some(raw) => {
+                    let norm = raw.to_ascii_lowercase();
+                    if !matches!(norm.as_str(), "low" | "medium" | "high") {
+                        bail!("invalid complexity '{raw}' for task '{tid}': expected 'low', 'medium', or 'high'");
+                    }
+                    Some(norm)
+                }
+                None => None,
+            };
+            let recommended_model: Option<String> = t
+                .recommended_model
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
 
             let existing_status: Option<String> = tx
                 .query_row(
@@ -217,8 +272,9 @@ pub fn plan_tasks_with_options(
                     tx.execute(
                         "INSERT INTO tasks
                          (task_id, title, spec, acceptance_criteria, status,
-                          depends_on_json, modules_json, priority, created_at, updated_at, plan_id)
-                         VALUES (?1, ?2, ?3, ?4, 'ready', ?5, ?6, ?7, ?8, ?8, ?9)",
+                          depends_on_json, modules_json, priority, created_at, updated_at, plan_id,
+                          complexity, recommended_model)
+                         VALUES (?1, ?2, ?3, ?4, 'ready', ?5, ?6, ?7, ?8, ?8, ?9, ?10, ?11)",
                         params![
                             tid,
                             t.title,
@@ -228,38 +284,22 @@ pub fn plan_tasks_with_options(
                             mods_json,
                             prio,
                             now,
-                            target_plan_id
-                        ],
-                    )?;
-                }
-                Some("ready") | Some("blocked") => {
-                    tx.execute(
-                        "UPDATE tasks
-                         SET title = ?1, spec = ?2, acceptance_criteria = ?3,
-                             depends_on_json = ?4, modules_json = ?5, priority = ?6,
-                             updated_at = ?7, plan_id = COALESCE(plan_id, ?8)
-                         WHERE task_id = ?9",
-                        params![
-                            t.title,
-                            t.spec,
-                            t.acceptance_criteria,
-                            deps_json,
-                            mods_json,
-                            prio,
-                            now,
                             target_plan_id,
-                            tid
+                            complexity,
+                            recommended_model
                         ],
                     )?;
                 }
                 Some(_) => {
-                    // Do not alter status of active/review/done tasks; only update text fields.
+                    // Do not alter status of existing tasks; update text/routing fields only.
                     tx.execute(
                         "UPDATE tasks
                          SET title = ?1, spec = ?2, acceptance_criteria = ?3,
                              depends_on_json = ?4, modules_json = ?5, priority = ?6,
-                             updated_at = ?7, plan_id = COALESCE(plan_id, ?8)
-                         WHERE task_id = ?9",
+                             updated_at = ?7, plan_id = COALESCE(plan_id, ?8),
+                             complexity = COALESCE(?9, complexity),
+                             recommended_model = COALESCE(?10, recommended_model)
+                         WHERE task_id = ?11",
                         params![
                             t.title,
                             t.spec,
@@ -269,6 +309,8 @@ pub fn plan_tasks_with_options(
                             prio,
                             now,
                             target_plan_id,
+                            complexity,
+                            recommended_model,
                             tid
                         ],
                     )?;
@@ -786,8 +828,19 @@ pub fn claim_task(
     let locks = brief::list_active_locks(&store.conn, None)?;
     let mut graph_slices = Vec::new();
     for module in task.modules.iter().take(5) {
-        graph_slices.push(query_graph(&store.conn, module, 1)?);
+        graph_slices.push(query_graph_capped(&store.conn, module, 1, 20)?);
     }
+
+    let doc = mastermind::load_doc(&store.conn);
+    let wf = config::load_workflow_config(&store.conn);
+    let ctx = WorkerRepoContext {
+        architecture_overview: truncate_chars(doc.architecture_overview.trim(), 1200),
+        conventions: doc.conventions.into_iter().take(12).collect(),
+        risks_and_constraints: doc.risks_and_constraints.into_iter().take(8).collect(),
+        test_command: wf.test_command.trim().to_string(),
+        project_notes: truncate_chars(wf.project_notes.trim(), 600),
+    };
+    let repo_context = if ctx.is_empty() { None } else { Some(ctx) };
 
     Ok(ClaimResult {
         task,
@@ -796,6 +849,7 @@ pub fn claim_task(
         attempts,
         graph_slices,
         locks,
+        repo_context,
     })
 }
 
@@ -1039,7 +1093,8 @@ pub fn select_rethink_candidate(conn: &Connection) -> anyhow::Result<TaskRecord>
     let mut stmt = conn.prepare(
         "SELECT task_id, title, spec, acceptance_criteria, status,
                 depends_on_json, modules_json, assigned_session_id,
-                worktree_path, branch_name, priority, created_at, updated_at, plan_id
+                worktree_path, branch_name, priority, created_at, updated_at, plan_id,
+                complexity, recommended_model
          FROM tasks
          WHERE status IN ('in_progress', 'orphaned')
          ORDER BY updated_at ASC",
@@ -1062,6 +1117,8 @@ pub fn select_rethink_candidate(conn: &Connection) -> anyhow::Result<TaskRecord>
             created_at: r.get(11)?,
             updated_at: r.get(12)?,
             plan_id: r.get(13)?,
+            complexity: r.get(14)?,
+            recommended_model: r.get(15)?,
         })
     })?;
     let mut active = Vec::new();
@@ -1342,7 +1399,47 @@ pub fn sync_state_with_checkpoint(
     let mastermind_log = mastermind::list_log(&store.conn, 20)?;
     let pending_takeover = sessions::latest_pending_takeover(&store.conn)?;
 
+    let doc_rev_key = format!("last_sync_doc_rev:{session_id}");
+    let log_id_key = format!("last_sync_log_id:{session_id}");
+    let last_doc_rev: Option<u64> = store
+        .get_meta(&doc_rev_key)?
+        .and_then(|s| s.parse::<u64>().ok());
+    let last_seen_log_id: i64 = store
+        .get_meta(&log_id_key)?
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(0);
+
+    let mastermind_doc_unchanged = since > 0
+        && !has_patch
+        && !has_summary
+        && !handoff
+        && mastermind_doc.revision > 0
+        && last_doc_rev == Some(mastermind_doc.revision);
+
+    let repo_overview = if mastermind_doc.revision == 0 {
+        let _ = crate::graph::ensure_fresh(store, 30_000);
+        let indexed_count: i64 = store
+            .conn
+            .query_row("SELECT COUNT(*) FROM graph_files", [], |r| r.get(0))
+            .unwrap_or(0);
+        if indexed_count > 0 {
+            overview::build_repo_overview(store).ok()
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let newest_log_id = mastermind_log
+        .iter()
+        .map(|e| e.entry_id)
+        .max()
+        .unwrap_or(last_seen_log_id);
+
     store.set_meta(&meta_key, &now.to_string())?;
+    store.set_meta(&doc_rev_key, &mastermind_doc.revision.to_string())?;
+    store.set_meta(&log_id_key, &newest_log_id.to_string())?;
 
     Ok(SyncStateResult {
         since,
@@ -1362,6 +1459,9 @@ pub fn sync_state_with_checkpoint(
         pending_takeover,
         plans,
         active_plan_id,
+        repo_overview,
+        mastermind_doc_unchanged,
+        last_seen_log_id,
     })
 }
 
@@ -1377,7 +1477,8 @@ fn get_task_tx(tx: &rusqlite::Transaction<'_>, task_id: &str) -> anyhow::Result<
     let mut stmt = tx.prepare(
         "SELECT task_id, title, spec, acceptance_criteria, status,
                 depends_on_json, modules_json, assigned_session_id,
-                worktree_path, branch_name, priority, created_at, updated_at, plan_id
+                worktree_path, branch_name, priority, created_at, updated_at, plan_id,
+                complexity, recommended_model
          FROM tasks WHERE task_id = ?1",
     )?;
     let mut rows = stmt.query_map([task_id], |r| {
@@ -1398,6 +1499,8 @@ fn get_task_tx(tx: &rusqlite::Transaction<'_>, task_id: &str) -> anyhow::Result<
             created_at: r.get(11)?,
             updated_at: r.get(12)?,
             plan_id: r.get(13)?,
+            complexity: r.get(14)?,
+            recommended_model: r.get(15)?,
         })
     })?;
     if let Some(r) = rows.next() {

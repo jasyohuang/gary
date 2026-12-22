@@ -6,6 +6,7 @@ use clap::Args;
 use crate::cli::config::{prompt_line, run_interactive_wizard};
 use crate::core::config::{load_workflow_config, save_workflow_config};
 use crate::graph::indexer::index_repo;
+use crate::graph::overview;
 use crate::store::{Store, StoreMode};
 use crate::worktree;
 
@@ -69,9 +70,18 @@ pub fn run(repo: &Path, args: InitArgs) -> anyhow::Result<()> {
         );
     }
 
+    let detected_test = overview::detect_default_test_command(&store.paths.root);
+    let mut cfg = load_workflow_config(&store.conn);
+    if cfg.test_command.trim().is_empty()
+        && let Some(cmd) = &detected_test
+    {
+        cfg.test_command = cmd.clone();
+        save_workflow_config(&store, &cfg)?;
+        println!("  test_cmd: {cmd} (auto-detected)");
+    }
+
     if interactive {
-        let cur = load_workflow_config(&store.conn);
-        let updated = run_interactive_wizard(cur)?;
+        let updated = run_interactive_wizard(cfg)?;
         save_workflow_config(&store, &updated)?;
         println!("  workflow preferences saved (change anytime with `gary config --edit`).");
     }

@@ -36,6 +36,10 @@ pub struct PlanTaskItem {
     pub branch_name: Option<String>,
     pub worker: Option<PlanWorkerRef>,
     pub attempts_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub complexity: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recommended_model: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -345,6 +349,8 @@ pub fn build_development_plan_for(
                 branch_name: t.branch_name.clone(),
                 worker,
                 attempts_count: attempts.len(),
+                complexity: t.complexity.clone(),
+                recommended_model: t.recommended_model.clone(),
             });
         }
 
@@ -583,11 +589,18 @@ pub fn format_development_plan_text(
             } else {
                 format!(" | modules: {}", t.modules.join(", "))
             };
+            let tier = brief::model_tier_hint(
+                t.complexity.as_deref(),
+                t.recommended_model.as_deref(),
+            )
+            .map(|h| format!(" [{h}]"))
+            .unwrap_or_default();
             out.push_str(&format!(
-                "  [{}] {} (p={}) — {}\n      Worker: {}{}{}\n",
+                "  [{}] {} (p={}){} — {}\n      Worker: {}{}{}\n",
                 t.status.to_ascii_uppercase(),
                 t.task_id,
                 t.priority,
+                tier,
                 t.title,
                 worker_label,
                 deps,

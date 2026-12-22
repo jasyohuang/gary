@@ -506,6 +506,14 @@ export function BoardView({
           <div className="gary-task-card__badges">
             <span className="gary-badge gary-badge--wave">W{task.wave}</span>
             <span className="gary-badge gary-badge--priority">P{task.priority}</span>
+            {(task.complexity || task.recommended_model) && (
+              <span
+                className="gary-badge gary-badge--tier"
+                title="Recommended model routing tier"
+              >
+                {[task.complexity, task.recommended_model].filter(Boolean).join(" · ")}
+              </span>
+            )}
             {readyToLaunch && (
               <span className="gary-badge gary-badge--launch-ready">Ready to launch</span>
             )}
