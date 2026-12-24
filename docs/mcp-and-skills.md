@@ -69,7 +69,7 @@ In `sessions::register_with_tui_gate` (backed by SQLite partial unique index `id
 | `plan_tasks` | `Mastermind` only | `sessions::require_role(..., Role::Mastermind, "plan_tasks")` |
 | `claim_task` | `Worker` only | `sessions::require_role(..., Role::Worker, "claim_task")` |
 | `log_checkpoint` | `Worker` only | `sessions::require_role(..., Role::Worker, "log_checkpoint")` |
-| `submit_or_review` | Role-split | `action="submit"` -> `Worker` (`require_role(..., Worker)`); `action="approve"` or `"reject"` -> `Mastermind` (`require_role(..., Mastermind)`). |
+| `submit_or_review` | Role-split | `action="submit"` -> `Worker` (`require_role(..., Worker)`); `action="approve"` or `"reject"` -> `Mastermind` (`require_role(..., Mastermind)`). `"approve"` also requires `merge_policy = mastermind_approve`. |
 
 When a role check fails, the tool returns an MCP error:
 `tool <tool_name> requires role <required>; call register_session(role=...) first`.
@@ -183,7 +183,7 @@ Note: `hop2` is omitted (`skip_serializing_if = "Option::is_none"`) when `depth 
 ### 5.3 `sync_state`
 
 **Role:** `Mastermind` only  
-**Description:** Optionally persist a Mastermind continuity checkpoint or pre-takeover handoff (`checkpoint`, `checkpoint_summary`, `handoff`) and return a compressed delta of task changes, failures (`failed`/`abandoned`/`rejected` attempts since `last_sync:<session_id>`, with `error_log` truncated at `1500` chars), orphaned tasks, review queue, dirty modules (up to 30 changed files per `in_progress` task), active locks, connected sessions, task counts, `workflow_config`, `waves`, the living `mastermind_doc`, and the latest 20 `mastermind_log` entries. Updates `last_sync:<session_id>` in `meta`.
+**Description:** Optionally release `mastermind` module locks (`release_locks`), persist a Mastermind continuity checkpoint or pre-takeover handoff (`checkpoint`, `checkpoint_summary`, `handoff`), and return a compressed delta of task changes, failures (`failed`/`abandoned`/`rejected` attempts since `last_sync:<session_id>`, with `error_log` truncated at `1500` chars), orphaned tasks, review queue, dirty modules (up to 30 changed files per `in_progress` task), active locks, connected sessions, task counts, `workflow_config`, `waves`, the living `mastermind_doc`, and the latest 20 `mastermind_log` entries. Updates `last_sync:<session_id>` in `meta`.
 
 #### Parameters (`SyncStateParams`)
 
@@ -193,6 +193,17 @@ Note: `hop2` is omitted (`skip_serializing_if = "Option::is_none"`) when `depth 
 | `checkpoint` | `MastermindDocPatchParam \| null` | No | `null` | Partial update to persistent Mastermind continuity documentation (`None` fields preserve prior values). |
 | `checkpoint_summary` | `string \| null` | No | Auto-generated | Short summary recorded in `mastermind_log` alongside this snapshot. |
 | `handoff` | `boolean \| null` | No | `false` | Set `true` when logging a pre-takeover handoff (records `event_kind = "handoff"` in `mastermind_log`). |
+| `full_doc` | `boolean \| null` | No | `false` | Set `true` to return the full `mastermind_doc` even when it is unchanged since the last sync. |
+| `release_locks` | `string[] \| null` | No | `null` | Module paths whose active `mastermind` locks to release. Omit to leave all locks alone. |
+
+##### `release_locks` Behavior
+
+Follows the same rules as [`gary unlock`](cli-reference.md#gary-unlock), for one or more paths:
+- **Exact match only:** Releases every active `mastermind` lock on each path, both shared locks and locks tied to a task. A leading `./`, a trailing `/`, and `\` separators are normalized. Locks on parent or child paths stay in place.
+- **Human locks are refused** with the same message as `gary unlock`. Only a person can remove them, in `gary tui` (`[3] Radar`, press `l`) or the Desktop App's Radar view.
+- **All or nothing:** If any path has a `human` lock or no active `mastermind` lock, the tool returns an error naming it and releases nothing.
+- **Order:** The role is checked first, then locks are released, then the checkpoint or handoff is saved. A refused release therefore saves no `checkpoint` or `handoff` from the same call and does not advance `last_sync`.
+- **Response:** Adds `released_locks`, a list of `{ "module_path", "task_id", "reason" }` (`task_id` is `null` for a shared lock). The field is absent when `release_locks` is omitted. `active_locks` shows the locks that remain.
 
 #### Example Response (`SyncStateResult`)
 
@@ -330,7 +341,7 @@ Every field is optional; omitted/`null` fields preserve previously stored values
 | `module_path` | `string` | **Yes** | — | Repo-relative forward-slash file or directory prefix. |
 | `reason` | `string` | **Yes** | — | Human-readable reason for the lock. |
 | `task_id` | `string \| null` | No | `null` | Set to grant exclusive write access to one task; omit/`null` to freeze against all workers. |
-| `expires_in_minutes` | `integer \| null` (`i64`) | No | `null` (indefinite) | Optional lock TTL in minutes. |
+| `expires_in_minutes` | `integer \| null` (`i64`) | No | `null` (indefinite) | Optional lock TTL in minutes. Without one, a task lock is released when its task is approved, and a shared lock stays until it is released with `sync_state(release_locks)` or `gary unlock`. |
 
 #### Example Response (`PlanResult`)
 
@@ -440,7 +451,7 @@ Every field is optional; omitted/`null` fields preserve previously stored values
 **Role:** Role-split gate  
 **Description:**
 - **`action = "submit"` (`Worker` only):** Verifies `task.assigned_session_id == session_id` and `task.status == "in_progress"`. If the worktree is dirty, stages and commits all changes (`gary(<task_id>): <title>`), triggering the `gary hook pre-commit` module lock check. Logs an `attempts` row with `outcome = 'submitted'`, sets task `status = 'review'`, and marks the worker session `idle`.
-- **`action = "approve"` (`Mastermind` only):** Verifies `task.status == "review"`. Runs `git merge --no-ff` of `gary/<task_id>` into main, removes the linked worktree, sets task `status = 'done'`, releases task-scoped locks, and optionally stores `review_note:<task_id>` in `meta`.
+- **`action = "approve"` (`Mastermind` only):** Refused unless `workflow_config.merge_policy` is exactly `mastermind_approve`. Under the default `tui_gate`, a human approves in the Gate (`gary tui` or the Desktop App) instead. Verifies `task.status == "review"`. Runs `git merge --no-ff` of `gary/<task_id>` into the branch the task started from: G.A.R.Y. records the branch checked out when the task's branch is created, and refuses to approve, changing nothing, when a different branch or a detached `HEAD` is checked out. Tasks without a recorded branch merge into the checked-out branch. Then removes the linked worktree, sets task `status = 'done'`, releases task-scoped locks, and optionally stores `review_note:<task_id>` in `meta`.
 - **`action = "reject"` (`Mastermind` only):** Verifies `task.status == "review"`. Logs an `attempts` row with `outcome = 'rejected'` and `rejected_approach = notes` (defaults to `"rejected by mastermind"` if `notes` is omitted). Transitions task to `status = 'blocked'` after **3** rejections, or back to `'ready'` otherwise; preserves the worktree for retry.
 
 #### Parameters (`SubmitOrReviewParams`)
@@ -501,7 +512,7 @@ Every field is optional; omitted/`null` fields preserve previously stored values
 
 ### 6.1 Mastermind Skill Contract (`gary-mastermind`)
 
-#### Hard Prohibitions (All 8)
+#### Hard Prohibitions (All 9)
 1. **NEVER edit or write implementation source files directly.** Architecture, decomposition, locking, and review only.
 2. **NEVER call Worker-only tools** (`claim_task`, `log_checkpoint`, `submit_or_review(action="submit")`).
 3. **NEVER run `git commit`, `git merge`, `git worktree`, or SQLite queries directly via shell.**
@@ -510,20 +521,23 @@ Every field is optional; omitted/`null` fields preserve previously stored values
 6. **NEVER guess file paths or symbol names.** Verify with `query_graph` or read-only inspection first.
 7. **NEVER install, download, build, or compile `gary` itself.**
 8. **NEVER dispatch workers without asking the user first** whether they want **individual Starter Prompts** or **sub-threads/subagents created directly** (unless the user already explicitly stated their choice in the current prompt).
+9. **NEVER change `merge_policy` yourself** or work around a refused approval. Who merges is the user's decision.
 
 #### Operating Loop
 - **Phase 1 — Register & Baseline Sync:** Ensure `.git` has at least one commit (`git init && git commit --allow-empty -m "init"` if brand-new). Read `docs/BLUEPRINT.md` first if present so settled product goals and decisions seed `mastermind_doc`. Call `register_session(role="mastermind", model=..., repo_path=...)` and save `session_id`. Call `sync_state(session_id=...)`.
 - **Phase 1.5 — Interactive Discovery (Mandatory Dispatch Choice):** Inspect `workflow_config` and any `docs/BLUEPRINT.md`. If a user arrives with an open-ended fuzzy idea and no `docs/BLUEPRINT.md`, suggest `gary-brainstorm` first (or offer quick inline scoping). **Always ask** (unless already explicitly answered in the user's current prompt, even if `workflow_config` is populated) whether the user wants:
   - **Option A — Individual Starter Prompts:** Output ready-to-copy Starter Prompts (`starter_prompts[*].prompt_text`) so the user can launch separate LLM coder sessions (Claude Code, Codex, OpenCode, Antigravity, etc.).
   - **Option B — Create sub-threads / subagents directly:** Spawn isolated worker sub-threads/subagents directly for the active wave, passing each its exact Starter Prompt.
-  - Also clarify missing scope/constraints, parallel worker count/LLMs, validation cadence (`human_triggered` default vs background `gary watch` listener), and merge preference (`tui_gate` default vs `mastermind_approve`).
+  - Also clarify missing scope/constraints, parallel worker count/LLMs, validation cadence (`human_triggered` default vs background `gary watch` listener), and merge preference (`tui_gate` default vs `mastermind_approve`; only the user changes `merge_policy`).
 - **Phase 2 — CodeGraph Partitioning:** Call `query_graph(target=..., depth=2)`, inspect `coupling` (`fan_in`/`fan_out`), `callers`, `callees`, `imported_by`, and `locks`. Partition along low-coupling seams and lock shared types/schemas (`task_id: null`).
 - **Phase 3 — Plan, Lock & Dispatch Active Wave:** Call `plan_tasks(tasks, locks)`. Present the Execution Plan by Wave (`Wave 1 [PARALLEL]` vs `Wave 2 [SERIAL after Wave 1]`). Execute Option A (`human_triggered`: stop and wait without polling `sync_state()`; or `auto_watch`: start `gary watch --json --repo <path>` in background) or Option B (spawn sub-threads up to `max_parallel_workers`, each registering its own worker `session_id` and editing only inside its `worktree_path`).
-- **Phase 4 — Validation & Architectural Gatekeeper:** Call `sync_state()`. Inspect `review_queue` read-only (`git log -n 3 gary/<task_id>`, `git diff HEAD...gary/<task_id>`). Under `tui_gate`, summarize findings for the human to press `M` in `gary tui` Gate (or ask before calling `approve`); under `mastermind_approve`, call `submit_or_review(action="approve")`. Reject flawed work via `submit_or_review(action="reject", notes=...)`. Monitor `failures`, `orphaned`, and `dirty_modules`. When a wave finishes merging, present or spawn the next wave.
+- **Phase 4 — Validation & Architectural Gatekeeper:** Call `sync_state()`. Inspect `review_queue` read-only (`git log -n 3 gary/<task_id>`, `git diff HEAD...gary/<task_id>`). Under `tui_gate`, summarize findings for the human to press `M` in `gary tui` Gate or merge in the Desktop App (calling `approve` is refused); under `mastermind_approve`, call `submit_or_review(action="approve")`. Reject flawed work via `submit_or_review(action="reject", notes=...)`. Monitor `failures`, `orphaned`, and `dirty_modules`. When a wave finishes merging, present or spawn the next wave. When a plan ends, release its shared locks with `sync_state(release_locks=[...])`.
 
 #### Edge Cases
 - Lease conflict -> stop, report holder client/PID, ask before `force_takeover=true`.
-- Merge conflict on `approve` -> do not resolve in main; `reject` so a worker fixes it in the preserved worktree.
+- `approve` refused by `merge_policy` -> ask the user to merge in the Gate; do not change the policy.
+- `approve` refused because another branch or a detached `HEAD` is checked out -> ask the user to check out the branch the task started from; do not switch branches or reject the task.
+- Merge conflict on `approve` -> do not resolve in the main repository; `reject` so a worker fixes it in the preserved worktree.
 - Task reaches `blocked` (3 rejections) -> inspect all 3 `rejected_approach` entries and split/clarify via `plan_tasks` or ask user.
 
 ---

@@ -6,9 +6,17 @@ All notable changes to **G.A.R.Y.** (*Get Agents Ready for You*) are documented 
 
 ### Added
 - **Claude Desktop as a `gary setup` Target:** `gary setup` (or `gary setup --only claude-desktop`) adds the `gary` MCP server to `claude_desktop_config.json` on macOS, Windows, and Linux, and `gary doctor` checks it. The target is global-only (`--local` skips it) and MCP-only (no skills are installed). Fully quit and reopen Claude Desktop after setup.
+- **`gary unlock <path>`:** Releases the `mastermind` locks on one exact path, so the pre-commit hook stops blocking it. Human locks are refused and can still only be removed in `gary tui` or the Desktop App.
+- **`release_locks` on `sync_state`:** The mastermind can release its own locks by passing a list of paths. If any path has a human lock or no active `mastermind` lock, nothing is released and nothing else in the call is saved. The MCP server still has exactly 7 tools. The `gary-mastermind` skill now releases shared locks when a plan ends; run `gary setup` again to update installed skills.
 
 ### Changed
+- **Mastermind merges now fail under the default `tui_gate` policy.** `submit_or_review(action="approve")` is refused unless `merge_policy` is `mastermind_approve`; before, the policy was not enforced. Under `tui_gate`, approve tasks yourself in the Gate (`gary tui` or the Desktop App). To let the mastermind merge, run `gary config --merge-policy mastermind_approve`.
+- **Tasks merge only into the branch they started from.** Gary records the branch that is checked out when a task's branch is created. Approving is refused, and changes nothing, when a different branch or a detached `HEAD` is checked out. Tasks without a recorded branch, such as those created before this version, merge into the checked-out branch as before.
 - `gary setup --only <targets>` now provisions the named targets even when they are not detected on the machine. Without `--only`, undetected targets are still skipped.
+
+### Fixed
+- The pre-commit hook now checks both the old and the new path of a renamed or moved file, so moving a file out of a locked path is blocked.
+- The pre-commit hook now recognizes locked files whose names contain non-English characters. The changed files Gary reports for a task are corrected in the same way.
 
 ## [1.4.0] - 2026-12-22
 
