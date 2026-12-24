@@ -10,6 +10,7 @@ pub mod plan;
 pub mod rethink;
 pub mod setup;
 pub mod tui;
+pub mod unlock;
 pub mod update;
 pub mod watch;
 
@@ -68,6 +69,8 @@ pub enum Command {
     Plan(plan::PlanArgs),
     /// Freeze a stalled attempt, capture diff/error into ledger, and reset task to ready
     Rethink(rethink::RethinkArgs),
+    /// Release the mastermind locks on one exact path (human locks are refused)
+    Unlock(unlock::UnlockArgs),
     /// Provision MCP configs and embedded skills across AI coding CLIs
     Setup(setup::SetupArgs),
     /// Install the `gary` binary onto your machine so it can be run from anywhere
@@ -146,6 +149,7 @@ pub fn run() -> ExitCode {
         Command::Ask(a) => ask::run(&cli.repo, a),
         Command::Plan(a) => plan::run(&cli.repo, a),
         Command::Rethink(a) => rethink::run(&cli.repo, a),
+        Command::Unlock(a) => unlock::run(&cli.repo, a),
         Command::Setup(a) => setup::run(&cli.repo, a),
         Command::Install(a) => install::run(a),
         Command::Update(a) => update::run(a),
