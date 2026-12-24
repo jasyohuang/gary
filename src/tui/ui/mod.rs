@@ -67,7 +67,8 @@ pub fn draw(frame: &mut Frame, app: &AppState) {
             modal::render_confirm_rethink(frame, size, task_id, &app.config);
         }
         Modal::ConfirmMerge { task_id, branch } => {
-            modal::render_confirm_merge(frame, size, task_id, branch, &app.config);
+            let target = app.merge_target(task_id);
+            modal::render_confirm_merge(frame, size, task_id, branch, &target, &app.config);
         }
         Modal::ConfirmTakeover { request } => {
             modal::render_confirm_takeover(frame, size, request, &app.config);
