@@ -6,6 +6,7 @@ use clap::{Args, Subcommand};
 use crate::core::locks;
 use crate::store::Store;
 use crate::util::git;
+use crate::worktree;
 
 #[derive(Debug, Args)]
 pub struct HookArgs {
@@ -43,14 +44,7 @@ fn run_pre_commit(repo: &Path) -> anyhow::Result<bool> {
         Err(_) => return Ok(true),
     };
 
-    let staged_raw = git::git(repo, &["diff", "--cached", "--name-only"])?;
-    let staged: Vec<String> = staged_raw
-        .lines()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToString::to_string)
-        .collect();
-
+    let staged = worktree::staged_files(repo)?;
     if staged.is_empty() {
         return Ok(true);
     }

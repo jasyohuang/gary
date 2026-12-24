@@ -80,8 +80,31 @@ pub fn merge_base(root: &Path, branch: &str) -> anyhow::Result<String> {
     git(root, &["rev-parse", "HEAD"])
 }
 
+/// Run a git command that was given `-z` and split its output on NUL. Without `-z`, git
+/// quotes and escapes non-ASCII names, so they would match neither locks nor real files.
+/// Records are never trimmed, because spaces and newlines are legal in file names.
+///
+/// Names that are not valid UTF-8 are kept, with each invalid sequence replaced by U+FFFD.
+/// Locks are stored as UTF-8 text, so a lock cannot spell such a name exactly, but locks on
+/// its parent folders still match. Dropping the name would let it bypass those locks, and
+/// failing would block every commit that contains one.
+fn git_records_z(dir: &Path, args: &[&str]) -> anyhow::Result<Vec<String>> {
+    Ok(git_stdout_exact(dir, args)?
+        .split('\0')
+        .filter(|record| !record.is_empty())
+        .map(ToString::to_string)
+        .collect())
+}
+
+/// Return the exact paths staged in `wt`. A rename is listed as both its old and new path,
+/// so that moving a file away from a lock is visible.
+pub fn staged_files(wt: &Path) -> anyhow::Result<Vec<String>> {
+    git_records_z(wt, &["diff", "--cached", "--name-only", "--no-renames", "-z"])
+}
+
 /// Return the deduplicated, sorted list of changed files in `wt` (committed on the
-/// branch since merge-base, staged/unstaged, and untracked).
+/// branch since merge-base, staged/unstaged, and untracked). Names are exact, and a rename
+/// is listed as both its old and new path.
 pub fn changed_files(wt: &Path, root: &Path, branch: &str) -> anyhow::Result<Vec<String>> {
     if !wt.exists() {
         return Ok(Vec::new());
@@ -89,38 +112,23 @@ pub fn changed_files(wt: &Path, root: &Path, branch: &str) -> anyhow::Result<Vec
     let mut files = BTreeSet::new();
     let base = merge_base(root, branch)?;
 
-    if let Ok(committed) = git(wt, &["diff", "--name-only", &format!("{base}..HEAD")]) {
-        for line in committed.lines() {
-            let t = line.trim();
-            if !t.is_empty() {
-                files.insert(t.to_string());
-            }
-        }
+    let range = format!("{base}..HEAD");
+    if let Ok(committed) = git_records_z(wt, &["diff", "--name-only", "--no-renames", "-z", &range]) {
+        files.extend(committed);
     }
 
-    if let Ok(status) = git(wt, &["status", "--porcelain"]) {
-        for line in status.lines() {
-            if line.len() > 3 {
-                let raw_path = line[3..].trim();
-                let path = raw_path
-                    .split(" -> ")
-                    .last()
-                    .unwrap_or(raw_path)
-                    .trim_matches('"');
-                if !path.is_empty() {
-                    files.insert(path.to_string());
-                }
-            }
-        }
+    if let Ok(status) = git_records_z(wt, &["status", "--porcelain", "--no-renames", "-z"]) {
+        // Each record is "XY <path>"; --no-renames rules out the extra old-path record.
+        files.extend(
+            status
+                .iter()
+                .filter_map(|record| record.get(3..))
+                .map(ToString::to_string),
+        );
     }
 
-    if let Ok(untracked) = git(wt, &["ls-files", "--others", "--exclude-standard"]) {
-        for line in untracked.lines() {
-            let t = line.trim();
-            if !t.is_empty() {
-                files.insert(t.to_string());
-            }
-        }
+    if let Ok(untracked) = git_records_z(wt, &["ls-files", "--others", "--exclude-standard", "-z"]) {
+        files.extend(untracked);
     }
 
     Ok(files.into_iter().collect())
