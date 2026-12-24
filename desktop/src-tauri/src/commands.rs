@@ -120,8 +120,8 @@ pub(crate) fn build_task_diff_from_store(
         .map(PathBuf::from)
         .unwrap_or_else(|| store.paths.worktrees_dir.join(task_id));
 
-    let base_branch = git::git(&store.paths.root, &["rev-parse", "--abbrev-ref", "HEAD"])
-        .unwrap_or_else(|_| "HEAD".to_string());
+    let base_branch =
+        tasks::merge_target(store, task_id).unwrap_or_else(|_| "HEAD".to_string());
 
     let raw_diff = worktree::diff_text(&wt_path, &store.paths.root, &branch)
         .or_else(|_| {
@@ -1157,7 +1157,12 @@ rename to src/new_mod.rs
             .unwrap();
             std::fs::write(wt.join("src/b.rs"), "pub fn helper() { /* bad */ }\n").unwrap();
 
+            // The diff names the branch the task started from, not the one checked out now.
+            let started_from = git::git(repo.path(), &["symbolic-ref", "--short", "HEAD"]).unwrap();
+            git::git(repo.path(), &["checkout", "-b", "elsewhere"]).unwrap();
             let diff = get_task_diff_impl(&state, "T001").expect("get_task_diff");
+            git::git(repo.path(), &["checkout", &started_from]).unwrap();
+            assert_eq!(diff.base_branch, started_from);
             assert_eq!(diff.task_id, "T001");
             assert_eq!(diff.files_changed, 2);
             assert!(diff.insertions >= 2);
@@ -1196,7 +1201,7 @@ rename to src/new_mod.rs
             assert_eq!(rejected.status, "ready");
             assert!(rejected.attempts.iter().any(|a| a.outcome == "rejected"));
 
-            // Re-claim, update, submit, then approve -> merged into main & done.
+            // Re-claim, update, submit, then approve -> merged into the base branch & done.
             let claim3 = tasks::claim_task(&mut store, "w-1", Some("T001")).unwrap();
             let wt3 = Path::new(&claim3.worktree_path);
             std::fs::write(

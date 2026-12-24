@@ -63,12 +63,13 @@ pub fn render_confirm_merge(
     frame.render_widget(Clear, popup);
     let text = vec![
         Line::from(Span::styled(
-            format!("Merge {task_id} ({branch}) into main? [y/N]"),
+            format!("Merge {task_id} ({branch})? [y/N]"),
             Style::default().fg(pal.green).add_modifier(Modifier::BOLD),
         )),
         Line::from(""),
-        Line::from("Runs `git merge --no-ff` in the main repo and marks task done."),
-        Line::from(""),
+        Line::from(
+            "Merges into the branch the task started from, or the checked-out branch if none was recorded.",
+        ),
         Line::from(Span::styled(
             "Press y to merge, or Enter / n / Esc to cancel.",
             theme::muted_style_cfg(cfg),

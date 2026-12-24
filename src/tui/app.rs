@@ -1306,12 +1306,18 @@ impl AppState {
         }
     }
 
+    /// Branch that approving `task_id` merges into, for display.
+    pub fn merge_target(&self, task_id: &str) -> String {
+        tasks::merge_target(&self.store, task_id).unwrap_or_else(|_| "HEAD".to_string())
+    }
+
     pub fn confirm_merge(&mut self, task_id: &str) {
+        let target = self.merge_target(task_id);
         match tasks::approve(&mut self.store, None, task_id, Some("approved in TUI Gate")) {
             Ok(_) => {
                 let _ = self.recompute_collisions();
                 let _ = self.refresh_snapshot();
-                self.notify_success(format!("Merged {task_id} into main"));
+                self.notify_success(format!("Merged {task_id} into {target}"));
             }
             Err(e) => self.notify_error(format!("Merge failed: {e}")),
         }

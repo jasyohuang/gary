@@ -981,7 +981,18 @@ pub fn submit(
     })
 }
 
-/// Approve and merge a `review` task into main (`Mastermind` or human `None`).
+/// Name of the branch that approving `task_id` merges into: the branch the task started
+/// from, or, for a task without that record, the one checked out in the main checkout.
+pub fn merge_target(store: &Store, task_id: &str) -> anyhow::Result<String> {
+    if let Some(recorded) = store.get_meta(&worktree::base_branch_key(task_id))? {
+        return Ok(recorded);
+    }
+    let current = worktree::checked_out_branch(&store.paths.root)?;
+    Ok(current.unwrap_or_else(|| "detached HEAD".to_string()))
+}
+
+/// Approve a `review` task and merge it into the branch it started from (`Mastermind` or
+/// human `None`). Refuses if another branch is checked out in the main checkout.
 /// A mastermind session may approve only when `merge_policy` is `mastermind_approve`.
 pub fn approve(
     store: &mut Store,
@@ -1017,7 +1028,8 @@ pub fn approve(
         .map(PathBuf::from)
         .unwrap_or_else(|| store.paths.worktrees_dir.join(task_id));
 
-    worktree::merge_into_main(&store.paths, &branch)?;
+    let recorded = store.get_meta(&worktree::base_branch_key(task_id))?;
+    worktree::merge_task_branch(&store.paths, &branch, recorded.as_deref())?;
     worktree::remove_worktree(&store.paths, &wt_path)?;
 
     let now = now_ms();

@@ -1,0 +1,406 @@
+//! Approving a task must merge only into the branch the task started from.
+
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Mutex, MutexGuard};
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use gary::core::brief;
+use gary::core::config::{self, WorkflowConfig};
+use gary::core::sessions::{self, Role};
+use gary::core::tasks::{self, LockInput, TaskInput};
+use gary::store::{Store, StoreMode};
+use gary::tui::app::{AppState, Tab};
+use gary::tui::{handle_key, ui};
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use tempfile::TempDir;
+
+const RECORD_KEY: &str = "base_branch:T001";
+
+static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+/// Points `GARY_DATA_DIR` and `GARY_HOME_DIR` at temp dirs; restores them on drop.
+struct TempEnv {
+    prev: Vec<(&'static str, Option<OsString>)>,
+    _dirs: Vec<TempDir>,
+    _guard: MutexGuard<'static, ()>,
+}
+
+impl TempEnv {
+    fn new() -> Self {
+        // A failed test must not hide the results of the others behind a poisoned lock.
+        let guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut prev = Vec::new();
+        let mut dirs = Vec::new();
+        for key in ["GARY_DATA_DIR", "GARY_HOME_DIR"] {
+            let dir = tempfile::tempdir().expect("env tempdir");
+            prev.push((key, std::env::var_os(key)));
+            // SAFETY: serialized by ENV_LOCK across tests in this binary.
+            unsafe { std::env::set_var(key, dir.path()) };
+            dirs.push(dir);
+        }
+        Self { prev, _dirs: dirs, _guard: guard }
+    }
+}
+
+impl Drop for TempEnv {
+    fn drop(&mut self) {
+        for (key, val) in &self.prev {
+            // SAFETY: serialized by ENV_LOCK across tests in this binary.
+            unsafe {
+                match val {
+                    Some(v) => std::env::set_var(key, v),
+                    None => std::env::remove_var(key),
+                }
+            }
+        }
+    }
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git").current_dir(dir).args(args).output().expect("git");
+    assert!(
+        out.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+struct Fixture {
+    store: Store,
+    repo: TempDir,
+    _env: TempEnv,
+}
+
+impl Fixture {
+    /// A repo with branches `main`, `other` and `release/1.4`, `start` checked out (any
+    /// `git checkout` arguments), and task T001 planned but not claimed yet.
+    fn planned(start: &[&str]) -> Self {
+        let env = TempEnv::new();
+        let repo = tempfile::tempdir().expect("repo tempdir");
+        let root = repo.path();
+        git(root, &["init"]);
+        git(root, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+        git(root, &["config", "user.name", "Gary Test"]);
+        git(root, &["config", "user.email", "gary@example.com"]);
+        git(root, &["config", "commit.gpgsign", "false"]);
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/lib.rs"), "pub fn core_fn() {}\n").unwrap();
+        git(root, &["add", "-A"]);
+        git(root, &["commit", "-m", "init"]);
+        git(root, &["branch", "other"]);
+        git(root, &["branch", "release/1.4"]);
+
+        let mut store = Store::init(root, StoreMode::Global).expect("init");
+        git(root, &[&["checkout", "-q"], start].concat());
+        let pid = std::process::id();
+        sessions::create_session(&mut store, "mm", "claude-code", "1.0", pid, 1, None).unwrap();
+        sessions::create_session(&mut store, "w1", "codex-cli", "1.0", pid, 1, None).unwrap();
+        sessions::register(&mut store, "mm", Role::Mastermind, "opus", false).unwrap();
+        sessions::register(&mut store, "w1", Role::Worker, "sonnet", false).unwrap();
+        tasks::plan_tasks(
+            &mut store,
+            "mm",
+            vec![TaskInput {
+                task_id: Some("T001".into()),
+                title: "Add feat".into(),
+                modules: vec!["src/feat.rs".into()],
+                ..Default::default()
+            }],
+            vec![LockInput {
+                module_path: "src/feat.rs".into(),
+                reason: "owned by T001".into(),
+                task_id: Some("T001".into()),
+                expires_in_minutes: None,
+            }],
+        )
+        .unwrap();
+        Self { store, repo, _env: env }
+    }
+
+    /// Like `planned`, with T001 implemented and waiting in `review`.
+    fn in_review(start: &[&str]) -> Self {
+        let mut fx = Self::planned(start);
+        fx.claim();
+        fx.submit();
+        fx
+    }
+
+    fn root(&self) -> &Path {
+        self.repo.path()
+    }
+
+    fn worktree(&self) -> PathBuf {
+        self.store.paths.worktrees_dir.join("T001")
+    }
+
+    fn checkout(&self, args: &[&str]) {
+        git(self.root(), &[&["checkout", "-q"], args].concat());
+    }
+
+    fn rev(&self, name: &str) -> String {
+        git(self.root(), &["rev-parse", name])
+    }
+
+    fn claim(&mut self) {
+        tasks::claim_task(&mut self.store, "w1", Some("T001")).expect("claim");
+    }
+
+    fn submit(&mut self) {
+        std::fs::write(self.worktree().join("src/feat.rs"), "pub fn feat() {}\n").unwrap();
+        tasks::submit(&mut self.store, "w1", "T001", Some("done")).expect("submit");
+    }
+
+    fn abandon(&mut self) {
+        tasks::log_checkpoint(&mut self.store, "w1", "T001", "abandoned", "stop", None, None)
+            .expect("abandon");
+    }
+
+    fn record(&self) -> Option<String> {
+        self.store.get_meta(RECORD_KEY).unwrap()
+    }
+
+    fn set_policy(&self, policy: &str) {
+        let cfg = WorkflowConfig { merge_policy: policy.into(), ..Default::default() };
+        config::save_workflow_config(&self.store, &cfg).unwrap();
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        let mut files = BTreeMap::new();
+        collect_files(&self.worktree(), &mut files);
+        let rows = |sql: &str| -> Vec<String> {
+            let mut stmt = self.store.conn.prepare(sql).unwrap();
+            let rows = stmt.query_map([], |r| r.get(0)).unwrap();
+            rows.map(Result::unwrap).collect()
+        };
+        let task = brief::get_task(&self.store.conn, "T001").unwrap().unwrap();
+        Snapshot {
+            task: serde_json::to_value(task).unwrap(),
+            head_file: std::fs::read_to_string(self.root().join(".git/HEAD")).unwrap(),
+            refs: git(self.root(), &["for-each-ref"]),
+            root_status: git(self.root(), &["status", "--porcelain"]),
+            worktrees: git(self.root(), &["worktree", "list", "--porcelain"]),
+            files,
+            locks: rows("SELECT lock_id || ':' || module_path || ':' || task_id FROM locks"),
+            meta: rows("SELECT key || '=' || value FROM meta ORDER BY key"),
+        }
+    }
+
+    /// Both a human and an authorized mastermind are refused, and nothing changes.
+    fn assert_refused(&mut self, names: &[&str]) {
+        self.set_policy("mastermind_approve");
+        let before = self.snapshot();
+        assert_eq!(before.task["status"], "review");
+        assert!(before.files.contains_key(&self.worktree().join("src/feat.rs")));
+        assert_eq!(before.locks.len(), 1);
+        for actor in [None, Some("mm")] {
+            let err = tasks::approve(&mut self.store, actor, "T001", Some("LGTM"))
+                .expect_err("approval into the wrong branch must be refused")
+                .to_string();
+            for name in names {
+                assert!(err.contains(name), "must name {name}: {err}");
+            }
+            assert_eq!(self.snapshot(), before, "a refused approval must change nothing");
+        }
+    }
+
+    fn assert_human_merges_into(&mut self, target: &str) {
+        let before = self.rev(&format!("refs/heads/{target}"));
+        let task_tip = self.rev("refs/heads/gary/T001");
+        let done = tasks::approve(&mut self.store, None, "T001", None).expect("approve");
+        assert_eq!(done.status, "done");
+        assert_eq!(self.rev(&format!("refs/heads/{target}^1")), before);
+        assert_eq!(self.rev(&format!("refs/heads/{target}^2")), task_tip);
+        assert!(!self.worktree().exists());
+    }
+}
+
+/// Everything a refused approval must leave alone.
+#[derive(Debug, PartialEq)]
+struct Snapshot {
+    task: serde_json::Value,
+    head_file: String,
+    refs: String,
+    root_status: String,
+    worktrees: String,
+    files: BTreeMap<PathBuf, Vec<u8>>,
+    locks: Vec<String>,
+    meta: Vec<String>,
+}
+
+fn collect_files(dir: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {
+    for entry in std::fs::read_dir(dir).expect("worktree directory must exist") {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            collect_files(&path, out);
+        } else {
+            out.insert(path.clone(), std::fs::read(&path).unwrap());
+        }
+    }
+}
+
+#[test]
+fn different_branch_is_refused_until_the_right_one_is_checked_out() {
+    let mut fx = Fixture::in_review(&["main"]);
+    fx.checkout(&["other"]);
+    fx.assert_refused(&["'main'", "'other'"]);
+
+    fx.checkout(&["main"]);
+    let other = fx.rev("refs/heads/other");
+    fx.assert_human_merges_into("main");
+    assert_eq!(fx.rev("refs/heads/other"), other);
+}
+
+#[test]
+fn detached_head_is_refused_until_the_right_branch_is_checked_out() {
+    let mut fx = Fixture::in_review(&["main"]);
+    // Same commit as main: only the missing branch name tells them apart.
+    fx.checkout(&["--detach"]);
+    fx.assert_refused(&["'main'", "detached HEAD"]);
+
+    fx.checkout(&["main"]);
+    fx.assert_human_merges_into("main");
+}
+
+#[test]
+fn task_started_from_a_non_main_branch_merges_into_that_branch() {
+    let mut fx = Fixture::planned(&["release/1.4"]);
+    // A tag with the branch's name makes the short name ambiguous for git.
+    git(fx.root(), &["tag", "release/1.4", "main"]);
+    std::fs::write(fx.root().join("src/release.rs"), "pub fn release() {}\n").unwrap();
+    git(fx.root(), &["add", "-A"]);
+    git(fx.root(), &["commit", "-m", "release work"]);
+    fx.claim();
+    assert_eq!(fx.record().as_deref(), Some("release/1.4"));
+    assert!(fx.worktree().join("src/release.rs").exists(), "must start from the branch tip");
+    fx.submit();
+
+    fx.checkout(&["main"]);
+    fx.assert_refused(&["'release/1.4'", "'main'"]);
+
+    fx.checkout(&["release/1.4"]);
+    let main = fx.rev("refs/heads/main");
+    fx.assert_human_merges_into("release/1.4");
+    assert_eq!(fx.rev("refs/heads/main"), main);
+}
+
+#[test]
+fn merge_policy_is_checked_before_the_branch() {
+    let mut fx = Fixture::in_review(&["main"]);
+    fx.checkout(&["other"]);
+    let err = tasks::approve(&mut fx.store, Some("mm"), "T001", None).unwrap_err().to_string();
+    assert!(err.contains("merge_policy"), "err={err}");
+}
+
+fn merge_toast(fx: Fixture) -> (String, Fixture) {
+    let Fixture { store, repo, _env } = fx;
+    let mut app = AppState::new(store).unwrap();
+    app.confirm_merge("T001");
+    let toast = app.active_toast().expect("toast").to_string();
+    (toast, Fixture { store: app.store, repo, _env })
+}
+
+#[test]
+fn toast_names_the_recorded_branch() {
+    let (toast, fx) = merge_toast(Fixture::in_review(&["release/1.4"]));
+    assert_eq!(toast, "Merged T001 into release/1.4");
+    assert!(fx.root().join("src/feat.rs").exists());
+}
+
+#[test]
+fn task_without_a_record_merges_as_before_and_shows_the_real_branch() {
+    let fx = Fixture::in_review(&["main"]);
+    // What a task created by an older Gary looks like.
+    fx.store.conn.execute("DELETE FROM meta WHERE key = ?1", [RECORD_KEY]).unwrap();
+    fx.checkout(&["other"]);
+    let main = fx.rev("refs/heads/main");
+
+    let (toast, fx) = merge_toast(fx);
+    assert_eq!(toast, "Merged T001 into other");
+    assert!(fx.root().join("src/feat.rs").exists());
+    assert_eq!(fx.rev("refs/heads/main"), main);
+    assert_eq!(fx.rev("refs/heads/other^2"), fx.rev("refs/heads/gary/T001"));
+}
+
+#[test]
+fn merge_errors_without_a_record_name_the_real_branch() {
+    let mut fx = Fixture::in_review(&["main"]);
+    fx.store.conn.execute("DELETE FROM meta WHERE key = ?1", [RECORD_KEY]).unwrap();
+    fx.checkout(&["other"]);
+    std::fs::write(fx.root().join("src/lib.rs"), "dirty\n").unwrap();
+    let err = tasks::approve(&mut fx.store, None, "T001", None).unwrap_err().to_string();
+    assert!(err.contains("'other'"), "err={err}");
+}
+
+#[test]
+fn task_created_on_a_detached_head_records_nothing() {
+    let mut fx = Fixture::in_review(&["--detach", "main"]);
+    assert_eq!(fx.record(), None);
+    fx.checkout(&["other"]);
+    fx.assert_human_merges_into("other");
+}
+
+#[test]
+fn reclaiming_a_task_does_not_change_its_record() {
+    let mut fx = Fixture::planned(&["main"]);
+    fx.claim();
+    assert_eq!(fx.record().as_deref(), Some("main"));
+    fx.checkout(&["other"]);
+
+    fx.claim(); // idempotent claim while still in progress
+    assert_eq!(fx.record().as_deref(), Some("main"));
+
+    fx.abandon();
+    fx.claim();
+    assert_eq!(fx.record().as_deref(), Some("main"), "abandoned");
+
+    tasks::rethink(&mut fx.store, Some("T001"), "again").unwrap();
+    fx.claim();
+    assert_eq!(fx.record().as_deref(), Some("main"), "rethink");
+
+    fx.submit();
+    tasks::reject(&mut fx.store, None, "T001", "no").unwrap();
+    fx.claim();
+    assert_eq!(fx.record().as_deref(), Some("main"), "rejected");
+
+    // The worktree is gone but the branch is still there, so it is attached again.
+    fx.abandon();
+    let wt = fx.worktree();
+    git(fx.root(), &["worktree", "remove", "--force", wt.to_str().unwrap()]);
+    fx.claim();
+    assert!(wt.exists());
+    assert_eq!(fx.record().as_deref(), Some("main"), "worktree recreated");
+}
+
+#[test]
+fn recreated_task_branch_gets_a_new_record() {
+    let mut fx = Fixture::planned(&["main"]);
+    fx.claim();
+    for (start, expected) in [(&["other"][..], Some("other")), (&["--detach"][..], None)] {
+        fx.abandon();
+        let wt = fx.worktree();
+        git(fx.root(), &["worktree", "remove", "--force", wt.to_str().unwrap()]);
+        git(fx.root(), &["branch", "-D", "gary/T001"]);
+        fx.checkout(start);
+        fx.claim();
+        assert_eq!(fx.record().as_deref(), expected);
+    }
+}
+
+#[test]
+fn merge_prompt_does_not_claim_the_target_is_main() {
+    let Fixture { store, repo: _repo, _env } = Fixture::in_review(&["release/1.4"]);
+    let mut app = AppState::new(store).unwrap();
+    app.tab = Tab::Gate;
+    handle_key(&mut app, KeyEvent::new(KeyCode::Char('M'), KeyModifiers::SHIFT));
+    let mut terminal = Terminal::new(TestBackend::new(130, 40)).unwrap();
+    terminal.draw(|f| ui::draw(f, &app)).unwrap();
+    let screen: String =
+        terminal.backend().buffer().content().iter().map(|c| c.symbol()).collect();
+    assert!(screen.contains("Merge T001 (gary/T001)"), "prompt must be open");
+    assert!(!screen.contains("into main"), "the target is release/1.4, not main");
+}

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, bail};
 use tempfile::NamedTempFile;
 
-use crate::store::{ProjectPaths, paths};
+use crate::store::{ProjectPaths, Store, paths};
 use crate::util::git::{git, git_raw, git_stdout_exact};
 
 const PRE_COMMIT_TEMPLATE: &str = include_str!("../../assets/hooks/pre-commit.sh");
@@ -27,8 +27,51 @@ pub fn validate_task_id(task_id: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `meta` key holding the branch that was checked out when `gary/<task_id>` was created.
+pub fn base_branch_key(task_id: &str) -> String {
+    format!("base_branch:{task_id}")
+}
+
+/// Name of the branch checked out in `root`, or `None` if `HEAD` is detached. The full ref
+/// is read because git's short names change when a tag has the same name.
+pub fn checked_out_branch(root: &Path) -> anyhow::Result<Option<String>> {
+    let out = git_raw(root, &["symbolic-ref", "--quiet", "HEAD"])?;
+    match out.status.code() {
+        Some(0) => {
+            let full = String::from_utf8_lossy(&out.stdout);
+            let full = full.trim_end_matches(['\r', '\n']);
+            Ok(Some(full.strip_prefix("refs/heads/").unwrap_or(full).to_string()))
+        }
+        // With --quiet, exit code 1 means exactly "HEAD is not a symbolic ref".
+        Some(1) => Ok(None),
+        _ => bail!(
+            "failed to read the branch checked out in {}: {}",
+            root.display(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ),
+    }
+}
+
+/// Store `base` as the base branch of `task_id`; `None` removes a record left behind by an
+/// earlier, since deleted, task branch.
+fn record_base_branch(paths: &ProjectPaths, task_id: &str, base: Option<&str>) -> anyhow::Result<()> {
+    let conn = Store::open_secondary_conn(paths)?;
+    let key = base_branch_key(task_id);
+    match base {
+        Some(name) => conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [key.as_str(), name],
+        ),
+        None => conn.execute("DELETE FROM meta WHERE key = ?1", [key.as_str()]),
+    }
+    .with_context(|| format!("failed to record the base branch of task '{task_id}'"))?;
+    Ok(())
+}
+
 /// Ensure a linked git worktree exists for `task_id` at `<worktrees_dir>/<task_id>`
-/// on branch `gary/<task_id>`. Returns `(worktree_path, branch_name)`.
+/// on branch `gary/<task_id>`. Returns `(worktree_path, branch_name)`. When the task branch
+/// is created, the branch checked out in the main checkout is recorded as its merge target.
 pub fn ensure_worktree(paths: &ProjectPaths, task_id: &str) -> anyhow::Result<(PathBuf, String)> {
     validate_task_id(task_id)?;
     let branch = format!("gary/{task_id}");
@@ -52,7 +95,17 @@ pub fn ensure_worktree(paths: &ProjectPaths, task_id: &str) -> anyhow::Result<(P
     if branch_exists {
         git(&paths.root, &["worktree", "add", &wt_str, &branch])?;
     } else {
-        git(&paths.root, &["worktree", "add", "-b", &branch, &wt_str, "HEAD"])?;
+        // Resolve the commit from the recorded branch, not from HEAD, so that a checkout
+        // in between cannot start the task from another branch than the recorded one.
+        let base = checked_out_branch(&paths.root)?;
+        let start_ref = base
+            .as_ref()
+            .map_or_else(|| "HEAD".to_string(), |name| format!("refs/heads/{name}"));
+        let start = git(&paths.root, &["rev-parse", "--verify", &format!("{start_ref}^{{commit}}")])?;
+        // Recorded first: a task branch without a record could be merged anywhere, while a
+        // record without a branch is replaced on the next attempt.
+        record_base_branch(paths, task_id, base.as_deref())?;
+        git(&paths.root, &["worktree", "add", "-b", &branch, &wt_str, &start])?;
     }
 
     Ok((wt_path, branch))
@@ -176,12 +229,34 @@ pub fn stash(wt: &Path, msg: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Merge `branch` into the main repository working tree using `--no-ff`.
-/// Refuses if tracked files in the main working tree are dirty, and aborts on conflict.
-pub fn merge_into_main(paths: &ProjectPaths, branch: &str) -> anyhow::Result<()> {
+/// Merge `branch` into the branch checked out in the main checkout using `--no-ff`.
+/// Refuses, changing nothing, if that is not the `recorded` base branch or if tracked files
+/// are dirty, and aborts on conflict. Without a record it merges into whatever is checked out.
+pub fn merge_task_branch(
+    paths: &ProjectPaths,
+    branch: &str,
+    recorded: Option<&str>,
+) -> anyhow::Result<()> {
+    let current = checked_out_branch(&paths.root)?;
+    let target = current
+        .as_ref()
+        .map_or_else(|| "a detached HEAD".to_string(), |name| format!("'{name}'"));
+    if let Some(expected) = recorded
+        && current.as_deref() != Some(expected)
+    {
+        bail!(
+            "{branch} was started from branch '{expected}', but {} is on {target}; \
+             nothing was merged. Check out '{expected}' there, then approve again",
+            paths.root.display()
+        );
+    }
+
     let dirty = git(&paths.root, &["status", "--porcelain", "--untracked-files=no"])?;
     if !dirty.trim().is_empty() {
-        bail!("main working tree has uncommitted tracked changes; commit or stash before merging");
+        bail!(
+            "the main checkout (on {target}) has uncommitted tracked changes; \
+             commit or stash before merging"
+        );
     }
 
     let out = git_raw(&paths.root, &["merge", "--no-ff", "--no-edit", branch])?;
@@ -191,10 +266,10 @@ pub fn merge_into_main(paths: &ProjectPaths, branch: &str) -> anyhow::Result<()>
         let _ = git(&paths.root, &["merge", "--abort"]);
         let stderr = String::from_utf8_lossy(&out.stderr);
         if conflicts.trim().is_empty() {
-            bail!("git merge --no-ff {branch} failed: {}", stderr.trim());
+            bail!("git merge --no-ff {branch} into {target} failed: {}", stderr.trim());
         } else {
             bail!(
-                "merge conflict on {branch}; aborted. Conflicting files:\n{}",
+                "merge conflict on {branch} into {target}; aborted. Conflicting files:\n{}",
                 conflicts.trim()
             );
         }
