@@ -132,6 +132,24 @@ Freeze a stalled task attempt: capture the worktree diff and last failed `error_
 
 ---
 
+### `gary unlock`
+
+Release the active `mastermind` locks on one exact path, both shared locks and locks tied to a task, so the pre-commit hook stops blocking it. Prints each released lock with its task (or `shared`) and reason.
+
+```text
+gary unlock <PATH>
+```
+
+| Argument | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `<PATH>` | `String` | **Required** | Locked file or folder, relative to the repository root, as listed by `gary ask locks`. A leading `./`, a trailing `/`, and `\` separators are normalized. |
+
+- **Exact match only:** Locks on parent or child paths stay in place, and a remaining lock on a parent folder still blocks commits under it.
+- **Human locks are refused:** If a `human` lock is active on the path, nothing is released (including `mastermind` locks on the same path). Remove it in `gary tui` (`[3] Radar`, select the path, press `l`) or with **Unlock** in the Desktop App's Radar view.
+- **Errors:** Exits `1` when the path has a `human` lock or no active `mastermind` lock. Expired locks do not count as active.
+
+---
+
 ### `gary config`
 
 View or edit project workflow preferences (`workflow_config` in `state.db` `meta` table).

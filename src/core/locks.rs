@@ -1,3 +1,4 @@
+use anyhow::bail;
 use rusqlite::{Connection, Transaction, params};
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +24,14 @@ pub struct LockRecord {
     pub reason: String,
     pub expires_at: Option<i64>,
     pub created_at: i64,
+}
+
+/// A mastermind lock removed by [`release_mastermind_locks`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReleasedLock {
+    pub module_path: String,
+    pub task_id: Option<String>,
+    pub reason: String,
 }
 
 pub fn normalize_module_path(p: &str) -> String {
@@ -120,6 +129,82 @@ pub fn release_task_locks_tx(tx: &Transaction<'_>, task_id: &str) -> anyhow::Res
     Ok(count)
 }
 
+/// Release every active mastermind lock (shared or tied to a task) whose module path
+/// equals one of `module_paths` after normalization. Parent and child paths are untouched.
+///
+/// All paths are handled in one transaction: if any path has an active human lock or no
+/// active mastermind lock, nothing is released and an error naming that path is returned.
+pub fn release_mastermind_locks<S: AsRef<str>>(
+    store: &mut Store,
+    module_paths: &[S],
+) -> anyhow::Result<Vec<ReleasedLock>> {
+    let mut paths: Vec<String> = Vec::new();
+    for p in module_paths {
+        let norm = normalize_module_path(p.as_ref());
+        if norm.is_empty() {
+            bail!("module path to unlock is empty");
+        }
+        if !paths.contains(&norm) {
+            paths.push(norm);
+        }
+    }
+
+    store.tx(|tx| {
+        // Read the clock after the write lock is held, so waiting cannot make it stale.
+        let now = now_ms();
+        let mut released = Vec::new();
+        for path in &paths {
+            release_mastermind_lock_tx(tx, path, now, &mut released)?;
+        }
+        Ok(released)
+    })
+}
+
+fn release_mastermind_lock_tx(
+    tx: &Transaction<'_>,
+    path: &str,
+    now: i64,
+    released: &mut Vec<ReleasedLock>,
+) -> anyhow::Result<()> {
+    let human_locked: bool = tx.query_row(
+        "SELECT EXISTS (
+             SELECT 1 FROM locks
+             WHERE module_path = ?1 AND locked_by = 'human'
+               AND (expires_at IS NULL OR expires_at > ?2))",
+        params![path, now],
+        |r| r.get(0),
+    )?;
+    if human_locked {
+        bail!(
+            "{path} has a human lock, so nothing was released. Only a person can remove it: \
+             in `gary tui`, open [3 Radar], select {path} and press `l`; \
+             or in the G.A.R.Y. Desktop App, open Radar and click Unlock on {path}"
+        );
+    }
+
+    let mut stmt = tx.prepare(
+        "DELETE FROM locks
+         WHERE module_path = ?1 AND locked_by = 'mastermind'
+           AND (expires_at IS NULL OR expires_at > ?2)
+         RETURNING module_path, task_id, reason",
+    )?;
+    let rows = stmt.query_map(params![path, now], |r| {
+        Ok(ReleasedLock {
+            module_path: r.get(0)?,
+            task_id: r.get(1)?,
+            reason: r.get(2)?,
+        })
+    })?;
+    let before = released.len();
+    for r in rows {
+        released.push(r?);
+    }
+    if released.len() == before {
+        bail!("no active mastermind lock on {path} (run `gary ask locks` to list active locks)");
+    }
+    Ok(())
+}
+
 /// Toggle a human lock on `module_path` (used by TUI `l` shortcut).
 /// Returns `true` if a human lock is now active, `false` if it was removed.
 pub fn toggle_human_lock(store: &mut Store, module_path: &str, reason: &str) -> anyhow::Result<bool> {
@@ -171,4 +256,56 @@ pub fn list_all_active_locks(conn: &Connection) -> anyhow::Result<Vec<LockRecord
         out.push(r?);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::{ProjectPaths, StoreMode, schema};
+
+    fn memory_store(locks: &[(&str, &str)]) -> Store {
+        let mut conn = Connection::open_in_memory().unwrap();
+        schema::migrate(&mut conn).unwrap();
+        let paths = ProjectPaths {
+            mode: StoreMode::Local,
+            root: Default::default(),
+            repo_hash: String::new(),
+            state_dir: Default::default(),
+            db_path: Default::default(),
+            worktrees_dir: Default::default(),
+            logs_dir: Default::default(),
+        };
+        let mut store = Store { paths, conn };
+        store
+            .tx(|tx| {
+                for (path, locked_by) in locks {
+                    insert_lock_tx(tx, path, None, None, locked_by, "why", None)?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        store
+    }
+
+    #[test]
+    fn releasing_several_paths_is_all_or_nothing() {
+        let mut store = memory_store(&[("a", "mastermind"), ("b", "mastermind"), ("h", "human")]);
+
+        for bad in ["h", "missing", " "] {
+            release_mastermind_locks(&mut store, &["a", bad]).unwrap_err();
+            assert_eq!(list_all_active_locks(&store.conn).unwrap().len(), 3, "{bad:?}");
+        }
+
+        // The same path spelled twice is released once and is not an error.
+        let released = release_mastermind_locks(&mut store, &["a", "./a/", "b"]).unwrap();
+        let expected = ["a", "b"].map(|p| ReleasedLock {
+            module_path: p.into(),
+            task_id: None,
+            reason: "why".into(),
+        });
+        assert_eq!(released, expected);
+        let left = list_all_active_locks(&store.conn).unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].module_path, "h");
+    }
 }
