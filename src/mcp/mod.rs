@@ -17,6 +17,7 @@ use serde::Deserialize;
 
 use crate::core::brief;
 use crate::core::liveness;
+use crate::core::locks;
 use crate::core::mastermind::MastermindDocPatch;
 use crate::core::sessions::{self, RegisterOutcome, Role, TakeoverRequest};
 use crate::core::tasks::{self, LockInput, PlanSpec, TaskInput};
@@ -147,6 +148,8 @@ pub struct SyncStateParams {
     pub handoff: Option<bool>,
     /// Set true to force returning the full mastermind_doc even if its revision is unchanged since last sync
     pub full_doc: Option<bool>,
+    /// Optional module paths whose mastermind locks (shared or tied to a task) to release, spelled as in active_locks. All or nothing: a human lock or a path without an active mastermind lock fails the whole call and nothing is released or saved
+    pub release_locks: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -598,7 +601,7 @@ impl GaryServer {
         .await
     }
 
-    #[tool(description = "Mastermind only: sync delta (tasks, failures, orphans, reviews, locks, waves), optionally save a continuity checkpoint/handoff, and return repo_overview on first sync plus living mastermind_doc (delta-omitted when unchanged unless full_doc=true).")]
+    #[tool(description = "Mastermind only: sync delta (tasks, failures, orphans, reviews, locks, waves), optionally save a continuity checkpoint/handoff or release mastermind module locks (release_locks), and return repo_overview on first sync plus living mastermind_doc (delta-omitted when unchanged unless full_doc=true).")]
     async fn sync_state(
         &self,
         Parameters(p): Parameters<SyncStateParams>,
@@ -607,7 +610,18 @@ impl GaryServer {
         let summary = p.checkpoint_summary;
         let handoff = p.handoff.unwrap_or(false);
         let full_doc = p.full_doc.unwrap_or(false);
+        let release = p.release_locks;
         self.run_with_session(p.session_id, None, SessionHint::Mastermind, move |store, sid| {
+            // Release before syncing: a refused release must not leave a checkpoint or handoff
+            // behind, and active_locks below must show the result. The role check inside
+            // sync_state_with_checkpoint would then come too late, so check it here as well.
+            let released = match release {
+                Some(paths) => {
+                    sessions::require_role(&store.conn, sid, Role::Mastermind, "sync_state")?;
+                    Some(locks::release_mastermind_locks(store, &paths)?)
+                }
+                None => None,
+            };
             let res = tasks::sync_state_with_checkpoint(
                 store,
                 sid,
@@ -616,6 +630,11 @@ impl GaryServer {
                 handoff,
             )?;
             let mut val = serde_json::to_value(&res)?;
+            if let Some(released) = released
+                && let Some(obj) = val.as_object_mut()
+            {
+                obj.insert("released_locks".to_string(), serde_json::to_value(released)?);
+            }
             if res.mastermind_doc_unchanged
                 && !full_doc
                 && let Some(obj) = val.as_object_mut()
@@ -738,7 +757,7 @@ impl GaryServer {
         .await
     }
 
-    #[tool(description = "Role-split gate: workers call action='submit'; mastermind calls action='approve' or 'reject'.")]
+    #[tool(description = "Role-split gate: workers call action='submit'; mastermind calls action='approve' (only when merge_policy is mastermind_approve; otherwise a human approves in the Gate) or 'reject'.")]
     async fn submit_or_review(
         &self,
         Parameters(p): Parameters<SubmitOrReviewParams>,
