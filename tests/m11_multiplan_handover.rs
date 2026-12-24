@@ -2,6 +2,7 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::Mutex;
 
+use gary::core::config::{self, WorkflowConfig};
 use gary::core::plan;
 use gary::core::sessions::{self, RegisterOutcome, Role};
 use gary::core::tasks::{self, TaskInput};
@@ -82,6 +83,11 @@ fn buffer_text(term: &Terminal<TestBackend>) -> String {
 fn auto_handover_when_previous_mastermind_plan_complete_or_handoff_logged() {
     with_temp_repo(|repo, _data, _home| {
         let mut store = Store::init(repo, StoreMode::Local).unwrap();
+        config::save_workflow_config(
+            &store,
+            &WorkflowConfig { merge_policy: "mastermind_approve".into(), ..Default::default() },
+        )
+        .unwrap();
         let pid = std::process::id();
 
         sessions::create_session(&mut store, "mm1", "claude-code", "1.0", pid, pid, None).unwrap();
@@ -205,6 +211,11 @@ fn auto_handover_when_previous_mastermind_plan_complete_or_handoff_logged() {
 fn multi_plan_auto_rollover_and_cli_plan_filter() {
     with_temp_repo(|repo, data, home| {
         let mut store = Store::init(repo, StoreMode::Local).unwrap();
+        config::save_workflow_config(
+            &store,
+            &WorkflowConfig { merge_policy: "mastermind_approve".into(), ..Default::default() },
+        )
+        .unwrap();
         let pid = std::process::id();
         sessions::create_session(&mut store, "mm1", "claude-code", "1.0", pid, pid, None).unwrap();
         sessions::create_session(&mut store, "wk1", "opencode", "1.0", pid, pid, None).unwrap();

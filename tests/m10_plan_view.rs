@@ -2,6 +2,7 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::Mutex;
 
+use gary::core::config::{self, WorkflowConfig};
 use gary::core::mastermind::MastermindDocPatch;
 use gary::core::plan;
 use gary::core::sessions::{self, Role};
@@ -56,6 +57,11 @@ fn development_plan_tracks_progress_waves_and_workers() {
     with_data_dir(|data_dir| {
         let repo = init_temp_repo();
         let mut store = Store::init(repo.path(), StoreMode::Global).expect("init");
+        config::save_workflow_config(
+            &store,
+            &WorkflowConfig { merge_policy: "mastermind_approve".into(), ..Default::default() },
+        )
+        .unwrap();
         let pid = std::process::id();
 
         sessions::create_session(&mut store, "mm", "claude-code", "2.0", pid, 1, None).unwrap();
