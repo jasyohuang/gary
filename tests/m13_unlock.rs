@@ -1,10 +1,13 @@
 //! `gary unlock <path>`: releasing mastermind locks without touching human locks or other paths.
+//!
+//! The command needs a person at a terminal, so successful releases go through the core
+//! functions it uses. `m18_confirmation.rs` covers the confirmation itself.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use gary::core::locks::{self, LockRecord};
+use gary::core::locks::{self, LockRecord, ReleasedLock};
 use gary::store::Store;
 use gary::util::now_ms;
 use gary::worktree;
@@ -93,6 +96,13 @@ impl Fixture {
             .expect("insert lock");
     }
 
+    /// What `gary unlock` does once a person has confirmed.
+    fn unlock(&self, path: &str) -> anyhow::Result<Vec<ReleasedLock>> {
+        let mut store = self.store();
+        let locks = locks::releasable_mastermind_locks(&store.conn, path)?;
+        locks::release_confirmed_mastermind_locks(&mut store, path, &locks)
+    }
+
     fn active(&self) -> Vec<LockRecord> {
         locks::list_all_active_locks(&self.store().conn).expect("list locks")
     }
@@ -122,10 +132,6 @@ impl Drop for Fixture {
     }
 }
 
-fn stdout(out: &Output) -> String {
-    String::from_utf8_lossy(&out.stdout).into_owned()
-}
-
 fn stderr(out: &Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
@@ -146,11 +152,10 @@ fn commit_blocked_by_shared_mastermind_lock_succeeds_after_unlock() {
         stderr(&blocked)
     );
 
-    let out = fx.gary(&["unlock", "src/api/mod.rs"]);
-    assert!(out.status.success(), "unlock failed: {}", stderr(&out));
-    let printed = stdout(&out);
-    assert!(printed.contains("src/api/mod.rs"), "stdout={printed}");
-    assert!(printed.contains("test reason"), "stdout={printed}");
+    let released = fx.unlock("src/api/mod.rs").expect("unlock");
+    assert_eq!(released.len(), 1);
+    assert_eq!(released[0].module_path, "src/api/mod.rs");
+    assert_eq!(released[0].reason, "test reason");
 
     let commit = fx.git(&wt, &["commit", "-m", "change api"]);
     assert!(commit.status.success(), "commit still blocked: {}", stderr(&commit));
@@ -207,9 +212,9 @@ fn only_the_exact_path_is_released_including_task_locks() {
     }
     fx.lock("src/api/human.rs", None, "human", None);
 
-    let out = fx.gary(&["unlock", "src/api"]);
-    assert!(out.status.success(), "unlock failed: {}", stderr(&out));
-    assert!(stdout(&out).contains("T001"), "stdout={}", stdout(&out));
+    let released = fx.unlock("src/api").expect("unlock");
+    let tasks: Vec<_> = released.iter().map(|l| l.task_id.as_deref()).collect();
+    assert_eq!(tasks, [None, Some("T001")]);
 
     let mut left = fx.active_paths();
     left.sort();
@@ -221,8 +226,7 @@ fn path_spellings_normalize_to_the_same_lock() {
     let fx = Fixture::new();
     for spelling in ["./src/api", "src/api/", r"src\api", r".\src\api\"] {
         fx.lock("src/api", None, "mastermind", None);
-        let out = fx.gary(&["unlock", spelling]);
-        assert!(out.status.success(), "{spelling:?} failed: {}", stderr(&out));
+        fx.unlock(spelling).unwrap_or_else(|e| panic!("{spelling:?} failed: {e:#}"));
         assert!(fx.active().is_empty(), "{spelling:?} left the lock in place");
     }
 }
@@ -245,7 +249,6 @@ fn expired_locks_are_not_active() {
     // An expired human lock does not protect an active mastermind lock.
     fx.lock("src/api", None, "human", past);
     fx.lock("src/api", None, "mastermind", Some(now_ms() + 600_000));
-    let out = fx.gary(&["unlock", "src/api"]);
-    assert!(out.status.success(), "unlock failed: {}", stderr(&out));
+    fx.unlock("src/api").expect("unlock");
     assert!(fx.active().is_empty());
 }
