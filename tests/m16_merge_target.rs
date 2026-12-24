@@ -13,6 +13,7 @@ use gary::core::sessions::{self, Role};
 use gary::core::tasks::{self, LockInput, TaskInput};
 use gary::store::{Store, StoreMode};
 use gary::tui::app::{AppState, Tab};
+use gary::tui::theme::TuiConfig;
 use gary::tui::{handle_key, ui};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -391,16 +392,71 @@ fn recreated_task_branch_gets_a_new_record() {
     }
 }
 
-#[test]
-fn merge_prompt_does_not_claim_the_target_is_main() {
-    let Fixture { store, repo: _repo, _env } = Fixture::in_review(&["release/1.4"]);
-    let mut app = AppState::new(store).unwrap();
+/// Open the merge prompt with `M` and return the text inside its popup without whitespace,
+/// so that a name wrapped over several rows can still be found.
+fn merge_prompt(fx: Fixture, width: u16, height: u16) -> String {
+    let Fixture { store, repo: _repo, _env } = fx;
+    let mut app = AppState::new_with_config(store, TuiConfig::default()).unwrap();
     app.tab = Tab::Gate;
     handle_key(&mut app, KeyEvent::new(KeyCode::Char('M'), KeyModifiers::SHIFT));
-    let mut terminal = Terminal::new(TestBackend::new(130, 40)).unwrap();
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal.draw(|f| ui::draw(f, &app)).unwrap();
-    let screen: String =
-        terminal.backend().buffer().content().iter().map(|c| c.symbol()).collect();
-    assert!(screen.contains("Merge T001 (gary/T001)"), "prompt must be open");
-    assert!(!screen.contains("into main"), "the target is release/1.4, not main");
+
+    let buf = terminal.backend().buffer();
+    let cell = |x: u16, y: u16| buf[(x, y)].symbol();
+    let title = "Gate Merge";
+    let (left, top) = (0..height)
+        .flat_map(|y| (0..width - title.len() as u16).map(move |x| (x, y)))
+        .find(|&(x, y)| {
+            cell(x, y) == "┏"
+                && (0..title.len()).all(|i| cell(x + 2 + i as u16, y) == &title[i..=i])
+        })
+        .expect("the merge prompt must be open");
+    let right = (left + 1..width).find(|&x| cell(x, top) == "┓").expect("right edge");
+    let bottom = (top + 1..height).find(|&y| cell(left, y) == "┗").expect("bottom edge");
+    (top + 1..bottom)
+        .flat_map(|y| (left + 1..right).map(move |x| (x, y)))
+        .map(|(x, y)| cell(x, y).trim())
+        .collect()
+}
+
+fn assert_prompt(prompt: &str, target: &str) {
+    for expected in [
+        format!("Merge T001 (gary/T001) into {target}? [y/N]"),
+        "git merge --no-ff".to_string(),
+        "Press y to merge, or Enter / n / Esc to cancel.".to_string(),
+    ] {
+        let squeezed: String = expected.split_whitespace().collect();
+        assert!(prompt.contains(&squeezed), "missing {expected:?} in {prompt:?}");
+    }
+}
+
+#[test]
+fn merge_prompt_names_the_recorded_branch() {
+    let fx = Fixture::in_review(&["release/1.4"]);
+    fx.checkout(&["other"]);
+    assert_prompt(&merge_prompt(fx, 130, 40), "release/1.4");
+}
+
+#[test]
+fn merge_prompt_without_a_record_names_the_checked_out_branch() {
+    let fx = Fixture::in_review(&["main"]);
+    fx.store.conn.execute("DELETE FROM meta WHERE key = ?1", [RECORD_KEY]).unwrap();
+    fx.checkout(&["other"]);
+    assert_prompt(&merge_prompt(fx, 130, 40), "other");
+}
+
+#[test]
+fn merge_prompt_shows_a_long_branch_name_in_full() {
+    let long = format!("feature/{}-end", "very-long-branch-name-".repeat(5));
+    for (width, height) in [(130, 40), (80, 24), (60, 24)] {
+        let fx = Fixture::in_review(&["-b", &long, "main"]);
+        assert_prompt(&merge_prompt(fx, width, height), &long);
+    }
+}
+
+#[test]
+fn merge_prompt_fits_the_smallest_supported_terminal() {
+    let fx = Fixture::in_review(&["release/1.4"]);
+    assert_prompt(&merge_prompt(fx, ui::MIN_WIDTH, ui::MIN_HEIGHT), "release/1.4");
 }

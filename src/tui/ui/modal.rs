@@ -51,30 +51,64 @@ pub fn render_confirm_rethink(frame: &mut Frame, area: Rect, task_id: &str, cfg:
     );
 }
 
+/// Upper bound on the rows `text` takes when word-wrapped to `width` cells. A word longer
+/// than a row, such as a long branch name, is counted as starting on a row of its own.
+fn wrapped_rows(text: &str, width: usize) -> usize {
+    let width = width.max(1);
+    let mut rows = 1;
+    let mut used = 0;
+    for word in text.split_whitespace() {
+        let len = theme::cell_width(word);
+        if used > 0 && used + 1 + len <= width {
+            used += 1 + len;
+            continue;
+        }
+        if used > 0 {
+            rows += 1;
+        }
+        let full_rows = len.saturating_sub(1) / width;
+        rows += full_rows;
+        used = len - full_rows * width;
+    }
+    rows
+}
+
+/// Ask whether to merge `branch` into `target`. The popup grows as needed, so that a long
+/// branch name wraps instead of being cut off.
 pub fn render_confirm_merge(
     frame: &mut Frame,
     area: Rect,
     task_id: &str,
     branch: &str,
+    target: &str,
     cfg: &TuiConfig,
 ) {
     let pal = cfg.palette();
-    let popup = centered_rect(70, 32, area);
-    frame.render_widget(Clear, popup);
+    let mut popup = centered_rect(70, 32, area);
     let text = vec![
         Line::from(Span::styled(
-            format!("Merge {task_id} ({branch})? [y/N]"),
+            format!("Merge {task_id} ({branch}) into {target}? [y/N]"),
             Style::default().fg(pal.green).add_modifier(Modifier::BOLD),
         )),
         Line::from(""),
-        Line::from(
-            "Merges into the branch the task started from, or the checked-out branch if none was recorded.",
-        ),
+        Line::from("Runs `git merge --no-ff` in the main repo and marks task done."),
+        Line::from(""),
         Line::from(Span::styled(
             "Press y to merge, or Enter / n / Esc to cancel.",
             theme::muted_style_cfg(cfg),
         )),
     ];
+    let inner_width = usize::from(popup.width.saturating_sub(2));
+    let rows: usize = text
+        .iter()
+        .map(|line| wrapped_rows(&line.to_string(), inner_width))
+        .sum();
+    let needed = u16::try_from(rows + 2).unwrap_or(u16::MAX).min(area.height);
+    if popup.height < needed {
+        popup.height = needed;
+        popup.y = area.y + (area.height - needed) / 2;
+    }
+    frame.render_widget(Clear, popup);
     let block = theme::modal_block("Gate Merge", cfg);
     frame.render_widget(
         Paragraph::new(text).block(block).wrap(Wrap { trim: false }),

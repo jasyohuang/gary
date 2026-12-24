@@ -102,7 +102,7 @@ Switch tabs with `1`–`5`, `Tab` / `Shift+Tab`, `Left` / `Right`, or the Comman
 - **Gate Review Queue:** Lists tasks awaiting review alongside their branch (`gary/<task_id>`).
 - **Diff & Approval Gate (Inspector):** Renders the unified diff between the branch and its `merge-base` with `HEAD`, syntax-highlighted with `syntect` (`base16-ocean.dark` theme, truecolor RGB spans) and cached by branch commit SHA. Displays any `review_note:<task_id>` if present.
 - **Hunk Navigation:** Press `[` or `]` to jump to the previous or next `@@` diff hunk (wraps around; works both from the queue and while the Inspector is focused).
-- **Safe `[y/N]` Merge (`M`):** Opens the **Gate Merge** modal (`Merge <task_id> (<branch>) into main? [y/N]`). Only `y` or `Y` executes `git merge --no-ff` in the main repo and marks the task `done`; `Enter`, `n`, `N`, and `Esc` all cancel safely.
+- **Safe `[y/N]` Merge (`M`):** Opens the **Gate Merge** modal (`Merge <task_id> (<branch>) into <target>? [y/N]`). `<target>` is the branch the task started from, or the branch checked out in the main repo if none was recorded. Only `y` or `Y` executes `git merge --no-ff` in the main repo and marks the task `done`; if the main repo is not on the recorded branch, the merge is refused and nothing changes. `Enter`, `n`, `N`, and `Esc` all cancel safely.
 - **Reject with Guidance (`X`):** Opens the **Gate Reject** modal with a text prompt for guidance notes. Press `Enter` to reject (returns the task to `ready` with notes recorded, or automatically marks it `blocked` on the 3rd rejection), or `Esc` to cancel.
 
 ### `[5] Plan` — Development Roadmap, Progress & Worker Attribution
