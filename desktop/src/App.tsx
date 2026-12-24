@@ -1185,10 +1185,11 @@ export function App() {
         </div>
       )}
 
-      {/* Outside the snapshot branch so updates stay reachable when loading fails. */}
+      {/* Outside the snapshot branch so updates stay reachable when loading fails.
+          Stays mounted while closed, but holds release details only while open. */}
       <UpdateModal
         open={updateModalOpen}
-        updateInfo={updateInfo}
+        updateInfo={updateModalOpen ? updateInfo : null}
         checking={checkingUpdate}
         updatingCli={updatingCli}
         installingUpdate={installingUpdate}
