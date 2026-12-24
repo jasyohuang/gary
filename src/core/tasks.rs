@@ -982,6 +982,7 @@ pub fn submit(
 }
 
 /// Approve and merge a `review` task into main (`Mastermind` or human `None`).
+/// A mastermind session may approve only when `merge_policy` is `mastermind_approve`.
 pub fn approve(
     store: &mut Store,
     actor_session_id: Option<&str>,
@@ -990,6 +991,15 @@ pub fn approve(
 ) -> anyhow::Result<TaskRecord> {
     if let Some(sid) = actor_session_id {
         sessions::require_role(&store.conn, sid, Role::Mastermind, "submit_or_review(approve)")?;
+        // Checked before any git or database change. An unreadable config loads as the
+        // default `tui_gate`, so everything but the exact opt-in value fails closed.
+        let policy = config::load_workflow_config(&store.conn).merge_policy;
+        if policy != "mastermind_approve" {
+            bail!(
+                "merge_policy is '{policy}', so a human must approve task '{task_id}': \
+                 ask the user to approve it in the Gate (`gary tui` Gate or the G.A.R.Y. Desktop App)"
+            );
+        }
     }
     let task = brief::get_task(&store.conn, task_id)?
         .ok_or_else(|| anyhow::anyhow!("task '{task_id}' not found"))?;

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use gary::core::brief;
+use gary::core::config::{self, WorkflowConfig};
 use gary::core::sessions;
 use gary::store::Store;
 use gary::tui::app::{AppState, Modal};
@@ -248,6 +249,11 @@ fn e2e_full_lifecycle_global_zero_footprint() {
         .output()
         .unwrap();
     assert!(String::from_utf8_lossy(&st1.stdout).trim().is_empty());
+    config::save_workflow_config(
+        &Store::open(repo.path()).unwrap(),
+        &WorkflowConfig { merge_policy: "mastermind_approve".into(), ..Default::default() },
+    )
+    .unwrap();
 
     // 2. Mastermind lease + competing claim + force_takeover
     let mut mm1 = McpClient::spawn(repo.path(), d, h, "claude-code");

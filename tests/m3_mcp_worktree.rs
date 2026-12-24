@@ -5,6 +5,7 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 
 use gary::core::brief;
+use gary::core::config::{self, WorkflowConfig};
 use gary::core::sessions::{self, Role};
 use gary::core::tasks::{self, LockInput, TaskInput};
 use gary::store::{Store, StoreMode};
@@ -614,6 +615,11 @@ fn mcp_shared_process_isolates_mastermind_and_parallel_workers() {
         let mm = parse_payload(&mm_resp);
         let sid_mm = mm["session_id"].as_str().unwrap().to_string();
         assert_eq!(mm["role"], "mastermind");
+        config::save_workflow_config(
+            &Store::open(repo.path()).unwrap(),
+            &WorkflowConfig { merge_policy: "mastermind_approve".into(), ..Default::default() },
+        )
+        .unwrap();
 
         let plan_resp = call(
             "tools/call",
