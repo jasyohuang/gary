@@ -122,12 +122,13 @@ gary setup
 
 ### Exact Config & Skill Paths
 
-`gary setup` supports **Claude Code**, **Google Antigravity**, **OpenCode**, and **Codex CLI**:
+`gary setup` supports **Claude Code**, **Claude Desktop**, **Google Antigravity**, **OpenCode**, and **Codex CLI**:
 
 | CLI (`--only` name) | Scope | MCP Config Path | Skills Directory |
 | :--- | :--- | :--- | :--- |
 | **Claude Code** (`claude`) | Global | `~/.claude.json` | `~/.claude/skills/gary-{brainstorm,mastermind,worker}/SKILL.md` |
 | **Claude Code** (`claude`) | Local | `<repo>/.mcp.json` | `<repo>/.claude/skills/gary-{brainstorm,mastermind,worker}/SKILL.md` |
+| **Claude Desktop** (`claude-desktop`) | Global only | macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`<br>Windows: `%APPDATA%\Claude\claude_desktop_config.json`<br>Linux: `~/.config/Claude/claude_desktop_config.json` | *(MCP only — pass `repo_path` in `register_session` when using Claude Desktop Chat)* |
 | **Google Antigravity** (`antigravity` / `agy`) | Global | `~/.gemini/config/mcp_config.json` | `~/.gemini/config/skills/gary-{brainstorm,mastermind,worker}/SKILL.md` |
 | **Google Antigravity** (`antigravity` / `agy`) | Local | `<repo>/.agents/mcp_config.json` | `<repo>/.agents/skills/gary-{brainstorm,mastermind,worker}/SKILL.md` |
 | **OpenCode** (`opencode`) | Global | `~/.config/opencode/opencode.json` | `~/.config/opencode/skills/gary-{brainstorm,worker}/SKILL.md` & `gary-mastermind/SKILL.md` |
@@ -140,6 +141,7 @@ gary setup
 #### What `gary setup` Writes into Each Config
 
 - **Claude Code:** `mcpServers.gary` with `{"type": "stdio", "command": "<gary-exe>", "args": ["mcp"]}`
+- **Claude Desktop:** `mcpServers.gary` with `{"command": "<gary-exe>", "args": ["mcp"]}`
 - **Google Antigravity:** `mcpServers.gary` with `{"command": "<gary-exe>", "args": ["mcp"]}`
 - **OpenCode:** `mcp.gary` with `{"type": "local", "command": ["<gary-exe>", "mcp"], "enabled": true}`
 - **Codex CLI:** `[mcp_servers.gary]` table with `command = "<gary-exe>"` and `args = ["mcp"]`
@@ -150,7 +152,7 @@ gary setup
 # Preview every file that would be created, updated, or skipped
 gary setup --dry-run
 
-# Configure only specific CLIs (comma-separated: claude, antigravity/agy, opencode, codex)
+# Configure only specific CLIs (comma-separated: claude, claude-desktop, antigravity/agy, opencode, codex)
 gary setup --only claude,codex
 
 # Write project-local configs & skills inside the current git repository instead of global
@@ -161,7 +163,7 @@ gary setup --global --remove
 gary setup --local --remove --only opencode
 ```
 
-**Restart any open AI CLIs** after running `gary setup` so they reload the `gary` MCP server and new skills.
+**Restart any open AI CLIs** after running `gary setup` so they reload the `gary` MCP server and new skills. **Claude Desktop** must be fully quit and reopened; closing its window is not enough.
 
 ### Verify Your Environment with `gary doctor`
 

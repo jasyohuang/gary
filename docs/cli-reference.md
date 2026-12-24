@@ -151,14 +151,14 @@ View or edit project workflow preferences (`workflow_config` in `state.db` `meta
 
 ### `gary setup`
 
-Provision G.A.R.Y. MCP server entries and embedded skills (`gary-mastermind` and `gary-worker`) across supported AI coding CLIs (`claude`, `antigravity`, `opencode`, `codex`), plus install the git pre-commit hook when local repo context is available.
+Provision G.A.R.Y. MCP server entries and embedded skills (`gary-mastermind` and `gary-worker`) across supported AI coding CLIs and apps (`claude`, `claude-desktop`, `antigravity`, `opencode`, `codex`), plus install the git pre-commit hook when local repo context is available.
 
 | Flag | Type | Default | Conflicts With | Description |
 | :--- | :--- | :--- | :--- | :--- |
 | `--local` | `bool` | `false` | `--global` | Provision project-local configs and skills inside the repository. |
 | `--global` | `bool` | `true` (effective default) | `--local` | Provision user-global configs and skills. Skips CLIs not detected on the machine unless `--only` or `--remove` overrides detection behavior (in global mode, undetected CLIs are skipped when installing). |
 | `--remove` | `bool` | `false` | — | Remove G.A.R.Y. MCP entries and `gary-*` skill directories. |
-| `--only <TARGETS>` | `Vec<String>` | `[]` (all 4 CLIs) | — | Comma-separated list of CLIs: `claude`, `antigravity` (alias `agy`), `opencode`, `codex`. |
+| `--only <TARGETS>` | `Vec<String>` | `[]` (all 5 targets) | — | Comma-separated list of targets: `claude`, `claude-desktop`, `antigravity` (alias `agy`), `opencode`, `codex`. Named targets are provisioned even when they are not detected. |
 | `--dry-run` | `bool` | `false` | — | Show planned actions without modifying any files. |
 
 #### Provisioned Targets & Paths
@@ -166,11 +166,18 @@ Provision G.A.R.Y. MCP server entries and embedded skills (`gary-mastermind` and
 | CLI Target | Global Config Path | Local Config Path | Global Skills Dir | Local Skills Dir | Config Key Path |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `claude` | `$HOME/.claude.json` | `<repo>/.mcp.json` | `$HOME/.claude/skills` | `<repo>/.claude/skills` | `mcpServers.gary` |
+| `claude-desktop` | See below | — (global-only; `--local` skips it) | — (MCP-only) | — | `mcpServers.gary` |
 | `antigravity` | `$HOME/.gemini/config/mcp_config.json` | `<repo>/.agents/mcp_config.json` | `$HOME/.gemini/config/skills` | `<repo>/.agents/skills` | `mcpServers.gary` |
 | `opencode` | `$HOME/.config/opencode/opencode.json` | `<repo>/.opencode/opencode.json` | `$HOME/.config/opencode/skills` | `<repo>/.opencode/skills` | `mcp.gary` |
 | `codex` | `$HOME/.codex/config.toml` | `<repo>/.codex/config.toml` | `$HOME/.codex/skills` | `<repo>/.codex/skills` | TOML (`codex`) |
 
-`$HOME` above respects `GARY_HOME_DIR` when set.
+`claude-desktop` uses `claude_desktop_config.json` in the Claude Desktop config directory:
+
+- **macOS:** `$HOME/Library/Application Support/Claude/`
+- **Windows:** `%APPDATA%\Claude\`
+- **Linux:** `$XDG_CONFIG_HOME/Claude/` when `XDG_CONFIG_HOME` is set, otherwise `$HOME/.config/Claude/`
+
+`$HOME` above respects `GARY_HOME_DIR` when set. Setting `GARY_HOME_DIR` also makes `claude-desktop` ignore `APPDATA` and `XDG_CONFIG_HOME`.
 
 ---
 

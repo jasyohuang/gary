@@ -20,7 +20,7 @@ pub struct SetupArgs {
     #[arg(long)]
     pub remove: bool,
 
-    /// Restrict to comma-separated CLIs (claude,antigravity,opencode,codex)
+    /// Restrict to comma-separated CLIs (claude,claude-desktop,antigravity,opencode,codex)
     #[arg(long, value_delimiter = ',')]
     pub only: Vec<String>,
 
@@ -64,14 +64,14 @@ fn run_inner(repo: &Path, args: SetupArgs) -> anyhow::Result<()> {
     }
     for act in &report.actions {
         println!(
-            "  [{:11}] {} -> {}",
+            "  [{:14}] {} -> {}",
             act.target,
             act.status,
             act.path.display()
         );
     }
     if let Some(hook) = report.hook_installed {
-        println!("  [git-hook   ] installed -> {}", hook.display());
+        println!("  [git-hook      ] installed -> {}", hook.display());
     }
     Ok(())
 }

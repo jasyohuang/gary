@@ -8,7 +8,7 @@
 
 ```mermaid
 flowchart TB
-    subgraph IDE["Host IDE / AI CLIs (Claude Code, Antigravity, OpenCode, Codex)"]
+    subgraph IDE["Host IDE / AI CLIs (Claude Code, Claude Desktop, Antigravity, OpenCode, Codex)"]
         MM["Mastermind Session"]
         W1["Worker Session A"]
         W2["Worker Session B"]
@@ -86,7 +86,7 @@ Non-code assets are embedded at compile time via `include_str!`:
 
 `gary install` (`src/cli/install.rs`) self-installs the running executable via `std::env::current_exe()` using an atomic temp-file copy (`NamedTempFile::new_in` + `persist`) into `~/.local/bin/gary` (or `--dir`), sets `0o755` permissions on Unix, and optionally appends a `PATH_MARKER` (`# added by gary install`) snippet to `.zshrc`, `.bashrc`, `.config/fish/config.fish`, or `.profile`.
 
-`gary setup` (`src/provision/mod.rs`, `src/provision/targets.rs`) provisions MCP server entries and skills across four `CliTarget`s (`Claude`, `Antigravity`, `OpenCode`, `Codex`) in either `Global` or `Local` scope, creating `<path>.gary.bak` backups before first modification and recording provisioned entries in `<data_dir>/provisioned.json`.
+`gary setup` (`src/provision/mod.rs`, `src/provision/targets.rs`) provisions MCP server entries and skills across five `CliTarget`s (`Claude`, `ClaudeDesktop`, `Antigravity`, `OpenCode`, `Codex`) in either `Global` or `Local` scope (`ClaudeDesktop` is global-only and MCP-only, with no skills directory), creating `<path>.gary.bak` backups before first modification and recording provisioned entries in `<data_dir>/provisioned.json`.
 
 ---
 

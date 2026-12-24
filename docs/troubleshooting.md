@@ -24,7 +24,7 @@ gary doctor --repo /path/to/repo --json
 | `liveness_sweep` | Sweeps dead session PIDs (`disconnected`) and orphans their `in_progress` tasks | If it warns, check `state.db` write permissions. |
 | `worktrees` | Compares active DB `worktree_path` rows (`in_progress`, `review`, `orphaned`, `ready`, `blocked`) against `git worktree list --porcelain` | A worktree directory was deleted manually or unregistered. Run `git worktree prune`, then `gary rethink --task <ID> --yes` or have a worker re-run `claim_task`. |
 | `pre_commit_hook` | Checks `<git-path hooks>/pre-commit` for `# gary-hook` and an executable `GARY_BIN=` target | Re-run `gary init` (or `gary setup`) to reinstall/update the hook pointing at your current `gary` binary. |
-| `provider:<cli>` | Checks detected/provisioned CLI configs (`claude`, `antigravity`, `opencode`, `codex`) and verifies both the `gary` MCP command path and the embedded `gary-mastermind` / `gary-worker` `SKILL.md` files | If config/skills are missing or outdated, or `command` points to an old `gary` binary path, re-run `gary setup` and restart your AI CLIs. |
+| `provider:<cli>` | Checks detected/provisioned configs (`claude`, `claude-desktop`, `antigravity`, `opencode`, `codex`) and verifies both the `gary` MCP command path and the embedded `gary-mastermind` / `gary-worker` `SKILL.md` files (`claude-desktop` is MCP-only, so only its command path is checked) | If config/skills are missing or outdated, or `command` points to an old `gary` binary path, re-run `gary setup` and restart your AI CLIs. |
 
 ---
 
@@ -88,8 +88,14 @@ Only one live `mastermind` session may hold the Tower lease per repository at a 
 
 AI coding CLIs load MCP server definitions and skills at startup. After running `gary setup` or upgrading `gary` via `gary install`:
 
-1. **Restart your AI CLIs / reload IDE MCP servers** so they pick up the new binary path and updated `SKILL.md` instructions.
-2. Run `gary doctor` and verify every `provider:<cli>` check reports `Pass` (`... + skills ok`). If it warns `"configured command '...' differs from current exe '...'"`, re-run `gary setup` and restart that CLI.
+1. **Restart your AI CLIs / reload IDE MCP servers** so they pick up the new binary path and updated `SKILL.md` instructions. Claude Desktop must be fully quit and reopened; closing its window is not enough.
+2. Run `gary doctor` and verify every `provider:<cli>` check reports `Pass` (`... + skills ok`, or `... ok (MCP only)` for `claude-desktop`). If it warns `"configured command '...' differs from current exe '...'"`, re-run `gary setup` and restart that CLI.
+
+### Claude Desktop on Windows Does Not Load `gary`
+
+`gary setup` writes to `%APPDATA%\Claude\claude_desktop_config.json`. Some users report that packaged (MSIX) installs of Claude Desktop read their config from a different folder, such as `%LOCALAPPDATA%\Packages\Claude_<id>\LocalCache\Roaming\Claude\`. This is user-reported and unconfirmed, and `gary setup` and `gary doctor` do not check that folder, so `provider:claude-desktop` can report `Pass` while the app does not load `gary`.
+
+If `gary` is missing after you fully quit and reopen Claude Desktop, check whether that folder has its own `claude_desktop_config.json`. If it does, copy the `mcpServers.gary` entry into it and reopen the app.
 
 ---
 

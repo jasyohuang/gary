@@ -14,7 +14,7 @@
 [![GitHub Releases](https://img.shields.io/github/v/release/jasyohuang/gary?label=Download%20Release)](https://github.com/jasyohuang/gary/releases)
 [![CI](https://github.com/jasyohuang/gary/actions/workflows/ci.yml/badge.svg)](https://github.com/jasyohuang/gary/actions/workflows/ci.yml)
 
-G.A.R.Y. (`gary`) is a zero-dependency **CLI + terminal Watchtower (`gary tui`)** paired with an optional **native Desktop App**. Keep using **Claude Code**, **Google Antigravity**, **OpenCode**, or **Codex CLI** normally — G.A.R.Y. coordinates them with isolated git worktrees, module locks, an offline 10-language CodeGraph, and clean handoffs. Only **`git`** is required (macOS, Linux, or Windows).
+G.A.R.Y. (`gary`) is a zero-dependency **CLI + terminal Watchtower (`gary tui`)** paired with an optional **native Desktop App**. Keep using **Claude Code**, **Claude Desktop**, **Google Antigravity**, **OpenCode**, or **Codex CLI** normally — G.A.R.Y. coordinates them with isolated git worktrees, module locks, an offline 10-language CodeGraph, and clean handoffs. Only **`git`** is required (macOS, Linux, or Windows).
 
 ---
 
@@ -24,7 +24,7 @@ G.A.R.Y. (`gary`) is a zero-dependency **CLI + terminal Watchtower (`gary tui`)*
    - **CLI (`gary`):** Download the archive for your OS/CPU (`.tar.gz` for macOS/Linux, `.zip` for Windows), extract it, then install and wire up your AI CLIs:
      ```sh
      ./gary install --add-to-path   # Windows: .\gary.exe install --add-to-path
-     gary setup                     # connects Claude Code, Antigravity, OpenCode & Codex
+     gary setup                     # connects Claude Code, Claude Desktop, Antigravity, OpenCode & Codex
      ```
    - **Desktop App (optional):** Download and install the `.dmg` (macOS), `.AppImage`/`.deb` (Linux), or `.msi`/`-setup.exe` (Windows) from the same release page.
 

@@ -34,6 +34,7 @@ const PIPELINE_SKILLS = [
 
 const MCP_CLIENTS = [
   "Claude Code",
+  "Claude Desktop",
   "Antigravity",
   "OpenCode",
   "Codex CLI",

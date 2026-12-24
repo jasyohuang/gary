@@ -2,6 +2,14 @@
 
 All notable changes to **G.A.R.Y.** (*Get Agents Ready for You*) are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Claude Desktop as a `gary setup` Target:** `gary setup` (or `gary setup --only claude-desktop`) adds the `gary` MCP server to `claude_desktop_config.json` on macOS, Windows, and Linux, and `gary doctor` checks it. The target is global-only (`--local` skips it) and MCP-only (no skills are installed). Fully quit and reopen Claude Desktop after setup.
+
+### Changed
+- `gary setup --only <targets>` now provisions the named targets even when they are not detected on the machine. Without `--only`, undetected targets are still skipped.
+
 ## [1.4.0] - 2026-12-22
 
 Minor feature release focused on **Existing (Brownfield) Codebase Onboarding**, **Token Savings**, and **Multi-Model Routing**—still keeping the exact 7 MCP tools.

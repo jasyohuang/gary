@@ -269,7 +269,7 @@ fn check_providers(repo: &Path, checks: &mut Vec<DoctorCheck>) {
     let repo_root = paths::resolve_repo_root(repo).ok();
 
     let prov_map = active_provisioned_map(&data_dir);
-    let mut to_check: Vec<(CliTarget, PathBuf, PathBuf)> = Vec::new();
+    let mut to_check: Vec<(CliTarget, PathBuf, Option<PathBuf>)> = Vec::new();
     let mut seen = HashSet::new();
 
     for rec in prov_map.values() {
@@ -284,7 +284,9 @@ fn check_providers(repo: &Path, checks: &mut Vec<DoctorCheck>) {
                 to_check.push((t, cfg, t.skills_dir(&home, None)));
             }
         }
-        if let Some(root) = &repo_root {
+        if t.supports_local()
+            && let Some(root) = &repo_root
+        {
             let local_cfg = t.config_path(&home, Some(root));
             if local_cfg.exists() && seen.insert((t, local_cfg.clone())) {
                 to_check.push((t, local_cfg, t.skills_dir(&home, Some(root))));
@@ -346,24 +348,31 @@ fn check_providers(repo: &Path, checks: &mut Vec<DoctorCheck>) {
             }
         }
 
-        for (sname, expected) in [
-            ("gary-brainstorm", BRAINSTORM_SKILL_MD),
-            ("gary-mastermind", MASTERMIND_SKILL_MD),
-            ("gary-worker", WORKER_SKILL_MD),
-        ] {
-            let spath = skills_dir.join(sname).join("SKILL.md");
-            match fs::read_to_string(&spath) {
-                Ok(cur) if cur == expected => {}
-                Ok(_) => warnings.push(format!("skill outdated at {}", spath.display())),
-                Err(_) => warnings.push(format!("skill missing at {}", spath.display())),
+        if let Some(ref sdir) = skills_dir {
+            for (sname, expected) in [
+                ("gary-brainstorm", BRAINSTORM_SKILL_MD),
+                ("gary-mastermind", MASTERMIND_SKILL_MD),
+                ("gary-worker", WORKER_SKILL_MD),
+            ] {
+                let spath = sdir.join(sname).join("SKILL.md");
+                match fs::read_to_string(&spath) {
+                    Ok(cur) if cur == expected => {}
+                    Ok(_) => warnings.push(format!("skill outdated at {}", spath.display())),
+                    Err(_) => warnings.push(format!("skill missing at {}", spath.display())),
+                }
             }
         }
 
         if warnings.is_empty() {
+            let detail = if skills_dir.is_some() {
+                format!("{} + skills ok", cfg_path.display())
+            } else {
+                format!("{} ok (MCP only)", cfg_path.display())
+            };
             checks.push(DoctorCheck {
                 name,
                 status: CheckStatus::Pass,
-                detail: format!("{} + skills ok", cfg_path.display()),
+                detail,
             });
         } else {
             checks.push(DoctorCheck {

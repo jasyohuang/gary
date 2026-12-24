@@ -36,7 +36,8 @@ pub struct ProvisionRecord {
     pub target: CliTarget,
     pub scope: StoreMode,
     pub config_path: PathBuf,
-    pub skills_dir: PathBuf,
+    #[serde(default)]
+    pub skills_dir: Option<PathBuf>,
     pub exe_path: PathBuf,
     pub updated_ms: i64,
 }
@@ -112,7 +113,20 @@ pub fn run_setup(repo: &Path, opts: SetupOptions) -> anyhow::Result<SetupReport>
         let cfg_path = target.config_path(&home, local_root.as_deref());
         let skills_dir = target.skills_dir(&home, local_root.as_deref());
 
-        if !opts.remove && opts.mode == StoreMode::Global && !target.is_detected(&home) {
+        if opts.mode == StoreMode::Local && !target.supports_local() {
+            actions.push(SetupAction {
+                target: target.as_str().to_string(),
+                path: cfg_path,
+                status: "skipped (global-only app)".to_string(),
+            });
+            continue;
+        }
+
+        if !opts.remove
+            && opts.mode == StoreMode::Global
+            && opts.only.is_empty()
+            && !target.is_detected(&home)
+        {
             actions.push(SetupAction {
                 target: target.as_str().to_string(),
                 path: cfg_path,
@@ -142,23 +156,23 @@ pub fn run_setup(repo: &Path, opts: SetupOptions) -> anyhow::Result<SetupReport>
                 }
             }
 
-            for skill_name in ["gary-brainstorm", "gary-mastermind", "gary-worker"] {
-                let skill_folder = skills_dir.join(skill_name);
-                let skill_file = skill_folder.join("SKILL.md");
-                if skill_file.exists()
-                    && is_gary_skill(&skill_file)
-                {
-                    if !opts.dry_run {
-                        fs::remove_dir_all(&skill_folder).with_context(|| {
-                            format!("failed to remove skill dir {}", skill_folder.display())
-                        })?;
+            if let Some(ref sdir) = skills_dir {
+                for skill_name in ["gary-brainstorm", "gary-mastermind", "gary-worker"] {
+                    let skill_folder = sdir.join(skill_name);
+                    let skill_file = skill_folder.join("SKILL.md");
+                    if skill_file.exists() && is_gary_skill(&skill_file) {
+                        if !opts.dry_run {
+                            fs::remove_dir_all(&skill_folder).with_context(|| {
+                                format!("failed to remove skill dir {}", skill_folder.display())
+                            })?;
+                        }
+                        any_removed = true;
+                        actions.push(SetupAction {
+                            target: target.as_str().to_string(),
+                            path: skill_file,
+                            status: dry_label(opts.dry_run, "removed skill"),
+                        });
                     }
-                    any_removed = true;
-                    actions.push(SetupAction {
-                        target: target.as_str().to_string(),
-                        path: skill_file,
-                        status: dry_label(opts.dry_run, "removed skill"),
-                    });
                 }
             }
 
@@ -198,7 +212,7 @@ pub fn run_setup(repo: &Path, opts: SetupOptions) -> anyhow::Result<SetupReport>
                     ("args", jsonedit::cst_string_array(&["mcp"])),
                 ]),
             )?,
-            CliTarget::Antigravity => jsonedit::upsert_nested_key(
+            CliTarget::ClaudeDesktop | CliTarget::Antigravity => jsonedit::upsert_nested_key(
                 existing_cfg.as_deref(),
                 target.json_key_path(),
                 jsonedit::cst_object(vec![
@@ -244,35 +258,37 @@ pub fn run_setup(repo: &Path, opts: SetupOptions) -> anyhow::Result<SetupReport>
         }
 
         // Install / update embedded skills
-        for (skill_name, content) in [
-            ("gary-brainstorm", BRAINSTORM_SKILL_MD),
-            ("gary-mastermind", MASTERMIND_SKILL_MD),
-            ("gary-worker", WORKER_SKILL_MD),
-        ] {
-            let skill_file = skills_dir.join(skill_name).join("SKILL.md");
-            let cur = fs::read_to_string(&skill_file).ok();
-            if cur.as_deref() != Some(content) {
-                if !opts.dry_run {
-                    atomic_write(&skill_file, content.as_bytes(), false)?;
+        if let Some(ref sdir) = skills_dir {
+            for (skill_name, content) in [
+                ("gary-brainstorm", BRAINSTORM_SKILL_MD),
+                ("gary-mastermind", MASTERMIND_SKILL_MD),
+                ("gary-worker", WORKER_SKILL_MD),
+            ] {
+                let skill_file = sdir.join(skill_name).join("SKILL.md");
+                let cur = fs::read_to_string(&skill_file).ok();
+                if cur.as_deref() != Some(content) {
+                    if !opts.dry_run {
+                        atomic_write(&skill_file, content.as_bytes(), false)?;
+                    }
+                    actions.push(SetupAction {
+                        target: target.as_str().to_string(),
+                        path: skill_file,
+                        status: dry_label(
+                            opts.dry_run,
+                            if cur.is_some() {
+                                "updated skill"
+                            } else {
+                                "installed skill"
+                            },
+                        ),
+                    });
+                } else {
+                    actions.push(SetupAction {
+                        target: target.as_str().to_string(),
+                        path: skill_file,
+                        status: "skill unchanged".to_string(),
+                    });
                 }
-                actions.push(SetupAction {
-                    target: target.as_str().to_string(),
-                    path: skill_file,
-                    status: dry_label(
-                        opts.dry_run,
-                        if cur.is_some() {
-                            "updated skill"
-                        } else {
-                            "installed skill"
-                        },
-                    ),
-                });
-            } else {
-                actions.push(SetupAction {
-                    target: target.as_str().to_string(),
-                    path: skill_file,
-                    status: "skill unchanged".to_string(),
-                });
             }
         }
 
