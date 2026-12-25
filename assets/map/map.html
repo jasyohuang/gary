@@ -28,7 +28,7 @@
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; scroll-padding-top: 68px; }
 body {
-  margin: 0; background: var(--bg); color: var(--text);
+  margin: 0; background: var(--bg); color: var(--text); overflow-wrap: anywhere;
   font: 16px/1.6 "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 }
 button { font: inherit; color: inherit; }
@@ -69,15 +69,15 @@ nav a[aria-current] { color: var(--accent); background: var(--accent-soft); }
 .edge { fill: none; stroke: var(--line); stroke-width: 1.75; transition: opacity .15s, stroke .15s; }
 .edge.on { stroke: var(--accent); stroke-width: 2.5; }
 .edge.off { opacity: .22; }
-.part { position: absolute; display: flex; flex-direction: column; width: 196px; height: 98px; padding: 11px 13px; text-align: left; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 10px; cursor: pointer; transition: opacity .15s, border-color .15s; overflow: hidden; }
-.part b { display: block; font-size: 15.5px; line-height: 1.3; font-weight: 650; }
-.part span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--muted); font-size: 13px; line-height: 1.4; margin-top: 4px; }
+.part { position: absolute; display: flex; flex-direction: column; width: 196px; padding: 11px 13px 13px; text-align: left; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 10px; cursor: pointer; transition: opacity .15s, border-color .15s; }
+.part b { flex: none; font-size: 15.5px; line-height: 1.3; font-weight: 650; }
+.part span { flex: none; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--muted); font-size: 13px; line-height: 1.4; margin-top: 4px; }
 .part:hover, .part.near { border-color: var(--accent); }
 .part.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
 .part.off { opacity: .45; }
 .canvas.list { height: auto !important; }
 .canvas.list svg { display: none; }
-.canvas.list .part { position: static; width: 100%; height: auto; }
+.canvas.list .part { position: static; width: 100%; height: auto !important; }
 .canvas.list .part + .part { margin-top: 10px; }
 .canvas.list .part span { -webkit-line-clamp: 4; font-size: 14.5px; }
 .detail { position: sticky; top: 72px; padding: 18px 20px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
@@ -98,6 +98,7 @@ nav a[aria-current] { color: var(--accent); background: var(--accent-soft); }
 .status svg { position: static; width: 13px; height: 13px; flex: none; }
 .working { --c: var(--working); } .building { --c: var(--building); } .planned, .unknown { --c: var(--planned); }
 .features { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 210px; column-gap: 150px; }
+.features > div:first-of-type { align-self: center; }
 .feature { padding: 13px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; transition: opacity .15s, border-color .15s; }
 .feature + .feature { margin-top: 12px; }
 .feature.on { border-color: var(--accent); }
@@ -115,8 +116,8 @@ nav a[aria-current] { color: var(--accent); background: var(--accent-soft); }
 .decisions { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); gap: 16px; }
 .decision { display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 18px 20px; }
 .decision .text { color: var(--text-2); font-size: 15px; margin-top: 6px; }
-.decision dl { margin: auto 0 0; padding-top: 14px; display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; font-size: 14.5px; }
-.decision dt { font-weight: 600; color: var(--muted); }
+.decision dl { margin: auto 0 0; padding-top: 14px; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; font-size: 14.5px; }
+.decision dt { white-space: nowrap; font-weight: 600; color: var(--muted); }
 .decision dd { margin: 0; color: var(--text-2); }
 .empty { color: var(--muted); max-width: 66ch; }
 
@@ -148,7 +149,8 @@ nav a[aria-current] { color: var(--accent); background: var(--accent-soft); }
 "use strict";
 const DATA = /*GARY_MAP_DATA*/ null;
 
-const NODE_W = 196, NODE_H = 98, GAP_X = 24, GAP_Y = 60;
+const NODE_W = 196, GAP_X = 24, GAP_Y = 60;
+const PART_GAP = 12; // between the parts beside the features, at least
 const LIST_BELOW = 560; // canvas width under which parts are a plain list
 const STATUS = {
   working: ["Working", "working"],
@@ -195,15 +197,15 @@ function statusMark(status) {
  * Arrange parts in rows so that arrows point down, from a part to what it
  * relies on. Returns positions for the parts and the points of each arrow.
  */
-function layout(count, links, width) {
+function layout(count, links, width, height) {
   // Arrows that pass a row need room too, so use fewer columns until it fits.
   let columns = Math.max(1, Math.floor(width / (NODE_W + GAP_X)));
-  let plan = arrange(count, links, width, columns);
-  while (plan.width > width && columns > 1) plan = arrange(count, links, width, --columns);
+  let plan = arrange(count, links, width, height, columns);
+  while (plan.width > width && columns > 1) plan = arrange(count, links, width, height, --columns);
   return plan;
 }
 
-function arrange(count, links, width, columns) {
+function arrange(count, links, width, nodeHeight, columns) {
   // Links that would close a loop are laid out reversed.
   const out = Array.from({ length: count }, () => []);
   links.forEach((l) => out[l.from].push(l));
@@ -291,7 +293,7 @@ function arrange(count, links, width, columns) {
   const right = Math.max(...all.map((i) => i.x + i.w / 2));
   const center = Math.max(0, (width - (right - left)) / 2) - left;
   all.forEach((item) => (item.x += center));
-  rows.forEach((items, r) => items.forEach((item) => (item.y = r * (NODE_H + GAP_Y))));
+  rows.forEach((items, r) => items.forEach((item) => (item.y = r * (nodeHeight + GAP_Y))));
 
   // Arrows leave and enter a part side by side, in the order they fan out.
   const ports = new Map();
@@ -308,8 +310,8 @@ function arrange(count, links, width, columns) {
   };
   const paths = chains.map((chain, i) => {
     const points = [
-      [portX(chain[0], "b", chain), chain[0].y + NODE_H],
-      ...chain.slice(1, -1).flatMap((b) => [[b.x, b.y], [b.x, b.y + NODE_H]]),
+      [portX(chain[0], "b", chain), chain[0].y + nodeHeight],
+      ...chain.slice(1, -1).flatMap((b) => [[b.x, b.y], [b.x, b.y + nodeHeight]]),
       [portX(chain.at(-1), "t", chain), chain.at(-1).y],
     ];
     if (down[i].up) points.reverse();
@@ -318,7 +320,7 @@ function arrange(count, links, width, columns) {
   return {
     nodes,
     paths,
-    height: rows.length * (NODE_H + GAP_Y) - GAP_Y,
+    height: rows.length * (nodeHeight + GAP_Y) - GAP_Y,
     width: right - left,
   };
 }
@@ -347,19 +349,22 @@ function drawBlueprint() {
   if (!canvas) return;
   const asList = canvas.clientWidth < LIST_BELOW;
   canvas.classList.toggle("list", asList);
-  const plan = layout(map.parts.length, map.links, canvas.clientWidth);
+  const parts = map.parts.map((part, i) => el("button", {
+    class: "part", type: "button", "data-part": i,
+    on: { click: () => select(selected === i ? null : i) },
+  }, el("b", {}, part.name), el("span", {}, part.text)));
+  canvas.replaceChildren(...parts);
+  // Names can wrap, so every box gets the height of the tallest one.
+  const height = Math.ceil(Math.max(...parts.map((part) => part.getBoundingClientRect().height)));
+  const plan = layout(parts.length, map.links, canvas.clientWidth, height);
   canvas.style.height = `${plan.height}px`;
-  const lines = svg("svg", { "aria-hidden": "true" }, arrowHead(),
-    ...plan.paths.map((p, i) => svg("path", { class: "edge", d: curve(p), "marker-end": "url(#tip)", "data-link": i })));
-  const parts = map.parts.map((part, i) => {
-    const node = plan.nodes[i];
-    return el("button", {
-      class: "part", type: "button", "data-part": i,
-      style: { left: `${node.x - NODE_W / 2}px`, top: `${node.y}px` },
-      on: { click: () => select(selected === i ? null : i) },
-    }, el("b", {}, part.name), el("span", {}, part.text));
+  parts.forEach((part, i) => {
+    part.style.height = `${height}px`;
+    part.style.left = `${plan.nodes[i].x - NODE_W / 2}px`;
+    part.style.top = `${plan.nodes[i].y}px`;
   });
-  canvas.replaceChildren(lines, ...parts);
+  canvas.prepend(svg("svg", { "aria-hidden": "true" }, arrowHead(),
+    ...plan.paths.map((p, i) => svg("path", { class: "edge", d: curve(p), "marker-end": "url(#tip)", "data-link": i }))));
   paintSelection();
 }
 
@@ -454,6 +459,9 @@ function drawFeatureLines() {
   if (!box || getComputedStyle(box).display === "block") return;
   const cards = [...box.querySelectorAll("[data-feature]")];
   const anchors = [...box.querySelectorAll("[data-anchor]")];
+  // A few features can use many parts: make room for all of them.
+  const partsHeight = anchors.reduce((sum, a) => sum + a.offsetHeight + PART_GAP, -PART_GAP);
+  box.style.minHeight = `${Math.max(0, partsHeight)}px`;
   const top = box.getBoundingClientRect().top;
   const middle = (node) => { const r = node.getBoundingClientRect(); return r.top + r.height / 2 - top; };
   const cardY = cards.map(middle);
@@ -464,8 +472,7 @@ function drawFeatureLines() {
     return { a, h: a.offsetHeight, y: users.reduce((s, y) => s + y, 0) / users.length };
   }).sort((p, q) => p.y - q.y);
   const height = box.clientHeight;
-  const slack = Math.max(0, height - items.reduce((s, i) => s + i.h, 0));
-  const gap = Math.min(slack / Math.max(1, items.length), 40);
+  const gap = Math.min(PART_GAP + (height - partsHeight) / items.length, 40);
   let y = 0;
   for (const i of items) { i.top = Math.max(y, i.y - i.h / 2); y = i.top + i.h + gap; }
   let limit = height;

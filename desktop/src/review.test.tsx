@@ -128,6 +128,22 @@ describe("radar locks", () => {
     indexed_at: null,
   };
 
+  it("shows one task and a count when several change the same file", async () => {
+    const { user } = renderApp({
+      get_snapshot: () =>
+        makeSnapshot({
+          radar_nodes: [
+            { ...node, active_touches: 3, touching_tasks: ["T001", "T002", "T003"] },
+          ],
+        }),
+      get_graph_slice: () => Promise.reject("not indexed"),
+    });
+    await screen.findByText(/Connected · Live/);
+    await user.keyboard("3");
+    const cell = await screen.findByTitle("T001, T002, T003");
+    expect(cell.textContent).toBe("T001+2");
+  });
+
   it("locks a file with the reason typed", async () => {
     const { user, callsTo } = renderApp({
       get_snapshot: () => makeSnapshot({ radar_nodes: [node] }),

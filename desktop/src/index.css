@@ -200,6 +200,8 @@ body,
   line-height: 1.48;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  /* File names and IDs have no spaces: let them wrap instead of leaving their box. */
+  overflow-wrap: anywhere;
 }
 
 code,
@@ -776,11 +778,12 @@ svg.gary-icon[width="15"] {
 }
 
 .gary-badge {
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
   gap: 4px;
   padding: 2px 7px;
-  border-radius: 999px;
+  border-radius: 11px;
   font-size: 11px;
   font-weight: 600;
   line-height: 1.3;
@@ -1182,8 +1185,7 @@ svg.gary-icon[width="15"] {
 }
 
 .gary-module-chip {
-  display: inline-flex;
-  align-items: center;
+  display: inline-block;
   padding: 2px 7px;
   border-radius: 5px;
   background: var(--gary-surface-2);
@@ -1587,7 +1589,10 @@ svg.gary-icon[width="15"] {
 .gary-project-trigger-name {
   font-weight: 700;
   font-size: 13px;
-  flex-shrink: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .gary-project-trigger-path {
@@ -1595,12 +1600,15 @@ svg.gary-icon[width="15"] {
   font-size: 11px;
   color: var(--gary-text-muted);
   min-width: 0;
+  /* The path gives up its room before the name does. */
+  flex-shrink: 1000;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .gary-chevron {
+  flex-shrink: 0;
   font-size: 11px;
   color: var(--gary-text-muted);
 }
@@ -1684,6 +1692,10 @@ svg.gary-icon[width="15"] {
 }
 
 .gary-project-option-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-weight: 650;
   font-size: 13px;
 }
@@ -1702,6 +1714,7 @@ svg.gary-icon[width="15"] {
    ========================================================================== */
 
 .gary-touch-chip {
+  max-width: 100%;
   font-family: var(--gary-font-mono);
   font-size: 11px;
   padding: 1px 6px;
@@ -1922,6 +1935,7 @@ button.gary-touch-chip:focus-visible {
 
 .gary-task-card__footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
@@ -2429,7 +2443,7 @@ button.gary-touch-chip:focus-visible {
 }
 
 .gary-radar-col--tasks {
-  width: 74px;
+  width: 84px;
 }
 
 .gary-radar-col--lock {
@@ -2442,6 +2456,7 @@ button.gary-touch-chip:focus-visible {
 }
 
 .gary-radar-cell-lock .gary-badge {
+  display: inline-block;
   margin-right: 6px;
   max-width: 68px;
   overflow: hidden;
@@ -2511,7 +2526,20 @@ button.gary-touch-chip:focus-visible {
 
 .gary-radar-table td .gary-chip-list {
   flex-wrap: nowrap;
+  gap: 4px;
   overflow: hidden;
+}
+
+.gary-radar-table td .gary-task-id-mini {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gary-radar-more-tasks {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--gary-text-muted);
 }
 
 .gary-tree-toggle {
@@ -2909,6 +2937,10 @@ button.gary-touch-chip:focus-visible {
 }
 
 .gary-gate-queue-item__branch {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 11px;
   color: var(--gary-text-muted);
 }
@@ -3024,6 +3056,8 @@ button.gary-touch-chip:focus-visible {
 }
 
 .gary-diff-file-pill {
+  max-width: 100%;
+  text-align: left;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -3104,6 +3138,8 @@ button.gary-touch-chip:focus-visible {
 }
 
 .gary-diff-file__toggle {
+  min-width: 0;
+  text-align: left;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -4068,7 +4104,7 @@ dialog.gary-modal::backdrop {
   }
 
   .gary-radar-split {
-    grid-template-rows: 440px 440px;
+    grid-template-rows: 440px minmax(440px, auto);
   }
 
   .gary-board-workspace {

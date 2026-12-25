@@ -519,12 +519,18 @@ export function FilesView({
 
                         <td>
                           {node.active_touches > 0 ? (
-                            <div className="gary-chip-list">
-                              {node.touching_tasks.map((taskId) => (
-                                <span key={taskId} className="gary-task-id-mini">
-                                  {taskId}
+                            <div
+                              className="gary-chip-list"
+                              title={node.touching_tasks.join(", ")}
+                            >
+                              <span className="gary-task-id-mini">
+                                {node.touching_tasks[0]}
+                              </span>
+                              {node.touching_tasks.length > 1 && (
+                                <span className="gary-radar-more-tasks">
+                                  +{node.touching_tasks.length - 1}
                                 </span>
-                              ))}
+                              )}
                             </div>
                           ) : (
                             <span className="gary-muted">—</span>

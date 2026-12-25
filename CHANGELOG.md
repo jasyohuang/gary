@@ -4,6 +4,10 @@ All notable changes to **G.A.R.Y.** (*Get Agents Ready for You*) are documented 
 
 ## [Unreleased]
 
+### Fixed
+- **Boxes and text no longer overlap in the Map.** In Features, the parts on the right each get their own space, however long their names are. In Blueprint, every box grows to fit its text instead of cutting it off.
+- **Long names stay inside their boxes in the rest of the Desktop App.** Long file names, branches, project names and model names now wrap or end in "…" in Home, Tasks, Files, Review and the project list. In Files, a file that several tasks are changing shows the first task and how many more there are.
+
 ## [2.0.0] - 2026-12-25
 
 Major release with a **simpler interface**, a **Grand Map** of your project, and **stronger protection around merges and locks**. It is 2.0 because the views were renamed and rearranged, and some commands and mastermind merges now need a person.
