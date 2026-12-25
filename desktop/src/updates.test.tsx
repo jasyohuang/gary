@@ -119,16 +119,14 @@ describe("one-click desktop update", () => {
     expect(screen.queryByRole("dialog", { name: "G.A.R.Y. Release Updates" })).not.toBeNull();
   });
 
-  // Known bug: the update button only renders once a workspace has loaded, so
-  // a release that breaks loading also hides the way to the release that fixes it.
-  it.fails("still offers the update when the workspace cannot load", async () => {
-    const { callsTo } = renderApp({
+  it("can still install the update when the workspace cannot load", async () => {
+    const { user, dialog, callsTo } = await openUpdateDialog({
       get_snapshot: () => Promise.reject("database schema is newer than this app"),
-      check_for_updates: () => makeUpdate(),
+      install_desktop_update: () => new Promise(() => {}),
     });
-    await screen.findByText("No workspace snapshot loaded yet.");
-    await waitFor(() => expect(callsTo("check_for_updates")).toHaveLength(1));
-    expect(screen.queryByText(/1\.5\.0/)).not.toBeNull();
+    expect(screen.getByText("No workspace snapshot loaded yet.")).toBeTruthy();
+    await user.click(dialog.getByRole("button", { name: /^Update & Restart/ }));
+    expect(callsTo("install_desktop_update")).toEqual([{ include_cli: true }]);
   });
 });
 
