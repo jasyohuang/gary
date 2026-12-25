@@ -123,7 +123,7 @@ pub fn build_project_map(store: &Store, source_root: &Path) -> anyhow::Result<Pr
     if map.project_name.is_empty() {
         map.project_name = repo_name(&store.paths.root);
     }
-    map.prompt = writing_prompt(source_root, &map, &code);
+    map.prompt = writing_prompt(&map, &code);
     Ok(map)
 }
 
@@ -851,8 +851,11 @@ fn add_plans(
 
 /// The writing guide plus what Gary already knows, so the assistant can start
 /// from facts instead of exploring the whole repository.
-fn writing_prompt(source_root: &Path, map: &ProjectMap, code: &CodeFacts) -> String {
-    let mut out = format!("Project: {}\n\n{}", source_root.display(), WRITING_GUIDE.trim_end());
+///
+/// It names the project but not its folder: the saved page includes this prompt,
+/// and people share that page.
+fn writing_prompt(map: &ProjectMap, code: &CodeFacts) -> String {
+    let mut out = format!("Project: {}\n\n{}", map.project_name, WRITING_GUIDE.trim_end());
 
     let mut folders: BTreeMap<String, usize> = BTreeMap::new();
     for (file, _) in &code.files {

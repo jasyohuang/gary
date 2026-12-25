@@ -255,6 +255,9 @@ fn cli_saves_the_page_outside_the_project_and_draws_a_worktree_copy() {
     assert!(text.contains("Worth checking:"), "{text}");
     let page = std::fs::read_to_string(fx.root().join(".gary/grand-map.html")).unwrap();
     assert!(page.contains("\"project_name\":\"Corner Shop\""));
+    // People share this file, so it must not reveal where the project lives.
+    let folder = fx.root().file_name().unwrap().to_str().unwrap();
+    assert!(!page.contains(folder));
 
     let other = tempfile::tempdir().unwrap();
     let tree = other.path().join("tree");
