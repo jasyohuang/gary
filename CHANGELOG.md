@@ -19,6 +19,8 @@ All notable changes to **G.A.R.Y.** (*Get Agents Ready for You*) are documented 
 - The pre-commit hook now checks both the old and the new path of a renamed or moved file, so moving a file out of a locked path is blocked.
 - The pre-commit hook now recognizes locked files whose names contain non-English characters. The changed files Gary reports for a task are corrected in the same way.
 - The Desktop App's update button now stays available when a project fails to load.
+- Pressing Escape in the Desktop App while an update is installing no longer closes the update dialog.
+- When an action fails in the Desktop App, such as a merge, the view now shows the actual reason instead of a generic message.
 
 ## [1.4.0] - 2026-12-22
 
