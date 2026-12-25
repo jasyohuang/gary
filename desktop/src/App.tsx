@@ -12,6 +12,7 @@ import { BoardView } from "./components/BoardView";
 import { GateView } from "./components/GateView";
 import { Header } from "./components/Header";
 import { AlertIcon, CheckIcon, CloseIcon, FolderPlusIcon } from "./components/Icons";
+import { MapView } from "./components/MapView";
 import { PlanView } from "./components/PlanView";
 import { PulseView } from "./components/PulseView";
 import { RadarView } from "./components/RadarView";
@@ -167,6 +168,7 @@ export function App() {
     initProject,
     getGraphSlice,
     getTaskDiff,
+    getProjectMap,
     approveTask,
     rejectTask,
     rethinkTask,
@@ -372,7 +374,7 @@ export function App() {
     return () => window.cancelAnimationFrame(frame);
   }, [commandPaletteOpen]);
 
-  // Global keyboard shortcuts: 1-4 tabs, Cmd/Ctrl+K command palette, Esc dismiss.
+  // Global keyboard shortcuts: 1-6 tabs, Cmd/Ctrl+K command palette, Esc dismiss.
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
       const key = event.key;
@@ -443,6 +445,9 @@ export function App() {
       } else if (key === "5") {
         event.preventDefault();
         setActiveTab("plan");
+      } else if (key === "6") {
+        event.preventDefault();
+        setActiveTab("map");
       }
     }
 
@@ -507,6 +512,15 @@ export function App() {
         shortcut: "5",
         keywords: "plan roadmap progress build workers milestones",
         perform: () => setActiveTab("plan"),
+      },
+      {
+        id: "nav-map",
+        category: "Navigation",
+        title: "Go to Map",
+        subtitle: "Blueprint, features and design in pictures and plain words",
+        shortcut: "6",
+        keywords: "map grand blueprint features design overview picture",
+        perform: () => setActiveTab("map"),
       },
       {
         id: "workspace-theme",
@@ -615,10 +629,10 @@ export function App() {
           id: "workspace-blueprint",
           category: "Workspace",
           title: "Open / View Project Blueprint",
-          subtitle: `View ${snapshot.blueprint_path} in Plan tab`,
+          subtitle: `View ${snapshot.blueprint_path} in Map tab`,
           keywords: "open view project blueprint docs architecture plan",
           perform: () => {
-            setActiveTab("plan");
+            setActiveTab("map");
             notify(`Opened Blueprint (${snapshot.blueprint_path})`);
           },
         });
@@ -1039,6 +1053,16 @@ export function App() {
                   onNotify={notify}
                 />
               ) : null}
+
+              {activeTab === "map" ? (
+                <MapView
+                  key={snapshot.repo_root}
+                  snapshot={snapshot}
+                  theme={theme}
+                  onFetchMap={getProjectMap}
+                  onNotify={notify}
+                />
+              ) : null}
             </main>
 
             <footer className="gary-statusbar">
@@ -1072,7 +1096,7 @@ export function App() {
 
               <div className="gary-statusbar__right">
                 <span className="gary-statusbar__hint">
-                  <kbd className="gary-kbd">1</kbd>–<kbd className="gary-kbd">5</kbd> views
+                  <kbd className="gary-kbd">1</kbd>–<kbd className="gary-kbd">6</kbd> views
                 </span>
                 <button
                   type="button"

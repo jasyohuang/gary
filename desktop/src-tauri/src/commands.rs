@@ -4,6 +4,7 @@ use anyhow::bail;
 use gary::core::brief;
 use gary::core::config::{self, WorkflowConfig};
 use gary::core::locks;
+use gary::core::map;
 use gary::core::pet;
 use gary::core::sessions;
 use gary::core::tasks;
@@ -26,7 +27,7 @@ use crate::state::{
 };
 use crate::types::{
     CliUpdateResultDto, DesktopSnapshot, DiffFileDto, DiffHunkDto, DiffLineDto, DiffPayloadDto,
-    GraphSliceDto, PetDto, ProjectEntryDto, StarterPromptDto, TakeoverRequestDto, TaskDto,
+    GraphSliceDto, PetDto, ProjectEntryDto, ProjectMapDto, StarterPromptDto, TakeoverRequestDto, TaskDto,
     UpdateCheckDto, UpdateProgressDto, WorkflowConfigDto,
 };
 use crate::watcher;
@@ -92,6 +93,14 @@ pub(crate) fn get_graph_slice_impl(
     let store = state.open_active_store_lightweight()?;
     let slice = query_graph(&store.conn, target, depth.unwrap_or(1))?;
     Ok(GraphSliceDto::from(slice))
+}
+
+pub(crate) fn get_project_map_impl(state: &DesktopState) -> anyhow::Result<ProjectMapDto> {
+    let store = state.open_active_store_lightweight()?;
+    Ok(ProjectMapDto {
+        page: map::MAP_PAGE.to_string(),
+        map: map::build_project_map(&store, &store.paths.root)?,
+    })
 }
 
 pub(crate) fn get_task_diff_impl(
@@ -513,6 +522,16 @@ pub fn get_graph_slice(
     state: State<'_, DesktopState>,
 ) -> Result<GraphSliceDto, String> {
     get_graph_slice_impl(&state, &target, depth).map_err(err_str)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn get_project_map(app: AppHandle) -> Result<ProjectMapDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        get_project_map_impl(&app.state::<DesktopState>())
+    })
+    .await
+    .map_err(|e| format!("get_project_map task failed: {e}"))?
+    .map_err(err_str)
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -959,6 +978,23 @@ mod tests {
     use gary::core::sessions::{RegisterOutcome, Role};
     use gary::core::tasks::TaskInput;
     use gary::store::StoreMode;
+
+    #[test]
+    fn project_map_comes_with_the_page_that_draws_it() {
+        with_isolated_data_dir(|_| {
+            let repo = init_temp_git_repo();
+            let state = DesktopState::new();
+            init_project_impl(&state, &repo.path().to_string_lossy(), None).expect("init");
+            let dto = get_project_map_impl(&state).expect("draft map");
+            assert!(!dto.map.written);
+            assert!(dto.page.contains("gary-map:ready"));
+
+            std::fs::create_dir_all(repo.path().join("docs")).unwrap();
+            std::fs::write(repo.path().join("docs/GRAND_MAP.md"), "# My shop\n").unwrap();
+            let dto = get_project_map_impl(&state).expect("written map");
+            assert_eq!(dto.map.project_name, "My shop");
+        });
+    }
 
     #[test]
     fn parse_unified_diff_handles_added_modified_deleted_renamed_and_hunks() {

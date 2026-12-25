@@ -373,8 +373,8 @@ export function PulseView({
                 type="button"
                 className="gary-badge gary-badge--live"
                 style={{ cursor: onNavigateTab ? "pointer" : "default" }}
-                onClick={onNavigateTab ? () => onNavigateTab("plan") : undefined}
-                title="View blueprint in Plan tab"
+                onClick={onNavigateTab ? () => onNavigateTab("map") : undefined}
+                title="View blueprint in Map tab"
               >
                 <BookOpenIcon size={13} />
                 <span>Blueprint ready: {snapshot.blueprint_path}</span>
@@ -744,9 +744,9 @@ export function PulseView({
                 <button
                   type="button"
                   className="gary-badge gary-badge--live gary-skills-blueprint-btn"
-                  onClick={onNavigateTab ? () => onNavigateTab("plan") : undefined}
+                  onClick={onNavigateTab ? () => onNavigateTab("map") : undefined}
                   disabled={!onNavigateTab}
-                  title={`Open ${snapshot.blueprint_path} in Plan`}
+                  title={`Open ${snapshot.blueprint_path} in Map`}
                 >
                   <BookOpenIcon size={12} />
                   <span>Blueprint ready</span>

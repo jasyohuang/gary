@@ -1,7 +1,7 @@
 import type { DesktopSnapshot } from "../types/gary";
 import { AlertIcon, BookOpenIcon } from "./Icons";
 
-export type DesktopTab = "pulse" | "board" | "radar" | "gate" | "plan";
+export type DesktopTab = "pulse" | "board" | "radar" | "gate" | "plan" | "map";
 
 export interface SidebarProps {
   activeTab: DesktopTab;
@@ -22,6 +22,7 @@ const NAV_ITEMS: readonly NavItemConfig[] = [
   { id: "radar", label: "Radar", hotkey: "3", description: "CodeGraph & Locks" },
   { id: "gate", label: "Gate", hotkey: "4", description: "Diff & Merge" },
   { id: "plan", label: "Plan", hotkey: "5", description: "Roadmap & Progress" },
+  { id: "map", label: "Map", hotkey: "6", description: "The project in pictures" },
 ];
 
 function getCount(snapshot: DesktopSnapshot, status: string): number {
@@ -66,6 +67,8 @@ export function Sidebar({ activeTab, onSelectTab, snapshot }: SidebarProps) {
         return totalCount > 0
           ? { text: `${doneCount}/${totalCount}`, tone: "info" }
           : null;
+      case "map":
+        return null;
     }
   };
 
@@ -129,8 +132,8 @@ export function Sidebar({ activeTab, onSelectTab, snapshot }: SidebarProps) {
               borderColor: "var(--gary-accent-border)",
               background: "var(--gary-accent-soft)",
             }}
-            title={`Open ${snapshot.blueprint_path} in Plan view`}
-            onClick={() => onSelectTab("plan")}
+            title={`Open ${snapshot.blueprint_path} in Map view`}
+            onClick={() => onSelectTab("map")}
           >
             <span
               style={{

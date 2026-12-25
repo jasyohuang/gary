@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState } from "react";
 import type {
   DesktopSnapshot,
   SessionDto,
@@ -149,129 +149,6 @@ function buildBrainstormPrompt(snapshot: DesktopSnapshot): string {
   ].join("\n");
 }
 
-function renderInlineMarkdown(text: string): ReactNode[] {
-  const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*)/g);
-  return parts.map((part, idx) => {
-    if (part.startsWith("`") && part.endsWith("`") && part.length >= 2) {
-      return (
-        <code key={idx} className="gary-code-inline">
-          {part.slice(1, -1)}
-        </code>
-      );
-    }
-    if (part.startsWith("**") && part.endsWith("**") && part.length >= 4) {
-      return <strong key={idx}>{part.slice(2, -2)}</strong>;
-    }
-    return <Fragment key={idx}>{part}</Fragment>;
-  });
-}
-
-function renderBlueprintMarkdown(content: string): ReactNode[] {
-  const lines = content.split(/\r?\n/);
-  const blocks: ReactNode[] = [];
-  let i = 0;
-
-  while (i < lines.length) {
-    const line = lines[i];
-    const trimmed = line.trim();
-
-    if (!trimmed) {
-      i++;
-      continue;
-    }
-
-    if (trimmed.startsWith("```")) {
-      const codeLines: string[] = [];
-      i++;
-      while (i < lines.length && !lines[i].trim().startsWith("```")) {
-        codeLines.push(lines[i]);
-        i++;
-      }
-      if (i < lines.length) i++;
-      blocks.push(
-        <pre key={`code-${i}`} className="gary-code-block">
-          {codeLines.join("\n")}
-        </pre>,
-      );
-      continue;
-    }
-
-    const headingMatch = /^(#{1,4})\s+(.+)$/.exec(trimmed);
-    if (headingMatch) {
-      const level = headingMatch[1].length;
-      const text = headingMatch[2];
-      const headingStyle = {
-        margin: "8px 0 4px",
-        fontSize: level === 1 ? "15px" : level === 2 ? "13.5px" : "12.5px",
-        fontWeight: 700,
-        color: "var(--gary-text)",
-      } as const;
-      blocks.push(
-        <div key={`h-${i}`} style={headingStyle}>
-          {renderInlineMarkdown(text)}
-        </div>,
-      );
-      i++;
-      continue;
-    }
-
-    if (/^[-*]\s+/.test(trimmed)) {
-      const items: string[] = [];
-      while (i < lines.length && /^[-*]\s+/.test(lines[i].trim())) {
-        items.push(lines[i].trim().replace(/^[-*]\s+/, ""));
-        i++;
-      }
-      blocks.push(
-        <ul key={`ul-${i}`} className="gary-plan-context-list">
-          {items.map((item, idx) => (
-            <li key={idx}>{renderInlineMarkdown(item)}</li>
-          ))}
-        </ul>,
-      );
-      continue;
-    }
-
-    if (/^\d+\.\s+/.test(trimmed)) {
-      const items: string[] = [];
-      while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
-        items.push(lines[i].trim().replace(/^\d+\.\s+/, ""));
-        i++;
-      }
-      blocks.push(
-        <ol key={`ol-${i}`} className="gary-plan-context-list gary-plan-context-list--ordered">
-          {items.map((item, idx) => (
-            <li key={idx}>{renderInlineMarkdown(item)}</li>
-          ))}
-        </ol>,
-      );
-      continue;
-    }
-
-    const paraLines: string[] = [];
-    while (
-      i < lines.length &&
-      lines[i].trim() &&
-      !lines[i].trim().startsWith("```") &&
-      !/^#{1,4}\s+/.test(lines[i].trim()) &&
-      !/^[-*]\s+/.test(lines[i].trim()) &&
-      !/^\d+\.\s+/.test(lines[i].trim())
-    ) {
-      paraLines.push(lines[i].trim());
-      i++;
-    }
-    blocks.push(
-      <p
-        key={`p-${i}`}
-        style={{ margin: "4px 0", fontSize: "12.5px", lineHeight: 1.5, color: "var(--gary-text-secondary)" }}
-      >
-        {renderInlineMarkdown(paraLines.join(" "))}
-      </p>,
-    );
-  }
-
-  return blocks;
-}
-
 export function PlanView({
   snapshot,
   onFetchStarterPrompt,
@@ -285,7 +162,6 @@ export function PlanView({
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
   const [copiedTaskId, setCopiedTaskId] = useState<string | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
-  const [blueprintExpanded, setBlueprintExpanded] = useState(false);
   const [copiedBlueprintAction, setCopiedBlueprintAction] = useState<
     "kickoff" | "brainstorm" | null
   >(null);
@@ -558,13 +434,6 @@ export function PlanView({
   }
 
   const hasBlueprint = Boolean(snapshot.blueprint_path || snapshot.blueprint_content);
-  const blueprintNodes = useMemo(
-    () =>
-      snapshot.blueprint_content
-        ? renderBlueprintMarkdown(snapshot.blueprint_content)
-        : null,
-    [snapshot.blueprint_content],
-  );
 
   const filterOptions: Array<{ id: PlanStatusFilter; label: string }> = [
     { id: "all", label: `All (${summary.total})` },
@@ -794,9 +663,7 @@ export function PlanView({
       {/* 1b. Project Blueprint Drawer / Zero-Task Brainstorm CTA */}
       {hasBlueprint ? (
         <section
-          className={`gary-card gary-blueprint-drawer${
-            blueprintExpanded ? " gary-blueprint-drawer--expanded" : ""
-          }`}
+          className="gary-card gary-blueprint-drawer"
           aria-label="Project Blueprint"
         >
           <div
@@ -831,37 +698,12 @@ export function PlanView({
               <button
                 type="button"
                 className="gary-btn gary-btn--xs gary-btn--ghost"
-                aria-expanded={blueprintExpanded}
-                onClick={() => setBlueprintExpanded((prev) => !prev)}
+                onClick={() => onNavigateTab?.("map")}
               >
-                {blueprintExpanded ? "Hide Preview ▴" : "Preview Blueprint ▾"}
+                See it in Map
               </button>
             </div>
           </div>
-
-          {blueprintExpanded ? (
-            <div
-              className="gary-blueprint-drawer__body"
-              style={{
-                marginTop: "10px",
-                paddingTop: "10px",
-                borderTop: "1px solid var(--gary-border-subtle)",
-                display: "flex",
-                flexDirection: "column",
-                gap: "6px",
-              }}
-            >
-              {blueprintNodes ? (
-                blueprintNodes
-              ) : (
-                <p className="gary-muted" style={{ margin: 0, fontSize: "12.5px" }}>
-                  Blueprint detected at{" "}
-                  <code className="gary-code-inline">{snapshot.blueprint_path}</code>, but
-                  content preview is empty.
-                </p>
-              )}
-            </div>
-          ) : null}
         </section>
       ) : snapshot.tasks.length === 0 ? (
         <section

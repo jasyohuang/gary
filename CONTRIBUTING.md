@@ -92,6 +92,7 @@ The following modules enforce:
 | `tests/m5_tui.rs` | Wide/narrow layout breakpoints, fuzzy command-palette scorer, 1-hop/2-hop collision detection, `syntect` RGB diff highlighting, `TestBackend` rendering across all 4 tabs, `46x14` floor, accessibility modes (`--ascii`, `--reduced-motion`, `--no-color`), stable ID selection across refreshes, `[y/N]` modal defaults, sticky errors & Message Log, Radar folder tree fold/rollup |
 | `tests/m7_install_skills.rs` | `gary install --dir ... --add-to-path` / `--uninstall` idempotency and `.zshrc.gary.bak` backup, plus completeness assertions on embedded `gary-mastermind` and `gary-worker` `SKILL.md` files |
 | `tests/m8_waves_watch_pet.rs` | Topological execution waves & Starter Prompts, Gary the Snail pet XP/feed/pat/hat persistence, `gary config` roundtrip, `gary watch` wakeup & timeout |
+| `tests/m19_grand_map.rs` | `gary map`: written and draft maps, live task progress, mismatch notes, worktree copies, safe embedding of text in the page, and that Gary's own `docs/GRAND_MAP.md` matches its code |
 | `tests/e2e.rs` | Full multi-agent lifecycle in global zero-footprint mode and local `.gary/` initialization |
 
 ### Test Isolation (`GARY_DATA_DIR` & `GARY_HOME_DIR`)

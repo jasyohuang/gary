@@ -109,6 +109,20 @@ Prefix and keyword matching is case-insensitive (`to_ascii_lowercase()`); traili
 
 ---
 
+### `gary map`
+
+Draw the project's [grand map](grand-map.md) as one self-contained HTML page and open it in the browser. The words come from `docs/GRAND_MAP.md`; without that file, Gary draws a rough draft from the CodeGraph. The browser only opens when the command runs in an interactive terminal.
+
+| Flag | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--out <FILE>` | `Option<PathBuf>` | `grand-map.html` in the project's state directory | Save the page somewhere else, for example to share it. |
+| `--no-open` | `bool` | `false` | Save the page without opening it. |
+| `--prompt` | `bool` | `false` | Print the prompt that asks an AI assistant to write or refresh the map. |
+| `--json` | `bool` | `false` | Print the map as JSON. |
+| `--copy` | `bool` | `false` | Copy the `--prompt` or `--json` output to clipboard. |
+
+---
+
 ### `gary plan`
 
 Inspect the full project development plan: Mastermind goal & architecture summary, overall completion bar, active workers ("who is building what right now"), and wave-by-wave tasks with assigned/last contributor attribution.
