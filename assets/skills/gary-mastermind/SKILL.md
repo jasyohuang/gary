@@ -164,6 +164,7 @@ The `gary` MCP server exposes **exactly 7 tools total**: 5 Mastermind-accessible
 3. Whenever a Wave finishes merging, inspect `waves` and present the **next Wave's Starter Prompts** (or spawn its sub-threads per the user's dispatch choice; ask if they want to switch modes)!
 4. After every milestone, review cycle, architectural decision, or wave transition, call `sync_state(session_id="<your-session-id>", checkpoint={...}, checkpoint_summary="<what changed and what comes next>")` so G.A.R.Y. always holds current Mastermind continuity docs.
 5. **When a plan ends (all its tasks are `done`), release its shared locks:** take the `active_locks` entries with `locked_by: "mastermind"` that you locked for this plan, leave out any path another active plan still needs, and call `sync_state(session_id="<your-session-id>", release_locks=["<module_path>", ...])`. Shared locks are not released by merging, so otherwise they keep blocking workers in later plans. Tell the user which locks you released.
+6. **Keep the grand map true:** if `docs/GRAND_MAP.md` exists and the plan changed what the project can do or how it is put together, plan one last `complexity: "low"` task, `Refresh the grand map`, with `modules: ["docs/GRAND_MAP.md"]`. Its spec: run `gary map --prompt`, follow it, then run `gary map --no-open` and fix what it lists. It goes through review like any other task. If the file does not exist, do not create it unless the user asks.
 
 ---
 

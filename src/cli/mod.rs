@@ -6,6 +6,7 @@ pub mod hook;
 pub mod index;
 pub mod init;
 pub mod install;
+pub mod map;
 pub mod mcp;
 pub mod plan;
 pub mod rethink;
@@ -68,6 +69,8 @@ pub enum Command {
     Ask(ask::AskArgs),
     /// Show the full development plan, wave progress, and assigned workers
     Plan(plan::PlanArgs),
+    /// Draw the project's grand map: its blueprint, features and design in plain language
+    Map(map::MapArgs),
     /// Freeze a stalled attempt, capture diff/error into ledger, and reset task to ready
     Rethink(rethink::RethinkArgs),
     /// Release the mastermind locks on one exact path, after a person confirms in a terminal
@@ -150,6 +153,7 @@ pub fn run() -> ExitCode {
         Command::Index(a) => index::run(&cli.repo, a),
         Command::Ask(a) => ask::run(&cli.repo, a),
         Command::Plan(a) => plan::run(&cli.repo, a),
+        Command::Map(a) => map::run(&cli.repo, a),
         Command::Rethink(a) => rethink::run(&cli.repo, a),
         Command::Unlock(a) => unlock::run(&cli.repo, a),
         Command::Setup(a) => setup::run(&cli.repo, a),

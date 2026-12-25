@@ -319,6 +319,12 @@ export interface DesktopSnapshot {
   active_plan_id: string | null;
 }
 
+export interface ProjectMapDto {
+  page: string;
+  /** Drawn by `page`; the app only passes it on. */
+  map: unknown;
+}
+
 export interface UpdateCheckDto {
   current_version: string;
   latest_version: string;

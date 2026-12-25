@@ -105,6 +105,8 @@ Monitor everything in **`gary tui`** (`1`–`5` or `Tab`) or the **Desktop App**
 - **`[4] Gate`** — Syntax-highlighted diffs; press **`M`** (then `y`) to safely `git merge --no-ff` into `main`, or **`X`** to reject with feedback.
 - **`[5] Plan`** — Overall completion percentage, `docs/BLUEPRINT.md` preview, wave progress bars, and worker attribution (also via `gary plan`).
 
+**See the whole project at a glance:** `gary map`, or **Map** in the Desktop App, draws how the project is put together, what it can do and why it was built that way. It is written for people, in everyday words. See the [Grand Map guide](docs/grand-map.md).
+
 **When an agent gets stuck or runs low on context:**
 - **Reset a stalled worker:** Press `r` in `gary tui` or run `gary rethink --task T001` to save the diff/error into the forensic ledger, stash edits cleanly, and reopen the task for another model.
 - **Hand off Mastermind cleanly:** Run `gary ask "takeover" --copy` (or press `T` in `[1] Pulse`) and paste into a new session; G.A.R.Y. asks for confirmation in Watchtower so only one Mastermind stays active.
@@ -119,6 +121,7 @@ Monitor everything in **`gary tui`** (`1`–`5` or `Tab`) or the **Desktop App**
 | `gary init` | Initialize G.A.R.Y. in the current repo (`--global` default, or `--local`) |
 | `gary tui` | Open the 5-tab passive terminal Watchtower alongside your AI terminals |
 | `gary index` | Refresh the offline CodeGraph index (useful after pulling upstream changes) |
+| `gary map` | Open the [grand map](docs/grand-map.md): the project's blueprint, features and design as a picture in plain words |
 | `gary plan` | Print roadmap progress, execution waves, and worker assignments |
 | `gary ask "<query>"` | Zero-token lookup (`"overview"`, `"impact <X>"`, `"waves"`, `"prompt T001" --copy`, `"takeover" --copy`) |
 | `gary rethink --task <id>` | Freeze a stalled worker attempt and reset the task for another model |
@@ -135,6 +138,7 @@ Monitor everything in **`gary tui`** (`1`–`5` or `Tab`) or the **Desktop App**
 | [**Getting Started**](docs/getting-started.md) | Release installation, `gary setup` config paths, `gary init`, and updates |
 | [**Multi-Agent Workflows**](docs/workflows.md) | 3-stage pipeline, Waves, `gary watch`, `gary rethink`, and takeover |
 | [**TUI Cockpit (`gary tui`)**](docs/tui-cockpit.md) | Guide for `Pulse`, `Board`, `Radar`, `Gate`, `Plan`, and keybindings |
+| [**Grand Map**](docs/grand-map.md) | A visual, plain-language map of your project, and how to get one written |
 | [**CLI Reference**](docs/cli-reference.md) | Full subcommand flags, `gary ask` queries, exit codes, and env vars |
 | [**MCP Server & Skills**](docs/mcp-and-skills.md) | All 7 `gary mcp` tools, shared-process isolation, and all 3 skill contracts |
 | [**System Architecture**](docs/architecture.md) | Storage modes, SQLite WAL + FTS5 schema, CodeGraph, worktrees, and liveness |
