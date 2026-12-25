@@ -63,6 +63,14 @@ jobs:
           npm ci
           npm run build
 
+      - name: Run desktop frontend tests
+        working-directory: desktop
+        run: npm test
+
+      - name: Run release script tests
+        if: runner.os == 'Linux'
+        run: python3 -m unittest discover -s scripts/tests
+
       - name: Run Clippy across workspace
         run: cargo clippy --workspace --all-targets -- -D warnings
 
