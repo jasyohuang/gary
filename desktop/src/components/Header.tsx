@@ -1,7 +1,8 @@
 import { useState } from "react";
 import type { DesktopSnapshot, UpdateCheckDto } from "../types/gary";
-import { DownloadIcon, MoonIcon, RefreshIcon, SettingsIcon, SunIcon } from "./Icons";
+import { MoonIcon, RefreshIcon, SettingsIcon, SunIcon } from "./Icons";
 import { ProjectSwitcher } from "./ProjectSwitcher";
+import { UpdatePill } from "./UpdatePill";
 
 export interface HeaderProps {
   snapshot: DesktopSnapshot;
@@ -103,22 +104,7 @@ export function Header({
           </span>
         )}
 
-        {updateInfo?.update_available && onOpenUpdate ? (
-          <button
-            type="button"
-            className="gary-update-pill"
-            onClick={onOpenUpdate}
-            title={`G.A.R.Y. v${updateInfo.latest_version} is available — click to update`}
-            aria-label={`Update available: v${updateInfo.latest_version}. Open update dialog.`}
-          >
-            <DownloadIcon size={14} />
-            <span>
-              {updateInfo.auto_update_available
-                ? `Update to v${updateInfo.latest_version}`
-                : `v${updateInfo.latest_version} available`}
-            </span>
-          </button>
-        ) : null}
+        <UpdatePill updateInfo={updateInfo} onOpenUpdate={onOpenUpdate} />
 
         <button
           type="button"
