@@ -1,5 +1,6 @@
 pub mod ask;
 pub mod config;
+pub mod confirm;
 pub mod doctor;
 pub mod hook;
 pub mod index;
@@ -69,7 +70,8 @@ pub enum Command {
     Plan(plan::PlanArgs),
     /// Freeze a stalled attempt, capture diff/error into ledger, and reset task to ready
     Rethink(rethink::RethinkArgs),
-    /// Release the mastermind locks on one exact path (human locks are refused)
+    /// Release the mastermind locks on one exact path, after a person confirms in a terminal
+    /// (human locks are refused)
     Unlock(unlock::UnlockArgs),
     /// Provision MCP configs and embedded skills across AI coding CLIs
     Setup(setup::SetupArgs),

@@ -198,7 +198,8 @@ Note: `hop2` is omitted (`skip_serializing_if = "Option::is_none"`) when `depth 
 
 ##### `release_locks` Behavior
 
-Follows the same rules as [`gary unlock`](cli-reference.md#gary-unlock), for one or more paths:
+Releases locks by the same rules as [`gary unlock`](cli-reference.md#gary-unlock), for one or more paths. Unlike `gary unlock`, which needs a person to confirm in a terminal, it does not ask: the mastermind role is what allows it.
+
 - **Exact match only:** Releases every active `mastermind` lock on each path, both shared locks and locks tied to a task. A leading `./`, a trailing `/`, and `\` separators are normalized. Locks on parent or child paths stay in place.
 - **Human locks are refused** with the same message as `gary unlock`. Only a person can remove them, in `gary tui` (`[3] Radar`, press `l`) or the Desktop App's Radar view.
 - **All or nothing:** If any path has a `human` lock or no active `mastermind` lock, the tool returns an error naming it and releases nothing.

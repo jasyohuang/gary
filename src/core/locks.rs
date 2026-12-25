@@ -1,5 +1,5 @@
-use anyhow::bail;
-use rusqlite::{Connection, Transaction, params};
+use anyhow::{Context, bail};
+use rusqlite::{Connection, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
 
 use crate::store::Store;
@@ -14,7 +14,7 @@ pub struct LockViolation {
     pub reason: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LockRecord {
     pub lock_id: i64,
     pub module_path: String,
@@ -140,10 +140,7 @@ pub fn release_mastermind_locks<S: AsRef<str>>(
 ) -> anyhow::Result<Vec<ReleasedLock>> {
     let mut paths: Vec<String> = Vec::new();
     for p in module_paths {
-        let norm = normalize_module_path(p.as_ref());
-        if norm.is_empty() {
-            bail!("module path to unlock is empty");
-        }
+        let norm = normalize_unlock_path(p.as_ref())?;
         if !paths.contains(&norm) {
             paths.push(norm);
         }
@@ -154,55 +151,108 @@ pub fn release_mastermind_locks<S: AsRef<str>>(
         let now = now_ms();
         let mut released = Vec::new();
         for path in &paths {
-            release_mastermind_lock_tx(tx, path, now, &mut released)?;
+            let locks = active_mastermind_locks(tx, path, now)?;
+            released.extend(delete_locks_tx(tx, locks)?);
         }
         Ok(released)
     })
 }
 
-fn release_mastermind_lock_tx(
-    tx: &Transaction<'_>,
+/// The active mastermind locks that releasing `module_path` would remove, for showing to a
+/// person before [`release_confirmed_mastermind_locks`]. Fails like [`release_mastermind_locks`]
+/// if the path has an active human lock or no active mastermind lock.
+pub fn releasable_mastermind_locks(
+    conn: &Connection,
+    module_path: &str,
+) -> anyhow::Result<Vec<LockRecord>> {
+    let path = normalize_unlock_path(module_path)?;
+    active_mastermind_locks(conn, &path, now_ms())
+}
+
+/// Release exactly the `confirmed` locks, as returned by [`releasable_mastermind_locks`].
+/// If the active locks on the path are no longer the same, nothing is released.
+pub fn release_confirmed_mastermind_locks(
+    store: &mut Store,
+    module_path: &str,
+    confirmed: &[LockRecord],
+) -> anyhow::Result<Vec<ReleasedLock>> {
+    let path = normalize_unlock_path(module_path)?;
+    store.tx(|tx| {
+        let changed =
+            format!("the locks on {path} changed before they were released, so nothing was released");
+        let current = active_mastermind_locks(tx, &path, now_ms()).context(changed.clone())?;
+        if current != confirmed {
+            bail!("{changed}. Run the command again to review the current locks");
+        }
+        delete_locks_tx(tx, current)
+    })
+}
+
+fn normalize_unlock_path(module_path: &str) -> anyhow::Result<String> {
+    let norm = normalize_module_path(module_path);
+    if norm.is_empty() {
+        bail!("module path to unlock is empty");
+    }
+    Ok(norm)
+}
+
+/// Active mastermind locks on exactly `path` (already normalized). An active human lock on
+/// it, or no active mastermind lock, is an error.
+fn active_mastermind_locks(
+    conn: &Connection,
     path: &str,
     now: i64,
-    released: &mut Vec<ReleasedLock>,
-) -> anyhow::Result<()> {
-    let human_locked: bool = tx.query_row(
-        "SELECT EXISTS (
-             SELECT 1 FROM locks
-             WHERE module_path = ?1 AND locked_by = 'human'
-               AND (expires_at IS NULL OR expires_at > ?2))",
-        params![path, now],
-        |r| r.get(0),
+) -> anyhow::Result<Vec<LockRecord>> {
+    let mut stmt = conn.prepare(
+        "SELECT lock_id, module_path, owner_session_id, task_id, locked_by, reason, expires_at, created_at
+         FROM locks
+         WHERE module_path = ?1 AND locked_by IN ('human', 'mastermind')
+           AND (expires_at IS NULL OR expires_at > ?2)
+         ORDER BY lock_id",
     )?;
-    if human_locked {
+    let locks = stmt
+        .query_map(params![path, now], lock_record_from_row)?
+        .collect::<Result<Vec<_>, _>>()?;
+    if locks.iter().any(|l| l.locked_by == "human") {
         bail!(
             "{path} has a human lock, so nothing was released. Only a person can remove it: \
              in `gary tui`, open [3 Radar], select {path} and press `l`; \
              or in the G.A.R.Y. Desktop App, open Radar and click Unlock on {path}"
         );
     }
-
-    let mut stmt = tx.prepare(
-        "DELETE FROM locks
-         WHERE module_path = ?1 AND locked_by = 'mastermind'
-           AND (expires_at IS NULL OR expires_at > ?2)
-         RETURNING module_path, task_id, reason",
-    )?;
-    let rows = stmt.query_map(params![path, now], |r| {
-        Ok(ReleasedLock {
-            module_path: r.get(0)?,
-            task_id: r.get(1)?,
-            reason: r.get(2)?,
-        })
-    })?;
-    let before = released.len();
-    for r in rows {
-        released.push(r?);
-    }
-    if released.len() == before {
+    if locks.is_empty() {
         bail!("no active mastermind lock on {path} (run `gary ask locks` to list active locks)");
     }
-    Ok(())
+    Ok(locks)
+}
+
+fn delete_locks_tx(
+    tx: &Transaction<'_>,
+    locks: Vec<LockRecord>,
+) -> anyhow::Result<Vec<ReleasedLock>> {
+    let mut released = Vec::new();
+    for lock in locks {
+        tx.execute("DELETE FROM locks WHERE lock_id = ?1", [lock.lock_id])?;
+        released.push(ReleasedLock {
+            module_path: lock.module_path,
+            task_id: lock.task_id,
+            reason: lock.reason,
+        });
+    }
+    Ok(released)
+}
+
+fn lock_record_from_row(r: &Row<'_>) -> rusqlite::Result<LockRecord> {
+    Ok(LockRecord {
+        lock_id: r.get(0)?,
+        module_path: r.get(1)?,
+        owner_session_id: r.get(2)?,
+        task_id: r.get(3)?,
+        locked_by: r.get(4)?,
+        reason: r.get(5)?,
+        expires_at: r.get(6)?,
+        created_at: r.get(7)?,
+    })
 }
 
 /// Toggle a human lock on `module_path` (used by TUI `l` shortcut).
@@ -239,18 +289,7 @@ pub fn list_all_active_locks(conn: &Connection) -> anyhow::Result<Vec<LockRecord
          WHERE expires_at IS NULL OR expires_at > ?1
          ORDER BY module_path, lock_id",
     )?;
-    let rows = stmt.query_map([now], |r| {
-        Ok(LockRecord {
-            lock_id: r.get(0)?,
-            module_path: r.get(1)?,
-            owner_session_id: r.get(2)?,
-            task_id: r.get(3)?,
-            locked_by: r.get(4)?,
-            reason: r.get(5)?,
-            expires_at: r.get(6)?,
-            created_at: r.get(7)?,
-        })
-    })?;
+    let rows = stmt.query_map([now], lock_record_from_row)?;
     let mut out = Vec::new();
     for r in rows {
         out.push(r?);

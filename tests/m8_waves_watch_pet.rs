@@ -5,7 +5,7 @@ use std::thread;
 use std::time::Duration;
 
 use gary::core::brief::{self, build_starter_prompt, compute_execution_waves};
-use gary::core::config::load_workflow_config;
+use gary::core::config::{load_workflow_config, save_workflow_config};
 use gary::core::pet::{self, PetState};
 use gary::core::sessions::{self, Role};
 use gary::core::tasks::{self, TaskInput};
@@ -194,6 +194,13 @@ fn cli_config_roundtrip_and_watch_wakeup_and_timeout() {
             String::from_utf8_lossy(&init_out.stderr)
         );
 
+        // Loosening the policy needs a person at a terminal, so set it up through the core.
+        // Passing the same value on the command line is then not a change.
+        let store = Store::open(repo.path()).unwrap();
+        let mut cfg = load_workflow_config(&store.conn);
+        cfg.merge_policy = "mastermind_approve".into();
+        save_workflow_config(&store, &cfg).unwrap();
+
         let cfg_out = Command::new(bin)
             .env("GARY_DATA_DIR", data_dir)
             .current_dir(repo.path())
@@ -217,9 +224,9 @@ fn cli_config_roundtrip_and_watch_wakeup_and_timeout() {
         let cfg_json: serde_json::Value =
             serde_json::from_slice(&cfg_out.stdout).expect("valid config json");
         assert_eq!(cfg_json["review_mode"], "auto_watch");
+        assert_eq!(cfg_json["merge_policy"], "mastermind_approve");
         assert_eq!(cfg_json["max_parallel_workers"], 3);
 
-        let store = Store::open(repo.path()).unwrap();
         let loaded_cfg = load_workflow_config(&store.conn);
         assert_eq!(loaded_cfg.preferred_llms, vec!["Claude Code", "Codex"]);
         assert_eq!(loaded_cfg.test_command, "cargo test");

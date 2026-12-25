@@ -1,10 +1,12 @@
 use std::io::IsTerminal;
 use std::path::Path;
 
+use anyhow::Context;
 use clap::Args;
 
-use crate::cli::config::{prompt_line, run_interactive_wizard};
-use crate::core::config::{load_workflow_config, save_workflow_config};
+use crate::cli::config::{prompt_line, run_interactive_wizard, save_confirmed};
+use crate::cli::confirm;
+use crate::core::config::load_workflow_config;
 use crate::graph::indexer::index_repo;
 use crate::graph::overview;
 use crate::store::{Store, StoreMode};
@@ -71,18 +73,26 @@ pub fn run(repo: &Path, args: InitArgs) -> anyhow::Result<()> {
     }
 
     let detected_test = overview::detect_default_test_command(&store.paths.root);
-    let mut cfg = load_workflow_config(&store.conn);
+    let stored = load_workflow_config(&store.conn);
+    let mut cfg = stored.clone();
     if cfg.test_command.trim().is_empty()
         && let Some(cmd) = &detected_test
     {
         cfg.test_command = cmd.clone();
-        save_workflow_config(&store, &cfg)?;
         println!("  test_cmd: {cmd} (auto-detected)");
     }
 
     if interactive {
-        let updated = run_interactive_wizard(cfg)?;
-        save_workflow_config(&store, &updated)?;
+        cfg = run_interactive_wizard(cfg)?;
+    }
+    // One save for everything, so a refused policy change leaves no setting behind.
+    if interactive || cfg != stored {
+        save_confirmed(&store, &stored, &cfg, confirm::confirm).context(
+            "G.A.R.Y. is initialized, but the workflow preferences were not saved \
+             (set them with `gary config --edit`)",
+        )?;
+    }
+    if interactive {
         println!("  workflow preferences saved (change anytime with `gary config --edit`).");
     }
 

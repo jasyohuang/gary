@@ -27,7 +27,7 @@ Follow this specification literally. Do **not** guess tool names, invent paramet
 ## 2. Exact MCP Tool Contract (Mastermind)
 
 The `gary` MCP server exposes **exactly 7 tools total**: 5 Mastermind-accessible (`register_session`, `query_graph`, `sync_state`, `plan_tasks`, `submit_or_review`) and 2 Worker-only (`claim_task`, `log_checkpoint`).
-**Do NOT invent or call non-existent tools** such as `list_tasks`, `get_task`, `delete_task`, `unlock_module`, `merge_task`, `rethink_task`, or `update_config`. To release a lock, use `sync_state(release_locks=[...])`.
+**Do NOT invent or call non-existent tools** such as `list_tasks`, `get_task`, `delete_task`, `unlock_module`, `merge_task`, `rethink_task`, or `update_config`. To release a lock, use `sync_state(release_locks=[...])`, not `gary unlock`: that command is for the user and needs a person to confirm it in a terminal.
 
 | Tool | Exact Arguments | Purpose & Constraints |
 | :--- | :--- | :--- |
@@ -129,7 +129,7 @@ The `gary` MCP server exposes **exactly 7 tools total**: 5 Mastermind-accessible
    - **Feature scope & constraints:** Exact desired behavior, non-goals, and acceptance checks (plus language/stack only if greenfield).
    - **Worker distribution:** Which LLM coder tools/models they plan to use (so you can assign `complexity` / `recommended_model` tiers to save tokens!) and `max_parallel_workers`.
    - **Validation cadence:** Confirm **human-triggered mode (DEFAULT)** vs. background **`gary watch` listener**.
-   - **Merge preference:** Human merges via `gary tui` Gate (`tui_gate`, default) or Mastermind approves & merges (`mastermind_approve`). If the user's choice differs from `workflow_config.merge_policy`, only the user can change it (by running `gary config`); until then the current policy applies.
+   - **Merge preference:** Human merges via `gary tui` Gate (`tui_gate`, default) or Mastermind approves & merges (`mastermind_approve`). If the user's choice differs from `workflow_config.merge_policy`, only the user can change it (by running `gary config` in a terminal, or in the G.A.R.Y. Desktop App settings); until then the current policy applies.
 4. Once dispatch mode is confirmed and gaps are clear, proceed directly to Phase 2 without redundant questions.
 
 ### Phase 2: Token-Lean CodeGraph Partitioning (Before Planning)

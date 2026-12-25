@@ -53,6 +53,8 @@ Initialize G.A.R.Y. state (`state.db`), install the git pre-commit lock hook, bu
 
 **Interactive detection:** `interactive = args.interactive || (stdin.is_terminal() && !args.yes)`. When neither `--local` nor `--global` is passed and `interactive` is `true`, `gary init` prompts `[1] Global app data` vs `[2] Local ./.gary/`.
 
+**Merge policy:** Choosing `mastermind_approve` in the wizard asks for [confirmation by a person](#confirmation-by-a-person), including with `--interactive` and piped input. If it is not confirmed, `gary init` exits `1` and saves none of the workflow preferences, including the auto-detected test command. The state directory, hook, and index it already created stay in place.
+
 ---
 
 ### `gary index`
@@ -134,7 +136,7 @@ Freeze a stalled task attempt: capture the worktree diff and last failed `error_
 
 ### `gary unlock`
 
-Release the active `mastermind` locks on one exact path, both shared locks and locks tied to a task, so the pre-commit hook stops blocking it. Prints each released lock with its task (or `shared`) and reason.
+Release the active `mastermind` locks on one exact path, both shared locks and locks tied to a task, so the pre-commit hook stops blocking it. Lists the locks and asks for [confirmation by a person](#confirmation-by-a-person) first, then prints each released lock with its task (or `shared`) and reason.
 
 ```text
 gary unlock <PATH>
@@ -146,7 +148,8 @@ gary unlock <PATH>
 
 - **Exact match only:** Locks on parent or child paths stay in place, and a remaining lock on a parent folder still blocks commits under it.
 - **Human locks are refused:** If a `human` lock is active on the path, nothing is released (including `mastermind` locks on the same path). Remove it in `gary tui` (`[3] Radar`, select the path, press `l`) or with **Unlock** in the Desktop App's Radar view.
-- **Errors:** Exits `1` when the path has a `human` lock or no active `mastermind` lock. Expired locks do not count as active.
+- **Only what you confirmed:** If the locks on the path change while the question is open, nothing is released. Run the command again to see the current locks.
+- **Errors:** Exits `1` when the path has a `human` lock or no active `mastermind` lock (checked before asking), or when the release is not confirmed. Expired locks do not count as active.
 
 ---
 
@@ -159,11 +162,24 @@ View or edit project workflow preferences (`workflow_config` in `state.db` `meta
 | `--json` | `bool` | `false` | Output current `WorkflowConfig` as pretty-printed JSON. |
 | `--edit` | `bool` | `false` | Run the 6-question interactive workflow wizard (`run_interactive_wizard`). |
 | `--review-mode <MODE>` | `Option<String>` | `human_triggered` | `"human_triggered"` or `"auto_watch"`. |
-| `--merge-policy <POLICY>` | `Option<String>` | `tui_gate` | `"tui_gate"` or `"mastermind_approve"`. |
+| `--merge-policy <POLICY>` | `Option<String>` | `tui_gate` | `"tui_gate"` or `"mastermind_approve"` (switching to it asks for confirmation). |
 | `--max-workers <N>` | `Option<usize>` | `2` | Max parallel worker sessions; clamped to `>= 1` (`1` = strictly serial). |
 | `--llms <LIST>` | `Option<Vec<String>>` | `[]` (`(any)`) | Comma-separated preferred LLM coder CLIs/models (e.g., `"Claude Code,Codex,OpenCode"`). |
 | `--test-cmd <CMD>` | `Option<String>` | `""` (`(none)`) | Default verification command workers should run inside their worktree. |
 | `--notes <TEXT>` | `Option<String>` | `""` | Extra project rules/notes injected into Starter Prompts and `sync_state()`. |
+
+- **Switching to `mastermind_approve`** with `--merge-policy` or `--edit` asks for [confirmation by a person](#confirmation-by-a-person). If it is not confirmed, the command exits `1` and saves nothing, including other flags given with it. Switching to `tui_gate`, or setting the value it already has, does not ask.
+- **Concurrent changes:** If the settings are changed elsewhere while the command is running, it exits `1` and saves nothing.
+
+---
+
+### Confirmation by a Person
+
+`gary unlock`, and `gary config` or `gary init` when they switch `merge_policy` to `mastermind_approve`, show what will change and continue only if you type `yes`. Any other answer, including `y` or just Enter, cancels.
+
+Both stdin and stdout must be a terminal. Otherwise, for example in a script, in CI, or from an agent's shell, the command fails with exit code `1` without making the change. No flag or environment variable skips the question. You can also change the merge policy in the Desktop App settings.
+
+This is a guardrail, not a security boundary: an agent that can drive a terminal or edit the database can still get around it.
 
 ---
 
