@@ -216,8 +216,8 @@ fn active_mastermind_locks(
     if locks.iter().any(|l| l.locked_by == "human") {
         bail!(
             "{path} has a human lock, so nothing was released. Only a person can remove it: \
-             in `gary tui`, open [3 Radar], select {path} and press `l`; \
-             or in the G.A.R.Y. Desktop App, open Radar and click Unlock on {path}"
+             in `gary tui`, open 3 Files, select {path} and press `l`; \
+             or in the G.A.R.Y. Desktop App, open Files and click Unlock on {path}"
         );
     }
     if locks.is_empty() {

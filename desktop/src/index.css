@@ -2425,11 +2425,11 @@ button.gary-touch-chip:focus-visible {
 }
 
 .gary-radar-col--num {
-  width: 72px;
+  width: 74px;
 }
 
 .gary-radar-col--tasks {
-  width: 92px;
+  width: 74px;
 }
 
 .gary-radar-col--lock {
@@ -2450,6 +2450,7 @@ button.gary-touch-chip:focus-visible {
 }
 
 .gary-radar-table th {
+  white-space: nowrap;
   position: sticky;
   top: 0;
   background: var(--gary-bg-elevated);

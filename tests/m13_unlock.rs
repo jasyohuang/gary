@@ -170,7 +170,7 @@ fn human_lock_is_refused_and_message_says_where_to_remove_it() {
     assert_eq!(out.status.code(), Some(1), "stderr={}", stderr(&out));
     let err = stderr(&out);
     assert!(err.starts_with("error: "), "stderr={err}");
-    for needle in ["src/api", "human lock", "gary tui", "Radar", "`l`", "Desktop"] {
+    for needle in ["src/api", "human lock", "gary tui", "Files", "`l`", "Desktop"] {
         assert!(err.contains(needle), "missing {needle:?} in stderr={err}");
     }
     assert_eq!(fx.active_paths(), ["src/api"]);

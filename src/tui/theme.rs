@@ -411,11 +411,6 @@ pub fn task_stage_style(stage: TaskStage, cfg: &TuiConfig) -> Style {
     }
 }
 
-/// Plain words for a wave's stored mode.
-pub fn wave_mode_label(mode: &str) -> &'static str {
-    if mode == "parallel" { "side by side" } else { "one at a time" }
-}
-
 /// Measure display cell width using Ratatui's own width calculation.
 pub fn cell_width(s: &str) -> usize {
     Line::from(s).width()

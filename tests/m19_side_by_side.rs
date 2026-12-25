@@ -129,7 +129,7 @@ fn a_wave_names_the_tasks_that_share_files() {
 
     // T003 is still independent, so the wave stays parallel. Two sharing tasks alone are not.
     assert_eq!(waves[0].mode, "parallel");
-    let sharing: Vec<_> = all.into_iter().filter(|t| t.task_id < "T003".to_string()).collect();
+    let sharing: Vec<_> = all.into_iter().filter(|t| t.task_id.as_str() < "T003").collect();
     assert_eq!(brief::compute_execution_waves(&sharing, 4)[0].mode, "serial");
 }
 

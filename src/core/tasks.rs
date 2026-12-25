@@ -1099,7 +1099,7 @@ pub fn approve(
         if policy != "mastermind_approve" {
             bail!(
                 "merge_policy is '{policy}', so a human must approve task '{task_id}': \
-                 ask the user to approve it in the Gate (`gary tui` Gate or the G.A.R.Y. Desktop App)"
+                 ask the user to approve it in the Review view of `gary tui` or the G.A.R.Y. Desktop App"
             );
         }
     }

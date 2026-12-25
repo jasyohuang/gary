@@ -120,7 +120,6 @@ fn render_session_list(
     }
 
     let inner_w = area.width.saturating_sub(4) as usize;
-    let tasks = &app.snapshot.tasks;
     let items: Vec<ListItem> = sessions
         .iter()
         .map(|s| {
@@ -137,9 +136,7 @@ fn render_session_list(
             };
             // A submitted task isn't finished until someone merges it.
             let last_done = s.last_completed_task_id.as_deref();
-            let in_review = last_done.is_some_and(|id| {
-                tasks.iter().any(|t| t.task_id == id && t.status == "review")
-            });
+            let in_review = app.awaits_review(s);
             let status_txt = if is_done_worker {
                 if in_review { "SUBMITTED" } else { "DONE" }.to_string()
             } else {

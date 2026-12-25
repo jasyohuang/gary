@@ -585,7 +585,7 @@ fn compute_coupling(conn: &Connection, target_files: &BTreeSet<String>) -> anyho
     })
 }
 
-/// Per-file coupling summary table for the Radar view.
+/// Per-file coupling summary table for the Files view.
 pub fn module_coupling_table(conn: &Connection) -> anyhow::Result<Vec<ModuleCouplingRow>> {
     let mut files = Vec::new();
     {

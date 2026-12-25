@@ -607,6 +607,29 @@ impl AppState {
             .unwrap_or(TaskStage::Waiting)
     }
 
+    /// Whether the last task this agent handed in still waits for someone to merge it.
+    pub fn awaits_review(&self, session: &SessionRecord) -> bool {
+        session.last_completed_task_id.as_deref().is_some_and(|id| {
+            self.snapshot.tasks.iter().any(|t| t.task_id == id && t.status == "review")
+        })
+    }
+
+    /// Whether `task` can run next to every other task in its wave.
+    pub fn runs_side_by_side(&self, task: &TaskRecord) -> bool {
+        let wave = self.snapshot.task_wave.get(&task.task_id).copied().unwrap_or(1);
+        self.snapshot
+            .waves
+            .iter()
+            .find(|w| w.wave_number == wave)
+            .is_some_and(|w| {
+                w.mode == "parallel"
+                    && !w
+                        .overlaps
+                        .iter()
+                        .any(|o| o.task_a == task.task_id || o.task_b == task.task_id)
+            })
+    }
+
     /// Board items ordered by what needs a person first: Review, Stuck, Working, Ready, Waiting, Done.
     pub fn ordered_board_tasks(&self) -> Vec<&TaskRecord> {
         let q = self.filter_text.trim().to_ascii_lowercase();

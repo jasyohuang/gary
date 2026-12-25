@@ -98,8 +98,7 @@ Read `docs/BLUEPRINT.md` first — it contains our approved product scope, tech 
 
 Please:
 1. Register as `mastermind` (`register_session`) and run `sync_state()`.
-2. **Call `query_graph(target="overview")` first** if working inside an existing codebase, and read the saved blueprint file if present.
-   - In Brownfield Mode, anchor **Shared Interfaces & Contracts (Lock Candidates)** directly in real high-`fan_in` files from `query_graph(target="overview")`.
+2. Call `query_graph(target="overview")` if this is an existing codebase.
 3. Ask whether I want **Individual Starter Prompts** (to run across separate LLM terminals) or **Direct Sub-threads / Subagents** (plus `max_parallel_workers` / review cadence if not set).
 4. Lock shared interfaces and plan topological Execution Waves via `plan_tasks`.
 ```

@@ -621,8 +621,8 @@ export function GraphExplorer({
 
       <div className="gary-graph-explorer__footer">
         <div className="gary-graph-legend">
-          <span className="gary-legend-item gary-legend-item--caller">Callers</span>
-          <span className="gary-legend-item gary-legend-item--callee">Callees</span>
+          <span className="gary-legend-item gary-legend-item--caller">Uses this</span>
+          <span className="gary-legend-item gary-legend-item--callee">Used by this</span>
           <span className="gary-legend-item gary-legend-item--import">
             Imports / Imported By
           </span>
@@ -642,7 +642,7 @@ export function GraphExplorer({
             <span className="gary-muted">Click node to recenter</span>
           </div>
         ) : (
-          <span className="gary-muted">Click any node in the graph to recenter</span>
+          <span className="gary-muted">Click a box to see its connections</span>
         )}
       </div>
     </div>

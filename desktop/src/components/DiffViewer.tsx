@@ -335,7 +335,7 @@ export function DiffViewer({
           diff.raw_diff ? (
             <pre className="gary-code-block gary-raw-diff">{diff.raw_diff}</pre>
           ) : (
-            <div className="gary-empty-state">No file changes in this diff payload.</div>
+            <div className="gary-empty-state">This task has no code changes.</div>
           )
         ) : (
           diff.files.map((file: DiffFileDto) => {

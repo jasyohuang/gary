@@ -222,7 +222,7 @@ pub fn render_watchtower(frame: &mut Frame, area: Rect, app: &AppState) {
                     .to_string()
             };
             let status_word = if is_done_worker {
-                "DONE".to_string()
+                if app.awaits_review(w) { "SUBMITTED" } else { "DONE" }.to_string()
             } else {
                 w.status.to_uppercase()
             };

@@ -161,7 +161,7 @@ gary unlock <PATH>
 | `<PATH>` | `String` | **Required** | Locked file or folder, relative to the repository root, as listed by `gary ask locks`. A leading `./`, a trailing `/`, and `\` separators are normalized. |
 
 - **Exact match only:** Locks on parent or child paths stay in place, and a remaining lock on a parent folder still blocks commits under it.
-- **Human locks are refused:** If a `human` lock is active on the path, nothing is released (including `mastermind` locks on the same path). Remove it in `gary tui` (`[3] Radar`, select the path, press `l`) or with **Unlock** in the Desktop App's Radar view.
+- **Human locks are refused:** If a `human` lock is active on the path, nothing is released (including `mastermind` locks on the same path). Remove it in `gary tui` (`3 Files`, select the path, press `l`) or with **Unlock** in the Desktop App's Files view.
 - **Only what you confirmed:** If the locks on the path change while the question is open, nothing is released. Run the command again to see the current locks.
 - **Errors:** Exits `1` when the path has a `human` lock or no active `mastermind` lock (checked before asking), or when the release is not confirmed. Expired locks do not count as active.
 

@@ -198,7 +198,7 @@ export function ReviewView({
               onClick={() => void loadDiffForTask(selectedTask.task_id)}
               disabled={diffLoading}
             >
-              {diffLoading ? "Refreshing..." : "Refresh Diff"}
+              {diffLoading ? "Refreshing..." : "Refresh"}
             </button>
             <button
               type="button"

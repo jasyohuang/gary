@@ -6,7 +6,7 @@ use ratatui::widgets::{
     List, ListItem, ListState, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap,
 };
 
-use crate::core::brief::{self, TaskRecord};
+use crate::core::brief::{self, TaskRecord, TaskStage};
 use crate::tui::app::{AppState, split_main_layout};
 use crate::tui::theme;
 
@@ -40,12 +40,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
                     let stage = app.task_stage(t);
                     let sec = stage.label();
                     let wave_num = app.snapshot.task_wave.get(&t.task_id).copied().unwrap_or(1);
-                    let is_parallel = app
-                        .snapshot
-                        .waves
-                        .iter()
-                        .find(|w| w.wave_number == wave_num)
-                        .is_some_and(|w| w.mode == "parallel");
+                    let is_parallel = app.runs_side_by_side(t);
                     let wave_badge = if is_parallel {
                         format!("W{wave_num}{} ", g.par)
                     } else {
@@ -97,12 +92,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
         let mut lines = Vec::new();
         if let Some(t) = tasks.get(app.selected_board) {
             let wave_num = app.snapshot.task_wave.get(&t.task_id).copied().unwrap_or(1);
-            let mode_str = app
-                .snapshot
-                .waves
-                .iter()
-                .find(|w| w.wave_number == wave_num)
-                .map_or("one at a time", |w| theme::wave_mode_label(&w.mode));
+            let mode_str = if app.runs_side_by_side(t) { "side by side" } else { "one at a time" };
             lines.push(Line::from(vec![
                 Span::styled(
                     format!("{} ", t.task_id),
@@ -151,7 +141,11 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
                     Span::raw(t.modules.join(", ")),
                 ]));
             }
-            if let Some(sp) = app.snapshot.starter_prompts.get(&t.task_id) {
+            let startable = matches!(
+                app.task_stage(t),
+                TaskStage::Ready | TaskStage::Waiting | TaskStage::Stuck
+            );
+            if startable && let Some(sp) = app.snapshot.starter_prompts.get(&t.task_id) {
                 lines.push(Line::from(""));
                 lines.push(Line::from(vec![
                     Span::styled(

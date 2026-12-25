@@ -244,7 +244,7 @@ pub fn run_interactive_wizard(mut cfg: WorkflowConfig) -> anyhow::Result<Workflo
         "1"
     };
     println!("4. Who should merge approved branches into main?");
-    println!("   [1] Human merges via `gary tui` Gate (`M`) (default)");
+    println!("   [1] Human merges via `gary tui` Review (`M`) (default)");
     println!("   [2] Mastermind approves & merges via MCP");
     let merge_ans = prompt_line(&format!("   Choice [{merge_default}]: "))?;
     match merge_ans.as_str() {
