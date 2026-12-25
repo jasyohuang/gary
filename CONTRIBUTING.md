@@ -110,6 +110,15 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
+Desktop frontend (from `desktop/`, after `npm ci`) and release script tests:
+
+```sh
+npm test                                      # desktop/src/**/*.test.ts(x), against a fake Tauri backend
+python3 -m unittest discover -s scripts/tests # run from the repository root
+```
+
+`desktop/src-tauri/tests/updater.rs` drives the self-updater against a local release server. Tests marked `it.fails` describe known bugs: when you fix one, change it to `it`.
+
 Run a single integration test file (for example, skill/install verification):
 
 ```sh

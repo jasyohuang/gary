@@ -325,7 +325,7 @@ export function App() {
         }
         if (updateModalOpen) {
           event.preventDefault();
-          setUpdateModalOpen(false);
+          if (!installingUpdate) setUpdateModalOpen(false);
           return;
         }
         if (error && !isEditableElement(event.target)) {
@@ -364,6 +364,7 @@ export function App() {
     commandPaletteOpen,
     settingsOpen,
     updateModalOpen,
+    installingUpdate,
     error,
     toastMessage,
     clearError,
