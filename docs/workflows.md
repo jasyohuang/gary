@@ -115,6 +115,8 @@ How `gary watch` works:
 
 Pair `auto_watch` with `--merge-policy mastermind_approve` (`gary config --merge-policy mastermind_approve`) when you want Mastermind to both validate and merge approved branches via `submit_or_review(action="approve")` (or fall back to rejecting conflicting branches so a worker rebases inside its worktree).
 
+Run that command yourself in a terminal: it asks you to type `yes`, and fails when an agent or script runs it without a terminal. This is a guardrail, not a security boundary: an agent that can drive a terminal or edit the database can still get around it.
+
 ---
 
 ## 4. Cross-Model Handoffs (`gary rethink` & Forensic Ledger)

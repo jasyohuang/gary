@@ -19,6 +19,7 @@ import { SettingsModal } from "./components/SettingsModal";
 import { Sidebar, type DesktopTab } from "./components/Sidebar";
 import { TakeoverModal } from "./components/TakeoverModal";
 import { UpdateModal } from "./components/UpdateModal";
+import { UpdatePill } from "./components/UpdatePill";
 import { useGary } from "./hooks/useGary";
 import type { DesktopSnapshot, StoreMode } from "./types/gary";
 
@@ -344,6 +345,11 @@ export function App() {
 
   const toggleTheme = useCallback(() => {
     setTheme((prev) => (prev === "dark" ? "light" : "dark"));
+  }, []);
+
+  const openUpdateModal = useCallback(() => {
+    setUpdateInitialError(null);
+    setUpdateModalOpen(true);
   }, []);
 
   const openCommandPalette = useCallback(() => {
@@ -776,6 +782,7 @@ export function App() {
                 ? "Connecting to workspace telemetry and CodeGraph…"
                 : "No workspace snapshot loaded yet."}
             </p>
+            <UpdatePill updateInfo={updateInfo} onOpenUpdate={openUpdateModal} />
             {!loading ? (
               <div className="gary-boot-actions">
                 <button
@@ -881,10 +888,7 @@ export function App() {
               onOpenSettings={() => setSettingsOpen(true)}
               onOpenRadar={() => setActiveTab("radar")}
               updateInfo={updateInfo}
-              onOpenUpdate={() => {
-                setUpdateInitialError(null);
-                setUpdateModalOpen(true);
-              }}
+              onOpenUpdate={openUpdateModal}
             />
 
             {snapshot.pending_takeover ? (
@@ -1093,25 +1097,6 @@ export function App() {
             onClose={() => setSettingsOpen(false)}
           />
 
-          <UpdateModal
-            open={updateModalOpen}
-            updateInfo={updateInfo}
-            checking={checkingUpdate}
-            updatingCli={updatingCli}
-            installingUpdate={installingUpdate}
-            updateProgress={updateProgress}
-            initialError={updateInitialError}
-            onCheckAgain={() => checkForUpdates({ silent: false })}
-            onOpenUrl={openExternalUrl}
-            onUpdateCli={updateGaryCli}
-            onInstallUpdate={installDesktopUpdate}
-            onNotify={notify}
-            onClose={() => {
-              setUpdateModalOpen(false);
-              setUpdateInitialError(null);
-            }}
-          />
-
           <TakeoverModal
             open={takeoverModalOpen}
             request={snapshot.pending_takeover}
@@ -1200,6 +1185,27 @@ export function App() {
           ) : null}
         </div>
       )}
+
+      {/* Outside the snapshot branch so updates stay reachable when loading fails.
+          Stays mounted while closed, but holds release details only while open. */}
+      <UpdateModal
+        open={updateModalOpen}
+        updateInfo={updateModalOpen ? updateInfo : null}
+        checking={checkingUpdate}
+        updatingCli={updatingCli}
+        installingUpdate={installingUpdate}
+        updateProgress={updateProgress}
+        initialError={updateInitialError}
+        onCheckAgain={() => checkForUpdates({ silent: false })}
+        onOpenUrl={openExternalUrl}
+        onUpdateCli={updateGaryCli}
+        onInstallUpdate={installDesktopUpdate}
+        onNotify={notify}
+        onClose={() => {
+          setUpdateModalOpen(false);
+          setUpdateInitialError(null);
+        }}
+      />
 
       {toastMessage ? (
         <div className="gary-success-toast" role="status" aria-live="polite">

@@ -204,7 +204,7 @@ In an interactive terminal (or with `--interactive`), `gary init` runs the 6-que
    - `[2] auto_watch` — Mastermind runs `gary watch` in the background to wake automatically on worker submissions, failures, or orphans.
 4. **Merge policy (`merge_policy`)**:
    - `[1] tui_gate` *(default)* — You inspect diffs and press `M` in `gary tui` Gate to merge.
-   - `[2] mastermind_approve` — Mastermind verifies and merges branches via MCP `submit_or_review(action="approve")`.
+   - `[2] mastermind_approve` — Mastermind verifies and merges branches via MCP `submit_or_review(action="approve")`. The wizard asks you to type `yes` in a terminal before it saves this choice; otherwise it saves none of your answers.
 5. **Default test command** (optional, e.g., `cargo test` or `pytest`) — included in generated worker Starter Prompts.
 6. **Project rules / notes** (optional) — extra conventions surfaced to Mastermind and Workers.
 
@@ -228,6 +228,8 @@ gary config --llms "Claude Code,Codex,Antigravity"
 gary config --test-cmd "cargo test"
 gary config --notes "Keep public API backwards-compatible"
 ```
+
+Switching to `mastermind_approve` needs a person to type `yes` in a terminal, so it fails in scripts and agent shells. You can also change it in the Desktop App settings. This is a guardrail, not a security boundary: an agent that can drive a terminal or edit the database can still get around it. See [Confirmation by a Person](cli-reference.md#confirmation-by-a-person).
 
 ---
 

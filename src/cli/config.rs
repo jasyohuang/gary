@@ -2,8 +2,12 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
+use anyhow::Context;
 use clap::Args;
+use rusqlite::{Transaction, TransactionBehavior};
+use serde_json::Value;
 
+use crate::cli::confirm::{self, Request, quoted};
 use crate::core::config::{self, WorkflowConfig};
 use crate::store::Store;
 
@@ -21,7 +25,7 @@ pub struct ConfigArgs {
     #[arg(long)]
     pub review_mode: Option<String>,
 
-    /// Merge policy: "tui_gate" (default) or "mastermind_approve"
+    /// Merge policy: "tui_gate" (default) or "mastermind_approve" (a person must confirm in a terminal)
     #[arg(long)]
     pub merge_policy: Option<String>,
 
@@ -54,7 +58,8 @@ pub fn run(repo: &Path, args: ConfigArgs) -> ExitCode {
 
 fn run_inner(repo: &Path, args: ConfigArgs) -> anyhow::Result<()> {
     let store = Store::open(repo)?;
-    let mut cfg = config::load_workflow_config(&store.conn);
+    let stored = config::load_workflow_config(&store.conn);
+    let mut cfg = stored.clone();
     let mut mutated = false;
 
     if let Some(rm) = args.review_mode {
@@ -100,7 +105,7 @@ fn run_inner(repo: &Path, args: ConfigArgs) -> anyhow::Result<()> {
     }
 
     if mutated {
-        config::save_workflow_config(&store, &cfg)?;
+        save_confirmed(&store, &stored, &cfg, confirm::confirm)?;
     }
 
     if args.json {
@@ -132,6 +137,58 @@ fn run_inner(repo: &Path, args: ConfigArgs) -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+/// Save `new` over `stored`, the settings this command started from. A change of `merge_policy`
+/// to `mastermind_approve` is confirmed first. Nothing is saved if that is refused, or if the
+/// settings in the database are no longer `stored`, so an answer never applies to other values.
+pub fn save_confirmed(
+    store: &Store,
+    stored: &WorkflowConfig,
+    new: &WorkflowConfig,
+    confirm: impl FnOnce(&Request) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    if new.merge_policy == "mastermind_approve" && stored.merge_policy != new.merge_policy {
+        confirm(&policy_request(stored, new)?).context("no workflow settings were saved")?;
+    }
+
+    let tx = Transaction::new_unchecked(&store.conn, TransactionBehavior::Immediate)?;
+    anyhow::ensure!(
+        config::load_workflow_config(&tx) == *stored,
+        "the workflow settings were changed elsewhere while this command was running, so no \
+         workflow settings were saved. Run the command again"
+    );
+    config::save_workflow_config(store, new)?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn policy_request(stored: &WorkflowConfig, new: &WorkflowConfig) -> anyhow::Result<Request> {
+    let mut details = "This lets a mastermind agent merge approved branches without a person \
+                       approving each merge.\nWorkflow settings that will change:"
+        .to_string();
+    let (old, new) = (serde_json::to_value(stored)?, serde_json::to_value(new)?);
+    for (key, value) in new.as_object().into_iter().flatten() {
+        if old[key] != *value {
+            details.push_str(&format!("\n  {key}: {} -> {}", shown(&old[key]), shown(value)));
+        }
+    }
+    Ok(Request {
+        action: "changing merge_policy to mastermind_approve".to_string(),
+        details,
+        elsewhere: Some("in the G.A.R.Y. Desktop App settings"),
+    })
+}
+
+fn shown(value: &Value) -> String {
+    match value {
+        Value::String(s) => quoted(s),
+        Value::Array(items) => {
+            let items: Vec<&str> = items.iter().filter_map(Value::as_str).collect();
+            quoted(&items.join(", "))
+        }
+        other => other.to_string(),
+    }
 }
 
 /// Interactive workflow onboarding questionnaire shared by `gary init` and `gary config --edit`.
@@ -224,4 +281,114 @@ pub fn prompt_line(label: &str) -> anyhow::Result<String> {
     let mut line = String::new();
     io::stdin().read_line(&mut line)?;
     Ok(line.trim().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::{ProjectPaths, StoreMode, schema};
+
+    fn open(dir: &Path) -> Store {
+        let paths = ProjectPaths {
+            mode: StoreMode::Local,
+            root: dir.to_path_buf(),
+            repo_hash: String::new(),
+            state_dir: dir.to_path_buf(),
+            db_path: dir.join("state.db"),
+            worktrees_dir: dir.join("worktrees"),
+            logs_dir: dir.join("logs"),
+        };
+        let mut conn = Store::open_secondary_conn(&paths).unwrap();
+        schema::migrate(&mut conn).unwrap();
+        Store { paths, conn }
+    }
+
+    fn with_policy(policy: &str) -> WorkflowConfig {
+        WorkflowConfig { merge_policy: policy.into(), ..Default::default() }
+    }
+
+    fn loaded(store: &Store) -> WorkflowConfig {
+        config::load_workflow_config(&store.conn)
+    }
+
+    #[test]
+    fn loosening_asks_with_every_change_listed_and_saves_only_on_yes() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path());
+        let stored = loaded(&store);
+        let new = WorkflowConfig {
+            max_parallel_workers: 5,
+            project_notes: "a\x1b[2J\nb".into(),
+            ..with_policy("mastermind_approve")
+        };
+
+        let err = save_confirmed(&store, &stored, &new, |_| anyhow::bail!("no")).unwrap_err();
+        assert_eq!(format!("{err:#}"), "no workflow settings were saved: no");
+        assert_eq!(store.get_meta(config::WORKFLOW_CONFIG_META_KEY).unwrap(), None);
+
+        let mut details = String::new();
+        save_confirmed(&store, &stored, &new, |r| {
+            details = r.details.clone();
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(loaded(&store), new);
+        for line in [
+            r#"merge_policy: "tui_gate" -> "mastermind_approve""#,
+            "max_parallel_workers: 2 -> 5",
+            r#"project_notes: "" -> "a\u{1b}[2J\nb""#,
+        ] {
+            assert!(details.contains(line), "missing {line} in {details}");
+        }
+        assert!(!details.contains("review_mode"), "unchanged setting listed: {details}");
+    }
+
+    #[test]
+    fn only_a_change_to_mastermind_approve_asks() {
+        for (from, to, asks) in [
+            ("tui_gate", "mastermind_approve", true),
+            ("something else", "mastermind_approve", true),
+            ("mastermind_approve", "mastermind_approve", false),
+            ("mastermind_approve", "tui_gate", false),
+            ("tui_gate", "tui_gate", false),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = open(dir.path());
+            let (from, to) = (with_policy(from), with_policy(to));
+            config::save_workflow_config(&store, &from).unwrap();
+            let mut asked = false;
+            save_confirmed(&store, &from, &to, |_| {
+                asked = true;
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(asked, asks, "{} -> {}", from.merge_policy, to.merge_policy);
+            assert_eq!(loaded(&store), to);
+        }
+    }
+
+    #[test]
+    fn settings_changed_while_asking_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, other) = (open(dir.path()), open(dir.path()));
+        let stored = loaded(&store);
+        let theirs = WorkflowConfig { test_command: "theirs".into(), ..Default::default() };
+        let err = save_confirmed(&store, &stored, &with_policy("mastermind_approve"), |_| {
+            config::save_workflow_config(&other, &theirs)
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("changed elsewhere"), "{err}");
+        assert_eq!(loaded(&store), theirs);
+    }
+
+    /// Keeping `mastermind_approve` asks nothing, so it must not undo a switch to `tui_gate`.
+    #[test]
+    fn unasked_save_does_not_restore_a_policy_that_was_tightened_meanwhile() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path());
+        config::save_workflow_config(&store, &with_policy("tui_gate")).unwrap();
+        let seen = with_policy("mastermind_approve");
+        save_confirmed(&store, &seen, &seen, |_| panic!("asked")).unwrap_err();
+        assert_eq!(loaded(&store).merge_policy, "tui_gate");
+    }
 }
