@@ -4,6 +4,12 @@ All notable changes to **G.A.R.Y.** (*Get Agents Ready for You*) are documented 
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-25
+
+Major release with a **simpler interface**, a **Grand Map** of your project, and **stronger protection around merges and locks**. It is 2.0 because the views were renamed and rearranged, and some commands and mastermind merges now need a person.
+
+After updating, run `gary setup` once so your AI assistants get the updated skills.
+
 ### Added
 - **Home shows what needs you now.** The Desktop App and `gary tui` open on a list of reviews, stuck tasks and tasks that can start, each with the button or key to act on it.
 - **A first run you can follow.** The Desktop App explains what Gary does, opens a project with the system's folder dialog, and walks an empty project through its first three steps.
