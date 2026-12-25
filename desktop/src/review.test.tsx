@@ -97,26 +97,15 @@ describe("reviewing a task", () => {
     expect(callsTo(command)).toEqual([{ task_id: "T004", [field]: "Use v2" }]);
   });
 
-  it("keeps the task in the queue when the merge fails", async () => {
+  it("says why a merge failed and keeps the task in the queue", async () => {
     const { user } = await openGate({
       approve_task: () => Promise.reject("merge conflict in src/lib.rs"),
     });
     await user.click(screen.getByRole("button", { name: "Approve & Merge" }));
     await user.click(screen.getByRole("button", { name: "Confirm Approve & Merge" }));
-    expect((await screen.findByText("merge conflict in src/lib.rs")).textContent).toBeTruthy();
+    const dialog = within(screen.getByRole("dialog", { name: "Approve & Merge T004" }));
+    expect(await dialog.findByText("merge conflict in src/lib.rs")).toBeTruthy();
     expect(screen.getByText("1 awaiting review")).toBeTruthy();
-  });
-
-  // Known bug: Tauri rejects with a plain string, but GateView only reads
-  // `Error` objects, so the dialog says "Gate action failed." instead.
-  it.fails("explains in the dialog why a merge failed", async () => {
-    const { user } = await openGate({
-      approve_task: () => Promise.reject("merge conflict in src/lib.rs"),
-    });
-    await user.click(screen.getByRole("button", { name: "Approve & Merge" }));
-    await user.click(screen.getByRole("button", { name: "Confirm Approve & Merge" }));
-    await screen.findByText("merge conflict in src/lib.rs");
-    expect(screen.getByRole("dialog").textContent).toContain("merge conflict in src/lib.rs");
   });
 });
 

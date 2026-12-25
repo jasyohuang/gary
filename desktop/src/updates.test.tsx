@@ -110,8 +110,7 @@ describe("one-click desktop update", () => {
     await waitFor(() => expect(callsTo("install_desktop_update")).toHaveLength(2));
   });
 
-  // Known bug: App's global Escape handler skips the "installing" guard.
-  it.fails("keeps the dialog open when Escape is pressed mid-install", async () => {
+  it("keeps the dialog open when Escape is pressed mid-install", async () => {
     const { user, dialog } = await openUpdateDialog({
       install_desktop_update: () => new Promise(() => {}),
     });

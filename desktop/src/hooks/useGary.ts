@@ -401,7 +401,7 @@ export function useGary(): UseGaryResult {
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         setError(message);
-        throw err;
+        throw err instanceof Error ? err : new Error(message);
       }
     },
     [],
