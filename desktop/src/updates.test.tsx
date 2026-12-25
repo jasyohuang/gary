@@ -124,7 +124,7 @@ describe("one-click desktop update", () => {
       get_snapshot: () => Promise.reject("database schema is newer than this app"),
       install_desktop_update: () => new Promise(() => {}),
     });
-    expect(screen.getByText("No workspace snapshot loaded yet.")).toBeTruthy();
+    expect(screen.getByText("Gary couldn't load your project")).toBeTruthy();
     await user.click(dialog.getByRole("button", { name: /^Update & Restart/ }));
     expect(callsTo("install_desktop_update")).toEqual([{ include_cli: true }]);
   });

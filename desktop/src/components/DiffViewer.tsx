@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { plural } from "../lib/tasks";
 import type { DiffFileDto, DiffHunkDto, DiffLineDto, DiffPayloadDto } from "../types/gary";
 
 export interface DiffViewerProps {
@@ -237,7 +238,7 @@ export function DiffViewer({
             </code>
           </div>
           <div className="gary-diff-stats">
-            <span className="gary-stat-pill">{diff.files_changed} files</span>
+            <span className="gary-stat-pill">{plural(diff.files_changed, "file")}</span>
             <span className="gary-stat-pill gary-stat-pill--add">
               +{diff.insertions}
             </span>

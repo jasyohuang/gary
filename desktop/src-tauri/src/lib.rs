@@ -20,6 +20,7 @@ pub fn run() {
             commands::pick_folder,
             commands::get_snapshot,
             commands::get_graph_slice,
+            commands::get_project_map,
             commands::get_task_diff,
             commands::approve_task,
             commands::reject_task,

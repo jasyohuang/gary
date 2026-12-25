@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use gary::core::brief::{AttemptRecord, ExecutionWave, ModuleOverlap, StarterPrompt, TaskRecord};
 use gary::core::config::WorkflowConfig;
 use gary::core::locks::LockRecord;
+use gary::core::map::ProjectMap;
 use gary::core::mastermind::{MastermindDoc, MastermindLogEntry};
 use gary::core::pet::PetState;
 use gary::core::plan::PlanRecord;
@@ -667,6 +668,13 @@ pub struct DesktopSnapshot {
     pub projects: Vec<ProjectEntryDto>,
     pub plans: Vec<PlanDto>,
     pub active_plan_id: Option<String>,
+}
+
+/// The grand map, with the page that draws it.
+#[derive(Debug, Clone, Serialize)]
+pub struct ProjectMapDto {
+    pub page: String,
+    pub map: ProjectMap,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

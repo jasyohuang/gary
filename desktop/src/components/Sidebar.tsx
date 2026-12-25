@@ -2,7 +2,7 @@ import { buildTaskMap, countStages } from "../lib/tasks";
 import type { DesktopSnapshot } from "../types/gary";
 import { AlertIcon } from "./Icons";
 
-export type DesktopTab = "home" | "tasks" | "files" | "review";
+export type DesktopTab = "home" | "tasks" | "files" | "review" | "map";
 
 export interface SidebarProps {
   activeTab: DesktopTab;
@@ -47,6 +47,13 @@ export const NAV_ITEMS: readonly NavItemConfig[] = [
     hotkey: "4",
     description: "Check and merge work",
     keywords: "gate diff merge approve reject rethink",
+  },
+  {
+    id: "map",
+    label: "Map",
+    hotkey: "5",
+    description: "The project in pictures",
+    keywords: "grand blueprint features design overview picture document",
   },
 ];
 

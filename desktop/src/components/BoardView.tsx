@@ -269,6 +269,12 @@ export function BoardView({
     setRethinkOpen(false);
     setRethinkNote("");
     setRethinkError(null);
+    // Opening the details narrows the board, which can push the card out of view.
+    if (selectedTaskId) {
+      document
+        .querySelector(`.gary-task-card[data-task-id="${CSS.escape(selectedTaskId)}"]`)
+        ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
   }, [selectedTaskId]);
 
   const setCardRef = useCallback(
@@ -497,7 +503,7 @@ export function BoardView({
                 {session.model ?? session.client_name}
               </span>
             )}
-            {task.attempts.length > 0 && (
+            {(failedAttempts > 0 || task.attempts.length > 1) && (
               <span
                 className={`gary-attempts-badge ${
                   failedAttempts > 0 ? "gary-attempts-badge--warn" : ""

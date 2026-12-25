@@ -7,6 +7,7 @@ import type {
   DiffPayloadDto,
   GraphSliceDto,
   ProjectEntryDto,
+  ProjectMapDto,
   StarterPromptDto,
   TakeoverRequestDto,
   TaskDto,
@@ -343,6 +344,7 @@ export interface UseGaryResult {
   pickFolder: () => Promise<string | null>;
   getGraphSlice: (target: string, depth?: number) => Promise<GraphSliceDto>;
   getTaskDiff: (taskId: string) => Promise<DiffPayloadDto>;
+  getProjectMap: () => Promise<ProjectMapDto>;
   approveTask: (taskId: string, notes?: string | null) => Promise<TaskDto>;
   rejectTask: (taskId: string, notes: string) => Promise<TaskDto>;
   rethinkTask: (taskId: string, note: string) => Promise<TaskDto>;
@@ -607,6 +609,14 @@ export function useGary(): UseGaryResult {
     },
     [tauriAvailable, runIpc],
   );
+
+  // Rejects without setting `error`: the Map view shows the problem itself.
+  const getProjectMap = useCallback(async (): Promise<ProjectMapDto> => {
+    if (!tauriAvailable) {
+      throw new Error("The map needs the desktop app. In a terminal, run: gary map");
+    }
+    return invoke<ProjectMapDto>("get_project_map");
+  }, [tauriAvailable]);
 
   const getTaskDiff = useCallback(
     async (taskId: string): Promise<DiffPayloadDto> => {
@@ -1037,6 +1047,7 @@ export function useGary(): UseGaryResult {
     pickFolder,
     getGraphSlice,
     getTaskDiff,
+    getProjectMap,
     approveTask,
     rejectTask,
     rethinkTask,

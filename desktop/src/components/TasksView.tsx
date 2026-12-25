@@ -19,6 +19,7 @@ export interface TasksViewProps {
   onInspectTask: (taskId: string, preferredTab?: "tasks" | "review") => void;
   focusedTaskId?: string | null;
   onClearFocusedTask?: () => void;
+  onOpenMap: () => void;
   onNotify?: (message: string) => void;
 }
 
@@ -32,6 +33,7 @@ export function TasksView({
   onInspectTask,
   focusedTaskId,
   onClearFocusedTask,
+  onOpenMap,
   onNotify,
 }: TasksViewProps) {
   const switcher = (
@@ -63,6 +65,7 @@ export function TasksView({
           snapshot={snapshot}
           onFetchStarterPrompt={onFetchStarterPrompt}
           onInspectTask={onInspectTask}
+          onOpenMap={onOpenMap}
           onNotify={onNotify}
         />
       </section>

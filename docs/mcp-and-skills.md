@@ -496,7 +496,7 @@ Every field is optional; omitted/`null` fields preserve previously stored values
 ### 6.0 Brainstorm Skill Contract (`gary-brainstorm`)
 
 #### Hard Prohibitions (All 6)
-1. **NEVER write implementation source code, scaffold application files, or run `git commit`, `git merge`, or `git worktree`.** Only `docs/BLUEPRINT.md` (or a user-specified `docs/BLUEPRINT-<slug>.md`) may be written, and **only** after explicit user approval.
+1. **NEVER write implementation source code, scaffold application files, or run `git commit`, `git merge`, or `git worktree`.** Only `docs/BLUEPRINT.md` (or a user-specified `docs/BLUEPRINT-<slug>.md`) may be written, and **only** after explicit user approval, plus `docs/GRAND_MAP.md` when the user asks for a [grand map](grand-map.md).
 2. **NEVER call G.A.R.Y. mutating MCP tools** (`register_session`, `plan_tasks`, `sync_state`, `claim_task`, `log_checkpoint`, `submit_or_review`). *(Read-only workspace inspection and read-only `query_graph` are allowed on existing repos.)*
 3. **NEVER invent non-existent MCP tools, APIs, libraries, or repository files.**
 4. **NEVER rush straight to a final blueprint after one vague prompt.**

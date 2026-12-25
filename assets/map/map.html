@@ -1,0 +1,639 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Grand map</title>
+<style>
+/* Colors match desktop/src/index.css. */
+:root {
+  color-scheme: light;
+  --bg: #f3f6fb; --surface: #ffffff; --surface-2: #eef2f8;
+  --border: rgba(15, 23, 42, .13); --border-strong: rgba(15, 23, 42, .26);
+  --text: #0f172a; --text-2: #334155; --muted: #566579;
+  --accent: #0f766e; --accent-soft: rgba(13, 148, 136, .11);
+  --working: #047857; --building: #b45309; --planned: #5b6b82;
+  --line: #a9b6c8;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0b1018; --surface: #141d2b; --surface-2: #1a2536;
+  --border: rgba(148, 163, 184, .2); --border-strong: rgba(148, 163, 184, .38);
+  --text: #e6edf7; --text-2: #b6c3d7; --muted: #8b9bb4;
+  --accent: #2dd4bf; --accent-soft: rgba(45, 212, 191, .14);
+  --working: #34d399; --building: #fbbf24; --planned: #94a3b8;
+  --line: #475a75;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 68px; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 16px/1.6 "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+button { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+main { max-width: 1180px; margin: 0 auto; padding: 0 28px 72px; }
+h1, h2, h3, p, ol, ul { margin: 0; padding: 0; }
+ol, ul { list-style: none; }
+h1 { font-size: 34px; line-height: 1.2; letter-spacing: -.02em; text-wrap: balance; }
+h2 { font-size: 24px; line-height: 1.3; letter-spacing: -.01em; }
+h3 { font-size: 16.5px; line-height: 1.35; }
+section { padding-top: 56px; }
+.lede { color: var(--muted); max-width: 66ch; margin: 4px 0 22px; }
+.text p + p { margin-top: 8px; }
+
+nav { position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--border); }
+nav ul { display: flex; gap: 4px; max-width: 1180px; margin: 0 auto; padding: 8px 18px; overflow-x: auto; }
+nav a { display: block; padding: 6px 10px; border-radius: 7px; color: var(--text-2); text-decoration: none; font-weight: 550; font-size: 15px; white-space: nowrap; }
+nav a:hover { background: var(--surface-2); }
+nav a[aria-current] { color: var(--accent); background: var(--accent-soft); }
+
+.summary { font-size: 19px; line-height: 1.6; color: var(--text-2); max-width: 64ch; margin-top: 14px; }
+.steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 26px 0; margin-top: 36px; }
+.steps li { position: relative; padding: 46px 24px 0 0; }
+.steps li::before { content: ""; position: absolute; top: 15px; left: 0; right: 0; height: 2px; background: var(--line); }
+.steps li:last-child::before { right: auto; width: 30px; }
+.steps .n { position: absolute; top: 0; left: 0; width: 32px; height: 32px; border-radius: 50%; background: var(--accent); color: var(--bg); display: grid; place-items: center; font-weight: 700; font-size: 15px; box-shadow: 0 0 0 6px var(--bg); }
+.steps p { color: var(--text-2); font-size: 15px; margin-top: 4px; }
+
+.callout { margin-top: 28px; padding: 16px 18px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface); max-width: 78ch; }
+.callout p { color: var(--text-2); font-size: 15px; }
+.callout ul { margin-top: 8px; padding-left: 18px; list-style: disc; color: var(--text-2); font-size: 15px; }
+.callout summary { cursor: pointer; font-weight: 600; }
+.btn { margin-top: 12px; padding: 7px 14px; border: 1px solid var(--accent); border-radius: 8px; background: var(--accent); color: var(--bg); font-weight: 600; font-size: 15px; cursor: pointer; }
+
+.blueprint { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 22px; align-items: start; }
+.canvas { position: relative; }
+.canvas svg, .features svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.edge { fill: none; stroke: var(--line); stroke-width: 1.75; transition: opacity .15s, stroke .15s; }
+.edge.on { stroke: var(--accent); stroke-width: 2.5; }
+.edge.off { opacity: .22; }
+.part { position: absolute; display: flex; flex-direction: column; width: 196px; height: 98px; padding: 11px 13px; text-align: left; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 10px; cursor: pointer; transition: opacity .15s, border-color .15s; overflow: hidden; }
+.part b { display: block; font-size: 15.5px; line-height: 1.3; font-weight: 650; }
+.part span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--muted); font-size: 13px; line-height: 1.4; margin-top: 4px; }
+.part:hover, .part.near { border-color: var(--accent); }
+.part.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.part.off { opacity: .45; }
+.canvas.list { height: auto !important; }
+.canvas.list svg { display: none; }
+.canvas.list .part { position: static; width: 100%; height: auto; }
+.canvas.list .part + .part { margin-top: 10px; }
+.canvas.list .part span { -webkit-line-clamp: 4; font-size: 14.5px; }
+.detail { position: sticky; top: 72px; padding: 18px 20px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+.detail h3 { font-size: 19px; }
+.detail h4 { margin: 18px 0 4px; font-size: 14px; font-weight: 650; }
+.detail .text, .detail li { color: var(--text-2); font-size: 15px; }
+.detail .text { margin-top: 6px; }
+.detail li + li { margin-top: 5px; }
+.detail code { font-size: 13px; overflow-wrap: anywhere; }
+.link { padding: 0; border: 0; background: none; color: var(--accent); font-weight: 600; cursor: pointer; text-align: left; }
+.link:hover { text-decoration: underline; }
+
+.tally { max-width: 620px; margin-bottom: 26px; }
+.tally .bar { display: flex; gap: 3px; height: 10px; }
+.tally .bar i { border-radius: 3px; background: var(--c); }
+.tally ul { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 8px; font-size: 15px; color: var(--text-2); }
+.status { --c: var(--planned); display: inline-flex; align-items: center; gap: 6px; color: var(--c); font-size: 13.5px; font-weight: 600; white-space: nowrap; }
+.status svg { position: static; width: 13px; height: 13px; flex: none; }
+.working { --c: var(--working); } .building { --c: var(--building); } .planned, .unknown { --c: var(--planned); }
+.features { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 210px; column-gap: 150px; }
+.feature { padding: 13px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; transition: opacity .15s, border-color .15s; }
+.feature + .feature { margin-top: 12px; }
+.feature.on { border-color: var(--accent); }
+.feature.off { opacity: .45; }
+.feature header { display: flex; justify-content: space-between; gap: 14px; align-items: baseline; }
+.feature .text { color: var(--text-2); font-size: 15px; margin-top: 3px; }
+.feature .uses { display: none; margin-top: 8px; color: var(--muted); font-size: 14px; }
+.progress { display: flex; align-items: center; gap: 10px; margin-top: 9px; font-size: 13.5px; color: var(--muted); }
+.progress i { flex: 0 1 160px; height: 6px; border-radius: 3px; background: linear-gradient(to right, var(--c) var(--p), var(--surface-2) var(--p)); }
+.anchors { position: relative; }
+.anchor { position: absolute; left: 0; width: 100%; padding: 8px 12px; text-align: left; background: var(--surface-2); border: 1px solid var(--border-strong); border-radius: 8px; font-size: 14.5px; font-weight: 600; line-height: 1.3; cursor: pointer; transition: opacity .15s; }
+.anchor:hover, .anchor.on { border-color: var(--accent); }
+.anchor.off { opacity: .4; }
+
+.decisions { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); gap: 16px; }
+.decision { display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 18px 20px; }
+.decision .text { color: var(--text-2); font-size: 15px; margin-top: 6px; }
+.decision dl { margin: auto 0 0; padding-top: 14px; display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; font-size: 14.5px; }
+.decision dt { font-weight: 600; color: var(--muted); }
+.decision dd { margin: 0; color: var(--text-2); }
+.empty { color: var(--muted); max-width: 66ch; }
+
+@media (max-width: 900px) {
+  .blueprint { grid-template-columns: 1fr; }
+  .detail { position: static; }
+  .features { display: block; }
+  .features > svg, .anchors { display: none; }
+  .feature .uses { display: block; }
+}
+@media (max-width: 640px) {
+  main { padding: 0 16px 48px; }
+  nav ul { padding: 8px 6px; }
+  h1 { font-size: 28px; }
+  .summary { font-size: 17px; }
+  .steps { grid-template-columns: 1fr; gap: 18px; }
+  .steps li { padding: 3px 0 0 48px; }
+  .steps li::before { top: 32px; bottom: -18px; left: 15px; right: auto; width: 2px; height: auto; }
+  .steps li:last-child::before { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } html { scroll-behavior: auto; } }
+@media print { nav, .callout { display: none; } .detail { display: none; } .blueprint { display: block; } }
+</style>
+</head>
+<body>
+<nav aria-label="Map sections"><ul id="nav"></ul></nav>
+<main id="main"></main>
+<script>
+"use strict";
+const DATA = /*GARY_MAP_DATA*/ null;
+
+const NODE_W = 196, NODE_H = 98, GAP_X = 24, GAP_Y = 60;
+const LIST_BELOW = 560; // canvas width under which parts are a plain list
+const STATUS = {
+  working: ["Working", "working"],
+  building: ["Being built", "being built"],
+  planned: ["Planned", "planned"],
+  unknown: ["Not stated", "not stated"],
+};
+let map = null;
+let selected = null; // index of the selected part
+
+/** Create an element. Text is always set as text, never parsed as HTML. */
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key === "class") node.className = value;
+    else if (key === "on") for (const [type, fn] of Object.entries(value)) node.addEventListener(type, fn);
+    else if (key === "style") for (const [name, v] of Object.entries(value)) node.style.setProperty(name, v);
+    else node.setAttribute(key, value);
+  }
+  node.append(...children.filter((c) => c != null));
+  return node;
+}
+function svg(tag, attrs = {}, ...children) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+  node.append(...children);
+  return node;
+}
+const prose = (text) => el("div", { class: "text" }, ...text.split("\n\n").filter(Boolean).map((p) => el("p", {}, p)));
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const embedded = () => window.parent !== window;
+
+function statusMark(status) {
+  // The shape differs as well as the color: full, half, empty.
+  const icon = svg("svg", { viewBox: "0 0 14 14", "aria-hidden": "true" },
+    svg("circle", { cx: 7, cy: 7, r: 5.5, fill: status === "working" ? "currentColor" : "none", stroke: "currentColor", "stroke-width": 2 }));
+  if (status === "building") icon.append(svg("path", { d: "M7 1.5a5.5 5.5 0 0 1 0 11z", fill: "currentColor" }));
+  return icon;
+}
+
+// ---------------------------------------------------------------- blueprint
+
+/**
+ * Arrange parts in rows so that arrows point down, from a part to what it
+ * relies on. Returns positions for the parts and the points of each arrow.
+ */
+function layout(count, links, width) {
+  // Arrows that pass a row need room too, so use fewer columns until it fits.
+  let columns = Math.max(1, Math.floor(width / (NODE_W + GAP_X)));
+  let plan = arrange(count, links, width, columns);
+  while (plan.width > width && columns > 1) plan = arrange(count, links, width, --columns);
+  return plan;
+}
+
+function arrange(count, links, width, columns) {
+  // Links that would close a loop are laid out reversed.
+  const out = Array.from({ length: count }, () => []);
+  links.forEach((l) => out[l.from].push(l));
+  const state = new Array(count).fill(0);
+  const flipped = new Set();
+  const visit = (n) => {
+    state[n] = 1;
+    for (const l of out[n]) {
+      if (state[l.to] === 1) flipped.add(l);
+      else if (state[l.to] === 0) visit(l.to);
+    }
+    state[n] = 2;
+  };
+  const incoming = new Array(count).fill(0);
+  links.forEach((l) => incoming[l.to]++);
+  [...Array(count).keys()].sort((a, b) => incoming[a] - incoming[b]).forEach((n) => state[n] || visit(n));
+  const down = links.map((l) => (flipped.has(l) ? { a: l.to, b: l.from, up: true } : { a: l.from, b: l.to, up: false }));
+
+  // Rows, from the top. A full row pushes later parts down.
+  const linked = new Set(down.flatMap((l) => [l.a, l.b]));
+  const waiting = new Array(count).fill(0);
+  down.forEach((l) => waiting[l.b]++);
+  const row = new Array(count).fill(0);
+  const used = [];
+  const queue = [...Array(count).keys()].filter((n) => !waiting[n] && linked.has(n));
+  while (queue.length) {
+    const n = queue.shift();
+    while ((used[row[n]] || 0) >= columns) row[n]++;
+    used[row[n]] = (used[row[n]] || 0) + 1;
+    for (const l of down) {
+      if (l.a !== n) continue;
+      row[l.b] = Math.max(row[l.b], row[n] + 1);
+      if (--waiting[l.b] === 0) queue.push(l.b);
+    }
+  }
+  // Parts without connections go at the end.
+  let last = used.length;
+  let placed = 0;
+  for (let n = 0; n < count; n++) if (!linked.has(n)) row[n] = last + Math.floor(placed++ / columns);
+
+  // Arrows that skip rows get a bend point in each row they pass.
+  const rows = [];
+  const put = (item, r) => ((rows[r] = rows[r] || []).push(item), item);
+  const nodes = [...Array(count).keys()].map((n) => put({ w: NODE_W, near: [] }, row[n]));
+  const chains = down.map((l) => {
+    const chain = [nodes[l.a]];
+    for (let r = row[l.a] + 1; r < row[l.b]; r++) chain.push(put({ w: 0, near: [] }, r));
+    chain.push(nodes[l.b]);
+    for (let i = 1; i < chain.length; i++) {
+      chain[i].near.push(chain[i - 1]);
+      chain[i - 1].near.push(chain[i]);
+    }
+    return chain;
+  });
+
+  // Order each row, then nudge items toward what they connect to.
+  const mean = (item) => item.near.reduce((s, o) => s + o.x, 0) / item.near.length;
+  const gap = (p, q) => (p.w && q.w ? GAP_X : 14) + (p.w + q.w) / 2;
+  const pushRight = (items, wanted) => items.forEach((item, i) => {
+    item.x = Math.max(wanted[i], i ? items[i - 1].x + gap(items[i - 1], item) : item.w / 2);
+  });
+  const spread = (items, wanted) => {
+    pushRight(items, wanted);
+    const shift = items.reduce((s, item, i) => s + (wanted[i] - item.x), 0) / items.length;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const next = items[i + 1];
+      items[i].x = Math.min(items[i].x + shift, next ? next.x - gap(items[i], next) : width - items[i].w / 2);
+    }
+    pushRight(items, items.map((item) => item.x));
+  };
+  rows.forEach((items) => {
+    pushRight(items, items.map(() => 0));
+    const shift = (width - items.at(-1).x - items.at(-1).w / 2) / 2;
+    items.forEach((item) => (item.x += shift));
+  });
+  for (let pass = 0; pass < 24; pass++) {
+    for (const items of pass % 2 ? [...rows].reverse() : rows) {
+      const wanted = new Map(items.map((i) => [i, i.near.length ? mean(i) : i.x]));
+      if (pass < 14) items.sort((p, q) => wanted.get(p) - wanted.get(q));
+      spread(items, items.map((i) => wanted.get(i)));
+    }
+  }
+  const all = rows.flat();
+  const left = Math.min(...all.map((i) => i.x - i.w / 2));
+  const right = Math.max(...all.map((i) => i.x + i.w / 2));
+  const center = Math.max(0, (width - (right - left)) / 2) - left;
+  all.forEach((item) => (item.x += center));
+  rows.forEach((items, r) => items.forEach((item) => (item.y = r * (NODE_H + GAP_Y))));
+
+  // Arrows leave and enter a part side by side, in the order they fan out.
+  const ports = new Map();
+  chains.forEach((chain) => {
+    for (const [node, next, side] of [[chain[0], chain[1], "b"], [chain.at(-1), chain.at(-2), "t"]]) {
+      if (!ports.has(node)) ports.set(node, { t: [], b: [] });
+      ports.get(node)[side].push({ chain, x: next.x });
+    }
+  });
+  const portX = (node, side, chain) => {
+    const list = ports.get(node)[side].sort((p, q) => p.x - q.x);
+    const step = Math.min(26, (NODE_W - 40) / list.length);
+    return node.x + (list.findIndex((p) => p.chain === chain) - (list.length - 1) / 2) * step;
+  };
+  const paths = chains.map((chain, i) => {
+    const points = [
+      [portX(chain[0], "b", chain), chain[0].y + NODE_H],
+      ...chain.slice(1, -1).flatMap((b) => [[b.x, b.y], [b.x, b.y + NODE_H]]),
+      [portX(chain.at(-1), "t", chain), chain.at(-1).y],
+    ];
+    if (down[i].up) points.reverse();
+    return points;
+  });
+  return {
+    nodes,
+    paths,
+    height: rows.length * (NODE_H + GAP_Y) - GAP_Y,
+    width: right - left,
+  };
+}
+
+function curve(points) {
+  const n = points.length;
+  // Stop short of the part so the arrowhead does not overlap it.
+  const [ex, ey] = points[n - 1];
+  points = [...points.slice(0, -1), [ex, ey + (points[n - 2][1] < ey ? -7 : 7)]];
+  let d = `M${points[0]}`;
+  for (let i = 1; i < n; i++) {
+    const [x0, y0] = points[i - 1];
+    const [x1, y1] = points[i];
+    const mid = (y0 + y1) / 2;
+    d += x0 === x1 ? `L${x1},${y1}` : `C${x0},${mid} ${x1},${mid} ${x1},${y1}`;
+  }
+  return d;
+}
+
+const arrowHead = () => svg("defs", {}, ...["", "on"].map((kind) =>
+  svg("marker", { id: `tip${kind}`, viewBox: "0 0 10 10", refX: 5, refY: 5, markerWidth: 9, markerHeight: 9, markerUnits: "userSpaceOnUse", orient: "auto-start-reverse" },
+    svg("path", { d: "M0 0L10 5L0 10z", style: `fill:var(--${kind ? "accent" : "line"})` }))));
+
+function drawBlueprint() {
+  const canvas = document.getElementById("canvas");
+  if (!canvas) return;
+  const asList = canvas.clientWidth < LIST_BELOW;
+  canvas.classList.toggle("list", asList);
+  const plan = layout(map.parts.length, map.links, canvas.clientWidth);
+  canvas.style.height = `${plan.height}px`;
+  const lines = svg("svg", { "aria-hidden": "true" }, arrowHead(),
+    ...plan.paths.map((p, i) => svg("path", { class: "edge", d: curve(p), "marker-end": "url(#tip)", "data-link": i })));
+  const parts = map.parts.map((part, i) => {
+    const node = plan.nodes[i];
+    return el("button", {
+      class: "part", type: "button", "data-part": i,
+      style: { left: `${node.x - NODE_W / 2}px`, top: `${node.y}px` },
+      on: { click: () => select(selected === i ? null : i) },
+    }, el("b", {}, part.name), el("span", {}, part.text));
+  });
+  canvas.replaceChildren(lines, ...parts);
+  paintSelection();
+}
+
+function select(i, scroll) {
+  selected = i;
+  drawDetail();
+  paintSelection();
+  // On a phone the details sit below the list, out of sight.
+  if (i !== null && document.getElementById("canvas").classList.contains("list")) {
+    document.getElementById("detail").scrollIntoView({ block: "nearest" });
+    return;
+  }
+  if (scroll) document.getElementById("blueprint").scrollIntoView();
+}
+
+function paintSelection() {
+  const near = new Set();
+  document.querySelectorAll("[data-link]").forEach((edge) => {
+    const link = map.links[edge.dataset.link];
+    const on = selected !== null && (link.from === selected || link.to === selected);
+    if (on) near.add(link.from).add(link.to);
+    edge.classList.toggle("on", on);
+    edge.classList.toggle("off", selected !== null && !on);
+    edge.setAttribute("marker-end", on ? "url(#tipon)" : "url(#tip)");
+    if (on) edge.parentNode.append(edge);
+  });
+  document.querySelectorAll("[data-part]").forEach((node) => {
+    const i = Number(node.dataset.part);
+    node.classList.toggle("on", i === selected);
+    node.classList.toggle("near", i !== selected && near.has(i));
+    node.classList.toggle("off", selected !== null && i !== selected && !near.has(i));
+    node.setAttribute("aria-pressed", String(i === selected));
+  });
+}
+
+function drawDetail() {
+  const box = document.getElementById("detail");
+  if (selected === null) {
+    box.replaceChildren(
+      el("h3", {}, "How to read this"),
+      prose("Each box is one part of the project. An arrow points from a part to another part that it relies on.\n\nPick a box to see what it does, what it connects to and which features need it."));
+    return;
+  }
+  const part = map.parts[selected];
+  const partLink = (i) => el("button", { class: "link", type: "button", on: { click: () => select(i) } }, map.parts[i].name);
+  const group = (title, items) => (items.length ? [el("h4", {}, title), el("ul", {}, ...items)] : []);
+  const why = (l) => (l.reason ? `: ${l.reason}` : "");
+  box.replaceChildren(
+    el("h3", {}, part.name),
+    prose(part.text),
+    ...group("Relies on", map.links.filter((l) => l.from === selected).map((l) => el("li", {}, partLink(l.to), why(l)))),
+    ...group("Needed by", map.links.filter((l) => l.to === selected).map((l) => el("li", {}, partLink(l.from), why(l)))),
+    ...group("Features that use it", map.features.flatMap((f, i) => (f.uses.includes(selected)
+      ? [el("li", {}, el("button", { class: "link", type: "button", on: { click: () => showFeature(i) } }, f.name))] : []))),
+    ...group(`Where the code lives (${plural(part.file_count, "file", "files")})`,
+      part.files.map((f) => el("li", {}, el("code", {}, f)))));
+}
+
+// ----------------------------------------------------------------- features
+
+function showFeature(i) {
+  const card = document.querySelector(`[data-feature="${i}"]`);
+  card.scrollIntoView({ block: "center" });
+  focusFeatures((f) => f === i, () => false);
+}
+
+/** Highlight the features and parts that match, and the lines between them. */
+function focusFeatures(featureOn, partOn) {
+  const parts = new Set();
+  document.querySelectorAll("[data-feature]").forEach((card) => {
+    const i = Number(card.dataset.feature);
+    const on = featureOn && (featureOn(i) || map.features[i].uses.some(partOn));
+    card.classList.toggle("on", Boolean(on));
+    card.classList.toggle("off", Boolean(featureOn) && !on);
+  });
+  document.querySelectorAll("[data-use]").forEach((line) => {
+    const [f, p] = line.dataset.use.split("-").map(Number);
+    const on = featureOn && (featureOn(f) || partOn(p));
+    if (on) parts.add(p);
+    line.classList.toggle("on", Boolean(on));
+    line.classList.toggle("off", Boolean(featureOn) && !on);
+  });
+  document.querySelectorAll("[data-anchor]").forEach((a) => {
+    const on = parts.has(Number(a.dataset.anchor));
+    a.classList.toggle("on", on);
+    a.classList.toggle("off", Boolean(featureOn) && !on);
+  });
+}
+
+function drawFeatureLines() {
+  const box = document.getElementById("features");
+  if (!box || getComputedStyle(box).display === "block") return;
+  const cards = [...box.querySelectorAll("[data-feature]")];
+  const anchors = [...box.querySelectorAll("[data-anchor]")];
+  const top = box.getBoundingClientRect().top;
+  const middle = (node) => { const r = node.getBoundingClientRect(); return r.top + r.height / 2 - top; };
+  const cardY = cards.map(middle);
+
+  // Put each part level with the features that use it, without overlaps.
+  const items = anchors.map((a) => {
+    const users = map.features.flatMap((f, i) => (f.uses.includes(Number(a.dataset.anchor)) ? [cardY[i]] : []));
+    return { a, h: a.offsetHeight, y: users.reduce((s, y) => s + y, 0) / users.length };
+  }).sort((p, q) => p.y - q.y);
+  const height = box.clientHeight;
+  const slack = Math.max(0, height - items.reduce((s, i) => s + i.h, 0));
+  const gap = Math.min(slack / Math.max(1, items.length), 40);
+  let y = 0;
+  for (const i of items) { i.top = Math.max(y, i.y - i.h / 2); y = i.top + i.h + gap; }
+  let limit = height;
+  for (const i of [...items].reverse()) { i.top = Math.max(0, Math.min(i.top, limit - i.h)); limit = i.top - gap; }
+  items.forEach((i) => (i.a.style.top = `${i.top}px`));
+
+  const x0 = cards.length ? cards[0].offsetWidth : 0;
+  const x1 = box.clientWidth - 210;
+  const lines = box.querySelector("svg");
+  lines.replaceChildren(...items.flatMap((item) => {
+    const p = Number(item.a.dataset.anchor);
+    return map.features.flatMap((f, i) => {
+      if (!f.uses.includes(p)) return [];
+      const y1 = item.top + item.h / 2, mid = (x0 + x1) / 2;
+      return [svg("path", { class: "edge", "data-use": `${i}-${p}`, d: `M${x0},${cardY[i]}C${mid},${cardY[i]} ${mid},${y1} ${x1},${y1}` })];
+    });
+  }));
+}
+
+function featureCard(feature, i) {
+  const [label] = STATUS[feature.status];
+  return el("article", {
+    class: `feature ${feature.status}`, "data-feature": i,
+    on: { mouseenter: () => focusFeatures((f) => f === i, () => false), mouseleave: () => focusFeatures(null) },
+  },
+    el("header", {}, el("h3", {}, feature.name), el("span", { class: `status ${feature.status}` }, statusMark(feature.status), label)),
+    prose(feature.text),
+    feature.tasks_total ? el("div", { class: "progress" },
+      el("i", { style: { "--p": `${(100 * feature.tasks_done) / feature.tasks_total}%` } }),
+      `${feature.tasks_done} of ${plural(feature.tasks_total, "task", "tasks")} done`) : null,
+    feature.uses.length ? el("p", { class: "uses" }, `Uses: ${feature.uses.map((p) => map.parts[p].name).join(", ")}`) : null);
+}
+
+function tally() {
+  const counts = Object.keys(STATUS).map((s) => [s, map.features.filter((f) => f.status === s).length]).filter(([, n]) => n);
+  return el("div", { class: "tally" },
+    el("div", { class: "bar", "aria-hidden": "true" }, ...counts.map(([s, n]) => el("i", { class: s, style: { flex: String(n) } }))),
+    el("ul", {}, ...counts.map(([s, n]) => el("li", { class: `status ${s}` }, statusMark(s), `${n} ${STATUS[s][1]}`))));
+}
+
+// --------------------------------------------------------------------- page
+
+function copyButton(label) {
+  return el("button", { class: "btn", type: "button", on: { click: async (event) => {
+    const button = event.currentTarget;
+    if (embedded()) return window.parent.postMessage({ type: "gary-map:copy", text: map.prompt }, "*");
+    let ok = true;
+    try { await navigator.clipboard.writeText(map.prompt); } catch { ok = false; }
+    button.textContent = ok ? "Copied. Paste it to your AI assistant." : "Could not copy. Run: gary map --prompt";
+  } } }, label);
+}
+
+function render() {
+  document.title = `${map.project_name}: grand map`;
+  const sections = [["top", "Overview"], ["blueprint", "Blueprint"], ["feature-map", "Features"], ["design", "Design"]];
+  document.getElementById("nav").replaceChildren(...sections.map(([id, name]) => el("li", {}, el("a", { href: `#${id}` }, name))));
+
+  const overview = el("section", { id: "top" },
+    el("h1", {}, map.project_name),
+    ...map.summary.split("\n\n").filter(Boolean).map((p) => el("p", { class: "summary" }, p)),
+    map.steps.length ? el("ol", { class: "steps", "aria-label": "How it works" }, ...map.steps.map((s, i) =>
+      el("li", {}, el("span", { class: "n", "aria-hidden": "true" }, String(i + 1)), el("h3", {}, s.title), el("p", {}, s.text)))) : null,
+    map.written ? null : el("div", { class: "callout" },
+      el("h3", {}, "This is a rough draft"),
+      el("p", {}, "Gary drew it from the code, so the names are folder names and the design story is thin. Your AI assistant can write the real one in plain words. It saves docs/GRAND_MAP.md, and this page picks it up."),
+      copyButton("Copy the prompt for your AI")),
+    map.written && map.notes.length ? el("details", { class: "callout" },
+      el("summary", {}, `${plural(map.notes.length, "thing", "things")} worth checking`),
+      el("p", {}, "The map and the project disagree here."),
+      el("ul", {}, ...map.notes.map((n) => el("li", {}, n))),
+      copyButton("Copy a prompt to refresh the map")) : null);
+
+  const blueprint = el("section", { id: "blueprint" },
+    el("h2", {}, "Blueprint"),
+    el("p", { class: "lede" }, "The parts of the project and how they lean on each other."),
+    map.parts.length
+      ? el("div", { class: "blueprint" }, el("div", { class: "canvas", id: "canvas" }), el("aside", { class: "detail", id: "detail", "aria-live": "polite" }))
+      : el("p", { class: "empty" }, "No parts yet. Gary has not found any code to draw. Run gary index after adding some."));
+
+  const usedParts = map.parts.map((_, i) => i).filter((i) => map.features.some((f) => f.uses.includes(i)));
+  const features = el("section", { id: "feature-map" },
+    el("h2", {}, "Features"),
+    el("p", { class: "lede" }, "What it can do, how far along each feature is, and which parts make it work."),
+    ...(map.features.length ? [tally(), el("div", { class: "features", id: "features", ...(usedParts.length ? {} : { style: { display: "block" } }) },
+      svg("svg", { "aria-hidden": "true" }),
+      el("div", {}, ...map.features.map(featureCard)),
+      el("div", { class: "anchors" }, ...usedParts.map((i) => el("button", {
+        class: "anchor", type: "button", "data-anchor": i, title: "Show in the blueprint",
+        on: { click: () => select(i, true), mouseenter: () => focusFeatures(() => false, (p) => p === i), mouseleave: () => focusFeatures(null) },
+      }, map.parts[i].name))))]
+      : [el("p", { class: "empty" }, "No features written down yet. Plans made with Gary appear here too.")]));
+
+  const design = el("section", { id: "design" },
+    el("h2", {}, "Design"),
+    el("p", { class: "lede" }, "The choices that shape the project, and why they were made."),
+    map.decisions.length ? el("div", { class: "decisions" }, ...map.decisions.map((d) => el("article", { class: "decision" },
+      el("h3", {}, d.title), prose(d.text),
+      d.instead_of || d.trade_off ? el("dl", {},
+        ...(d.instead_of ? [el("dt", {}, "Instead of"), el("dd", {}, d.instead_of)] : []),
+        ...(d.trade_off ? [el("dt", {}, "Trade-off"), el("dd", {}, d.trade_off)] : [])) : null)))
+      : el("p", { class: "empty" }, "No design choices written down yet."));
+
+  document.getElementById("main").replaceChildren(overview, blueprint, features, design);
+  if (map.parts.length) drawDetail();
+  redraw();
+  markSection();
+}
+
+function redraw() {
+  if (!map) return;
+  drawBlueprint();
+  drawFeatureLines();
+}
+
+function markSection() {
+  const links = [...document.querySelectorAll("nav a")];
+  const atEnd = innerHeight + scrollY >= document.documentElement.scrollHeight - 4;
+  let current = atEnd && scrollY > 0 ? links.at(-1) : links[0];
+  if (!atEnd) for (const a of links) {
+    if (document.querySelector(a.hash).getBoundingClientRect().top < innerHeight / 3) current = a;
+  }
+  links.forEach((a) => (a === current ? a.setAttribute("aria-current", "true") : a.removeAttribute("aria-current")));
+}
+
+function show(next) {
+  const sameProject = map && map.project_name === next.project_name;
+  const name = sameProject && selected !== null ? map.parts[selected]?.name : null;
+  const scroll = sameProject ? scrollY : 0;
+  map = next;
+  const kept = name === null ? -1 : map.parts.findIndex((p) => p.name === name);
+  selected = kept >= 0 ? kept : null;
+  render();
+  scrollTo({ top: scroll, behavior: "instant" });
+}
+
+const setTheme = (theme) => (document.documentElement.dataset.theme = theme);
+const systemDark = matchMedia("(prefers-color-scheme: dark)");
+setTheme(systemDark.matches ? "dark" : "light");
+
+let lastWidth = innerWidth;
+addEventListener("resize", () => { if (innerWidth !== lastWidth) { lastWidth = innerWidth; redraw(); } });
+addEventListener("scroll", markSection, { passive: true });
+// In-page links would leave the desktop app's embedded page, so scroll instead.
+document.getElementById("nav").addEventListener("click", (event) => {
+  const link = event.target.closest("a");
+  if (!link) return;
+  event.preventDefault();
+  document.querySelector(link.hash).scrollIntoView();
+});
+
+if (DATA) {
+  systemDark.addEventListener("change", (e) => setTheme(e.matches ? "dark" : "light"));
+  show(DATA);
+} else {
+  // Inside the desktop app, the map arrives from the parent window.
+  addEventListener("message", (event) => {
+    if (event.source !== window.parent || event.data?.type !== "gary-map:show") return;
+    setTheme(event.data.theme);
+    if (event.data.map && JSON.stringify(event.data.map) !== JSON.stringify(map)) show(event.data.map);
+  });
+  // Pass keys on, so the app's shortcuts work while the map has focus.
+  addEventListener("keydown", (event) => {
+    const { key, metaKey, ctrlKey, altKey, shiftKey } = event;
+    if ((metaKey || ctrlKey) && key.toLowerCase() === "k") event.preventDefault();
+    window.parent.postMessage({ type: "gary-map:key", init: { key, metaKey, ctrlKey, altKey, shiftKey } }, "*");
+  });
+  window.parent.postMessage({ type: "gary-map:ready" }, "*");
+}
+</script>
+</body>
+</html>

@@ -1742,7 +1742,7 @@ button.gary-touch-chip:focus-visible {
   display: grid;
   /* Columns share the window, and scroll sideways before they get too thin. */
   grid-auto-flow: column;
-  grid-auto-columns: minmax(168px, 1fr);
+  grid-auto-columns: minmax(150px, 1fr);
   gap: 12px;
   align-items: start;
 }
@@ -4367,11 +4367,6 @@ dialog.gary-modal::backdrop {
   border-left: 3px solid var(--gary-accent);
 }
 
-.gary-blueprint-drawer--expanded {
-  border-color: var(--gary-accent-border);
-  box-shadow: var(--gary-shadow-md);
-}
-
 .gary-blueprint-drawer--empty {
   border-left-color: var(--gary-warn);
   background: linear-gradient(135deg, var(--gary-warn-soft), var(--gary-surface) 58%);
@@ -4383,12 +4378,6 @@ dialog.gary-modal::backdrop {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-}
-
-.gary-blueprint-drawer__body {
-  max-height: 360px;
-  overflow: auto;
-  padding-right: 4px;
 }
 
 .gary-plan-context-list--ordered {

@@ -11,6 +11,7 @@ import { FilesView } from "./components/FilesView";
 import { Header } from "./components/Header";
 import { HomeView } from "./components/HomeView";
 import { AlertIcon, CheckIcon, CloseIcon } from "./components/Icons";
+import { MapView } from "./components/MapView";
 import { ReviewView } from "./components/ReviewView";
 import { SettingsModal } from "./components/SettingsModal";
 import { NAV_ITEMS, Sidebar, type DesktopTab } from "./components/Sidebar";
@@ -108,6 +109,7 @@ export function App() {
     pickFolder,
     getGraphSlice,
     getTaskDiff,
+    getProjectMap,
     approveTask,
     rejectTask,
     rethinkTask,
@@ -389,7 +391,7 @@ export function App() {
         category: "Navigation",
         title: "Go to Plan",
         subtitle: "The order of work, step by step",
-        keywords: "plan roadmap progress steps waves blueprint",
+        keywords: "plan roadmap progress steps waves",
         perform: () => {
           setTasksMode("plan");
           setActiveTab("tasks");
@@ -776,6 +778,7 @@ export function App() {
                   onInspectTask={handleInspectTask}
                   focusedTaskId={focusedTaskId}
                   onClearFocusedTask={clearFocusedTask}
+                  onOpenMap={() => setActiveTab("map")}
                   onNotify={notify}
                 />
               ) : null}
@@ -812,6 +815,16 @@ export function App() {
                   }}
                   focusedTaskId={focusedTaskId}
                   onClearFocusedTask={clearFocusedTask}
+                  onNotify={notify}
+                />
+              ) : null}
+
+              {activeTab === "map" ? (
+                <MapView
+                  key={project.repo_root}
+                  snapshot={project}
+                  theme={theme}
+                  onFetchMap={getProjectMap}
                   onNotify={notify}
                 />
               ) : null}
