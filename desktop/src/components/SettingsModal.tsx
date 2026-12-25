@@ -154,7 +154,7 @@ export function SettingsModal({
               Workflow Settings
             </h1>
             <p className="gary-modal-subtitle">
-              Configure review policy, worker parallelism, and project guidance.
+              How finished work is checked and merged, and what every agent should know.
             </p>
           </div>
           <button
@@ -189,7 +189,7 @@ export function SettingsModal({
                 />
                 <label htmlFor="review-mode-human">
                   <strong>Human Triggered</strong>
-                  <span>Review submitted tasks when you open the Gate</span>
+                  <span>The mastermind checks finished work when you ask it to</span>
                 </label>
               </div>
               <div className="gary-radio-option">
@@ -203,7 +203,7 @@ export function SettingsModal({
                 />
                 <label htmlFor="review-mode-auto">
                   <strong>Auto Watch</strong>
-                  <span>Highlight incoming submissions automatically</span>
+                  <span>The mastermind checks finished work as it comes in</span>
                 </label>
               </div>
             </div>
@@ -222,8 +222,8 @@ export function SettingsModal({
                   onChange={() => setMergePolicy("tui_gate")}
                 />
                 <label htmlFor="merge-policy-tui">
-                  <strong>Human Gate</strong>
-                  <span>Require human approval in Gate before merge</span>
+                  <strong>You Approve</strong>
+                  <span>Only you can merge, in Review</span>
                 </label>
               </div>
               <div className="gary-radio-option">
@@ -237,7 +237,7 @@ export function SettingsModal({
                 />
                 <label htmlFor="merge-policy-mastermind">
                   <strong>Mastermind Approve</strong>
-                  <span>Allow Mastermind to approve & merge reviewed tasks</span>
+                  <span>The mastermind can merge without asking you</span>
                 </label>
               </div>
             </div>
@@ -245,7 +245,7 @@ export function SettingsModal({
 
           <div className="gary-form-field">
             <label htmlFor={maxWorkersId} className="gary-label">
-              Max Parallel Workers
+              Agents working at the same time
             </label>
             <input
               id={maxWorkersId}
@@ -309,7 +309,7 @@ export function SettingsModal({
 
           <div className="gary-form-field">
             <label htmlFor={testCommandId} className="gary-label">
-              Verification Test Command
+              Test command
             </label>
             <input
               id={testCommandId}

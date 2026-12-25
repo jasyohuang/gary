@@ -100,6 +100,8 @@ You do **not** need to restructure your repository or add config files to use G.
 
 The **Desktop App** and **`gary tui`** show the same views (switch with `1`–`5`):
 
+![The Desktop App's Home view: what needs you now, progress and connected agents](docs/images/desktop-home.png)
+
 | View | What it is for |
 | :--- | :--- |
 | **1 Home** | What needs you now (reviews, stuck tasks, tasks ready to start), progress, and who is working on what |

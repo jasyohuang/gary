@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { EdgeNodeRefDto, GraphSliceDto, LockDto } from "../types/gary";
 
 export interface GraphExplorerProps {
@@ -157,6 +157,15 @@ export function GraphExplorer({
     setHistory((prev) => prev.slice(0, -1));
     onSelectTarget(prevTarget, depth);
   };
+
+  // The selected file sits in the middle, so start there when the chart is taller than its box.
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || loading) return;
+    canvas.scrollTop = (canvas.scrollHeight - canvas.clientHeight) / 2;
+    canvas.scrollLeft = (canvas.scrollWidth - canvas.clientWidth) / 2;
+  }, [slice, loading]);
 
   const layout = useMemo(() => {
     if (!slice) {
@@ -469,7 +478,7 @@ export function GraphExplorer({
         </div>
       )}
 
-      <div className="gary-graph-canvas-wrap">
+      <div className="gary-graph-canvas-wrap" ref={canvasRef}>
         {loading ? (
           <div className="gary-graph-state gary-graph-state--loading">
             Looking up connections...
