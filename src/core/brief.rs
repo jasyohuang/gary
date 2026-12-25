@@ -5,6 +5,7 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use crate::core::config::load_workflow_config;
+use crate::core::locks::{module_matches_file, normalize_module_path};
 use crate::graph::query::{ActiveLockInfo, GraphSlice, query_graph};
 use crate::store::Store;
 use crate::util::now_ms;
@@ -297,6 +298,105 @@ pub struct ExecutionWave {
     pub mode: String,
     pub task_ids: Vec<String>,
     pub blocked_by_waves: Vec<usize>,
+    /// Unfinished tasks in this wave that own the same files, so they must run
+    /// one after the other even though neither depends on the other.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub overlaps: Vec<ModuleOverlap>,
+}
+
+/// Two tasks whose `modules` cover some of the same files.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ModuleOverlap {
+    pub task_a: String,
+    pub task_b: String,
+    pub modules: Vec<String>,
+}
+
+/// What a task needs next. Unlike the stored `status`, this separates tasks
+/// that can start now from `ready` tasks that still wait on something.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum TaskStage {
+    Review,
+    Stuck,
+    InProgress,
+    Ready,
+    Waiting,
+    Done,
+}
+
+impl TaskStage {
+    pub fn label(self) -> &'static str {
+        match self {
+            TaskStage::Review => "REVIEW",
+            TaskStage::Stuck => "STUCK",
+            TaskStage::InProgress => "WORKING",
+            TaskStage::Ready => "READY",
+            TaskStage::Waiting => "WAITING",
+            TaskStage::Done => "DONE",
+        }
+    }
+}
+
+/// Dependencies of `task` that are not merged yet.
+pub fn unmet_dependencies(task: &TaskRecord, all: &[TaskRecord]) -> Vec<String> {
+    task.depends_on
+        .iter()
+        .filter(|d| !all.iter().any(|t| &t.task_id == *d && t.status == "done"))
+        .cloned()
+        .collect()
+}
+
+/// Module paths owned by both tasks. A folder overlaps everything inside it.
+pub fn overlapping_modules(a: &TaskRecord, b: &TaskRecord) -> Vec<String> {
+    let mut shared = Vec::new();
+    for x in &a.modules {
+        for y in &b.modules {
+            // Report the narrower path, which is what both tasks would edit.
+            let hit = if module_matches_file(y, x) {
+                Some(normalize_module_path(x))
+            } else if module_matches_file(x, y) {
+                Some(normalize_module_path(y))
+            } else {
+                None
+            };
+            if let Some(path) = hit
+                && !shared.contains(&path)
+            {
+                shared.push(path);
+            }
+        }
+    }
+    shared
+}
+
+/// Tasks being worked on or reviewed whose files overlap an unstarted `task`.
+/// Starting `task` before they merge risks a merge conflict.
+pub fn active_overlaps(task: &TaskRecord, all: &[TaskRecord]) -> Vec<String> {
+    if !matches!(task.status.as_str(), "ready" | "orphaned") {
+        return Vec::new();
+    }
+    all.iter()
+        .filter(|t| {
+            t.task_id != task.task_id
+                && matches!(t.status.as_str(), "in_progress" | "review")
+                && !overlapping_modules(task, t).is_empty()
+        })
+        .map(|t| t.task_id.clone())
+        .collect()
+}
+
+pub fn task_stage(task: &TaskRecord, all: &[TaskRecord]) -> TaskStage {
+    match task.status.as_str() {
+        "done" => TaskStage::Done,
+        "review" => TaskStage::Review,
+        "in_progress" => TaskStage::InProgress,
+        // "blocked" means rejected three times, so nobody can claim it.
+        "orphaned" | "blocked" => TaskStage::Stuck,
+        _ if unmet_dependencies(task, all).is_empty() && active_overlaps(task, all).is_empty() => {
+            TaskStage::Ready
+        }
+        _ => TaskStage::Waiting,
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -385,8 +485,25 @@ pub fn compute_execution_waves(
             dep_waves.sort_unstable();
             dep_waves.dedup();
 
-            let active_count = list.iter().filter(|t| t.status != "done").count();
-            let mode = if active_count > 1 && max_parallel_workers > 1 {
+            let unfinished: Vec<&TaskRecord> =
+                list.iter().copied().filter(|t| t.status != "done").collect();
+            let mut overlaps = Vec::new();
+            let mut has_independent_pair = false;
+            for (i, a) in unfinished.iter().enumerate() {
+                for b in &unfinished[i + 1..] {
+                    let modules = overlapping_modules(a, b);
+                    if modules.is_empty() {
+                        has_independent_pair = true;
+                    } else {
+                        overlaps.push(ModuleOverlap {
+                            task_a: a.task_id.clone(),
+                            task_b: b.task_id.clone(),
+                            modules,
+                        });
+                    }
+                }
+            }
+            let mode = if has_independent_pair && max_parallel_workers > 1 {
                 "parallel".to_string()
             } else {
                 "serial".to_string()
@@ -397,6 +514,7 @@ pub fn compute_execution_waves(
                 mode,
                 task_ids,
                 blocked_by_waves: dep_waves,
+                overlaps,
             }
         })
         .collect()
@@ -413,29 +531,34 @@ pub fn build_starter_prompt(store: &Store, task_id: &str) -> anyhow::Result<Star
     let wave_map = task_wave_map(&all_tasks);
     let wave = wave_map.get(&task.task_id).copied().unwrap_or(1);
 
-    let wave_info = waves.iter().find(|w| w.wave_number == wave);
-    let execution_mode = wave_info
-        .map(|w| w.mode.clone())
-        .unwrap_or_else(|| "serial".to_string());
-    let parallel_peers: Vec<String> = wave_info
-        .map(|w| {
-            w.task_ids
-                .iter()
-                .filter(|id| *id != &task.task_id)
-                .cloned()
-                .collect()
-        })
-        .unwrap_or_default();
-
-    let status_map: HashMap<&str, &str> = all_tasks
+    // Peers in the same wave, split by whether they touch this task's files.
+    let (overlapping_peers, independent_peers): (Vec<&TaskRecord>, Vec<&TaskRecord>) = waves
         .iter()
-        .map(|t| (t.task_id.as_str(), t.status.as_str()))
-        .collect();
+        .find(|w| w.wave_number == wave)
+        .map(|w| w.task_ids.as_slice())
+        .unwrap_or_default()
+        .iter()
+        .filter(|id| *id != &task.task_id)
+        .filter_map(|id| all_tasks.iter().find(|t| &t.task_id == id))
+        .filter(|t| t.status != "done")
+        .partition(|t| !overlapping_modules(&task, t).is_empty());
+    let task_ids = |list: &[&TaskRecord]| -> String {
+        list.iter()
+            .map(|t| t.task_id.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let execution_mode = if cfg.max_parallel_workers > 1 && !independent_peers.is_empty() {
+        "parallel"
+    } else {
+        "serial"
+    }
+    .to_string();
+
+    let active_overlap_ids = active_overlaps(&task, &all_tasks);
     let can_start_now = matches!(task.status.as_str(), "ready" | "orphaned")
-        && task
-            .depends_on
-            .iter()
-            .all(|d| status_map.get(d.as_str()).copied() == Some("done"));
+        && unmet_dependencies(&task, &all_tasks).is_empty()
+        && active_overlap_ids.is_empty();
 
     let repo_str = store.paths.root.display().to_string();
     let tier_hint = model_tier_hint(
@@ -457,10 +580,10 @@ pub fn build_starter_prompt(store: &Store, task_id: &str) -> anyhow::Result<Star
     ));
     p.push_str(&format!("## Task {}: {}\n", task.task_id, task.title));
 
-    if execution_mode == "parallel" && !parallel_peers.is_empty() {
+    if execution_mode == "parallel" {
         p.push_str(&format!(
             "- **Schedule:** Wave {wave} (**PARALLEL** — safe alongside {})\n",
-            parallel_peers.join(", ")
+            task_ids(&independent_peers)
         ));
     } else if !task.depends_on.is_empty() {
         p.push_str(&format!(
@@ -469,6 +592,17 @@ pub fn build_starter_prompt(store: &Store, task_id: &str) -> anyhow::Result<Star
         ));
     } else {
         p.push_str(&format!("- **Schedule:** Wave {wave} (standalone)\n"));
+    }
+    if !active_overlap_ids.is_empty() {
+        p.push_str(&format!(
+            "- **Wait:** {} is changing the same files. Start only after it is merged.\n",
+            active_overlap_ids.join(", ")
+        ));
+    } else if !overlapping_peers.is_empty() {
+        p.push_str(&format!(
+            "- **Not alongside:** {} (same files; run one after the other)\n",
+            task_ids(&overlapping_peers)
+        ));
     }
 
     if let Some(hint) = &tier_hint {

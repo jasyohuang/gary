@@ -177,7 +177,7 @@ fn assert_refused_then_human_merges(mut fx: Fixture, policy: &str) {
         .expect_err("mastermind approval must be refused")
         .to_string();
     assert!(err.contains(&format!("'{policy}'")), "must name the policy: {err}");
-    assert!(err.contains("Gate"), "must point at the Gate: {err}");
+    assert!(err.contains("Review view"), "must say where to approve: {err}");
     assert!(err.contains("gary tui"), "must name the TUI: {err}");
     assert!(err.contains("Desktop App"), "must name the desktop app: {err}");
     assert!(
@@ -236,7 +236,7 @@ fn unreadable_config_refuses_mastermind_approval() {
         .unwrap();
     let err = tasks::approve(&mut fx.store, Some("mm"), "T001", None)
         .expect_err("a broken config must fail closed");
-    assert!(err.to_string().contains("Gate"), "err={err}");
+    assert!(err.to_string().contains("Review view"), "err={err}");
     assert_eq!(snapshot(&fx), before);
 }
 

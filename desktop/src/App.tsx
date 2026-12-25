@@ -4,25 +4,26 @@ import {
   useMemo,
   useRef,
   useState,
-  type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import "./index.css";
-import { BoardView } from "./components/BoardView";
-import { GateView } from "./components/GateView";
+import { FilesView } from "./components/FilesView";
 import { Header } from "./components/Header";
-import { AlertIcon, CheckIcon, CloseIcon, FolderPlusIcon } from "./components/Icons";
+import { HomeView } from "./components/HomeView";
+import { AlertIcon, CheckIcon, CloseIcon } from "./components/Icons";
 import { MapView } from "./components/MapView";
-import { PlanView } from "./components/PlanView";
-import { PulseView } from "./components/PulseView";
-import { RadarView } from "./components/RadarView";
+import { ReviewView } from "./components/ReviewView";
 import { SettingsModal } from "./components/SettingsModal";
-import { Sidebar, type DesktopTab } from "./components/Sidebar";
+import { NAV_ITEMS, Sidebar, type DesktopTab } from "./components/Sidebar";
 import { TakeoverModal } from "./components/TakeoverModal";
+import { TasksView, type TasksMode } from "./components/TasksView";
 import { UpdateModal } from "./components/UpdateModal";
 import { UpdatePill } from "./components/UpdatePill";
+import { WelcomeScreen } from "./components/WelcomeScreen";
 import { useGary } from "./hooks/useGary";
-import type { DesktopSnapshot, StoreMode } from "./types/gary";
+import { copyTextToClipboard } from "./lib/clipboard";
+import { buildPrompt, PROMPT_LABELS, type PromptKind } from "./lib/prompts";
+import { formatRelativeTime } from "./lib/time";
 
 type ThemeMode = "dark" | "light";
 
@@ -72,67 +73,6 @@ function detectIsMac(): boolean {
   );
 }
 
-function formatRelativeSync(timestampMs: number, referenceMs: number): string {
-  if (!timestampMs) return "just now";
-  const normalized = timestampMs < 1e12 ? timestampMs * 1000 : timestampMs;
-  const diffSec = Math.max(0, Math.floor((referenceMs - normalized) / 1000));
-  if (diffSec < 5) return "just now";
-  if (diffSec < 60) return `${diffSec}s ago`;
-  const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin}m ago`;
-  const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr}h ago`;
-  return `${Math.floor(diffHr / 24)}d ago`;
-}
-
-async function copyPromptToClipboard(text: string): Promise<boolean> {
-  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // Fallback below
-    }
-  }
-  if (typeof document !== "undefined") {
-    try {
-      const textarea = document.createElement("textarea");
-      textarea.value = text;
-      textarea.setAttribute("readonly", "true");
-      textarea.style.position = "fixed";
-      textarea.style.opacity = "0";
-      document.body.appendChild(textarea);
-      textarea.select();
-      const ok = document.execCommand("copy");
-      document.body.removeChild(textarea);
-      return ok;
-    } catch {
-      return false;
-    }
-  }
-  return false;
-}
-
-function buildBrainstormPrompt(snapshot: DesktopSnapshot): string {
-  return [
-    `Follow the \`gary-brainstorm\` skill for repository \`${snapshot.repo_root}\` (${snapshot.project_name}).`,
-    "",
-    "Interview me on goals, architecture, constraints, and verification criteria, then write a structured `docs/BLUEPRINT.md` ready for Mastermind task decomposition.",
-  ].join("\n");
-}
-
-function buildMastermindTakeoverPrompt(snapshot: DesktopSnapshot): string {
-  const bpClause = snapshot.blueprint_path
-    ? ` Read \`${snapshot.blueprint_path}\` if needed, then`
-    : " Then";
-  return [
-    `Follow the \`gary-mastermind\` skill strictly for repository \`${snapshot.repo_root}\`.`,
-    "",
-    `1. Call \`register_session(role="mastermind", model="<your-model>", force_takeover=true, reason="User-requested Mastermind takeover", repo_path="${snapshot.repo_root}")\` and save \`session_id\`.`,
-    `2. Wait for human approval if a takeover prompt appears in the G.A.R.Y. cockpit.${bpClause} call \`sync_state(session_id="<session_id>")\` to review \`mastermind_doc\`, \`mastermind_log\`, active tasks, and locks before continuing coordination.`,
-  ].join("\n");
-}
-
 function fuzzyMatchScore(query: string, candidate: string): number {
   const q = query.trim().toLowerCase();
   if (!q) return 1;
@@ -166,6 +106,7 @@ export function App() {
     refreshSnapshot,
     selectProject,
     initProject,
+    pickFolder,
     getGraphSlice,
     getTaskDiff,
     getProjectMap,
@@ -190,7 +131,8 @@ export function App() {
   } = useGary();
 
   const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
-  const [activeTab, setActiveTab] = useState<DesktopTab>("pulse");
+  const [activeTab, setActiveTab] = useState<DesktopTab>("home");
+  const [tasksMode, setTasksMode] = useState<TasksMode>("board");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [updateInitialError, setUpdateInitialError] = useState<string | null>(null);
@@ -204,14 +146,12 @@ export function App() {
   const [dismissedTakeoverId, setDismissedTakeoverId] = useState<number | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
-  // Empty boot screen inline "Open / Initialize Repo…" form state
-  const [bootRepoPath, setBootRepoPath] = useState("");
-  const [bootStoreMode, setBootStoreMode] = useState<StoreMode>("global");
-  const [bootInitBusy, setBootInitBusy] = useState(false);
-  const [bootInitError, setBootInitError] = useState<string | null>(null);
-
   const commandInputRef = useRef<HTMLInputElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+
+  // The backend answers with an empty snapshot until a project has been opened.
+  const project = snapshot?.repo_root ? snapshot : null;
+  const onPickFolder = isTauri ? pickFolder : undefined;
 
   const isMac = useMemo(() => detectIsMac(), []);
   const paletteShortcut = isMac ? "⌘K" : "Ctrl+K";
@@ -279,21 +219,21 @@ export function App() {
   }, []);
 
   const handleInspectTask = useCallback(
-    (taskId: string, preferredTab?: "board" | "gate") => {
+    (taskId: string, preferredTab?: "tasks" | "review") => {
+      const inReview = snapshot?.tasks.some(
+        (t) => t.task_id === taskId && t.status === "review",
+      );
+      const tab = preferredTab ?? (inReview ? "review" : "tasks");
+      if (tab === "tasks") setTasksMode("board");
       setFocusedTaskId(taskId);
-      if (preferredTab) {
-        setActiveTab(preferredTab);
-        return;
-      }
-      const matched = snapshot?.tasks.find((t) => t.task_id === taskId);
-      setActiveTab(matched?.status === "review" ? "gate" : "board");
+      setActiveTab(tab);
     },
     [snapshot?.tasks],
   );
 
   const handleInspectFile = useCallback((filePath: string) => {
     setFocusedFilePath(filePath);
-    setActiveTab("radar");
+    setActiveTab("files");
   }, []);
 
   const handleTakeoverAction = useCallback(
@@ -303,10 +243,10 @@ export function App() {
         setTakeoverBusy(action);
         if (action === "approve") {
           await approveTakeover(requestId);
-          notify(`Approved Mastermind takeover #${requestId}`);
+          notify("Handover approved");
         } else {
           await denyTakeover(requestId);
-          notify(`Denied Mastermind takeover #${requestId}`);
+          notify("Handover denied");
         }
       } finally {
         setTakeoverBusy(null);
@@ -314,27 +254,6 @@ export function App() {
     },
     [takeoverBusy, approveTakeover, denyTakeover, notify],
   );
-
-  async function handleBootInitSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (bootInitBusy) return;
-    const trimmedPath = bootRepoPath.trim();
-    if (!trimmedPath) {
-      setBootInitError("Enter an absolute path to a Git repository.");
-      return;
-    }
-    try {
-      setBootInitBusy(true);
-      setBootInitError(null);
-      await initProject(trimmedPath, bootStoreMode);
-      setBootRepoPath("");
-      notify(`Opened ${trimmedPath}`);
-    } catch (err) {
-      setBootInitError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBootInitBusy(false);
-    }
-  }
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -365,6 +284,8 @@ export function App() {
     setCommandQuery("");
   }, []);
 
+  const hasProject = project !== null;
+
   // Focus search box whenever Command Palette opens.
   useEffect(() => {
     if (!commandPaletteOpen) return;
@@ -374,13 +295,14 @@ export function App() {
     return () => window.cancelAnimationFrame(frame);
   }, [commandPaletteOpen]);
 
-  // Global keyboard shortcuts: 1-6 tabs, Cmd/Ctrl+K command palette, Esc dismiss.
+  // Global keyboard shortcuts: number keys for views, Cmd/Ctrl+K command palette, Esc dismiss.
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
       const key = event.key;
       const lower = key.toLowerCase();
 
       if ((event.metaKey || event.ctrlKey) && lower === "k") {
+        if (!hasProject) return;
         if (!isEditableElement(event.target) || commandPaletteOpen) {
           event.preventDefault();
           if (commandPaletteOpen) {
@@ -430,30 +352,17 @@ export function App() {
         return;
       }
 
-      if (key === "1") {
+      const view = NAV_ITEMS.find((item) => item.hotkey === key);
+      if (view) {
         event.preventDefault();
-        setActiveTab("pulse");
-      } else if (key === "2") {
-        event.preventDefault();
-        setActiveTab("board");
-      } else if (key === "3") {
-        event.preventDefault();
-        setActiveTab("radar");
-      } else if (key === "4") {
-        event.preventDefault();
-        setActiveTab("gate");
-      } else if (key === "5") {
-        event.preventDefault();
-        setActiveTab("plan");
-      } else if (key === "6") {
-        event.preventDefault();
-        setActiveTab("map");
+        setActiveTab(view.id);
       }
     }
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [
+    hasProject,
     commandPaletteOpen,
     settingsOpen,
     updateModalOpen,
@@ -468,65 +377,31 @@ export function App() {
 
   const commands = useMemo<CommandItem[]>(() => {
     const items: CommandItem[] = [
-      {
-        id: "nav-pulse",
-        category: "Navigation",
-        title: "Go to Pulse",
-        subtitle: "Watchtower sessions, Skills & Mastermind Continuity",
-        shortcut: "1",
-        keywords: "pulse watchtower sessions skills mastermind continuity",
-        perform: () => setActiveTab("pulse"),
-      },
-      {
-        id: "nav-board",
-        category: "Navigation",
-        title: "Go to Board",
-        subtitle: "Kanban columns, Wave DAG & task inspector",
-        shortcut: "2",
-        keywords: "board kanban waves dag tasks starter prompt",
-        perform: () => setActiveTab("board"),
-      },
-      {
-        id: "nav-radar",
-        category: "Navigation",
-        title: "Go to Radar",
-        subtitle: "CodeGraph explorer, collisions & human locks",
-        shortcut: "3",
-        keywords: "radar codegraph locks collisions explorer",
-        perform: () => setActiveTab("radar"),
-      },
-      {
-        id: "nav-gate",
-        category: "Navigation",
-        title: "Go to Gate",
-        subtitle: "Review worker diffs, approve, reject or rethink",
-        shortcut: "4",
-        keywords: "gate diff merge review approve reject rethink",
-        perform: () => setActiveTab("gate"),
-      },
+      ...NAV_ITEMS.map((item) => ({
+        id: `nav-${item.id}`,
+        category: "Navigation" as const,
+        title: `Go to ${item.label}`,
+        subtitle: item.description,
+        shortcut: item.hotkey,
+        keywords: item.keywords,
+        perform: () => setActiveTab(item.id),
+      })),
       {
         id: "nav-plan",
         category: "Navigation",
         title: "Go to Plan",
-        subtitle: "Development roadmap, progress & assigned workers",
-        shortcut: "5",
-        keywords: "plan roadmap progress build workers milestones",
-        perform: () => setActiveTab("plan"),
-      },
-      {
-        id: "nav-map",
-        category: "Navigation",
-        title: "Go to Map",
-        subtitle: "Blueprint, features and design in pictures and plain words",
-        shortcut: "6",
-        keywords: "map grand blueprint features design overview picture",
-        perform: () => setActiveTab("map"),
+        subtitle: "The order of work, step by step",
+        keywords: "plan roadmap progress steps waves",
+        perform: () => {
+          setTasksMode("plan");
+          setActiveTab("tasks");
+        },
       },
       {
         id: "workspace-theme",
         category: "Workspace",
         title: `Switch to ${theme === "dark" ? "Light" : "Dark"} Theme`,
-        subtitle: `Currently using ${theme} cockpit palette`,
+        subtitle: `Currently using the ${theme} theme`,
         keywords: "theme dark light appearance colors",
         perform: () => {
           const next = theme === "dark" ? "light" : "dark";
@@ -537,30 +412,30 @@ export function App() {
       {
         id: "workspace-reindex",
         category: "Workspace",
-        title: "Re-index CodeGraph",
-        subtitle: "Rebuild symbol call graph and collision radar",
+        title: "Re-index code",
+        subtitle: "Scan the project again so Files is up to date",
         keywords: "reindex codegraph graph refresh symbols",
         perform: async () => {
           await reindexGraph();
-          notify("CodeGraph re-indexed");
+          notify("Code re-indexed");
         },
       },
       {
         id: "workspace-refresh",
         category: "Workspace",
-        title: "Refresh Snapshot",
-        subtitle: "Reload tasks, sessions, locks & continuity telemetry",
+        title: "Refresh",
+        subtitle: "Reload tasks, agents and locks",
         keywords: "refresh reload snapshot sync state",
         perform: async () => {
           await refreshSnapshot();
-          notify("Snapshot refreshed");
+          notify("Refreshed");
         },
       },
       {
         id: "workspace-settings",
         category: "Workspace",
-        title: "Open Workflow Settings",
-        subtitle: "Configure review mode, merge policy & worker parallelism",
+        title: "Open Settings",
+        subtitle: "Who may merge, how many agents run at once, test command",
         keywords: "settings workflow config preferences policy",
         perform: () => setSettingsOpen(true),
       },
@@ -589,51 +464,21 @@ export function App() {
     ];
 
     if (snapshot) {
-      items.push(
-        {
-          id: "workspace-copy-brainstorm",
-          category: "Workspace",
-          title: "Copy Brainstorm Prompt (gary-brainstorm)",
-          subtitle: `Copy repo-scoped brainstorm prompt for ${snapshot.project_name}`,
-          keywords: "copy brainstorm prompt gary-brainstorm blueprint",
-          perform: async () => {
-            const ok = await copyPromptToClipboard(buildBrainstormPrompt(snapshot));
-            notify(
-              ok
-                ? "Copied gary-brainstorm prompt"
-                : "Could not access clipboard",
-            );
-          },
-        },
-        {
-          id: "workspace-copy-takeover",
-          category: "Workspace",
-          title: "Copy Mastermind Takeover Prompt",
-          subtitle: `Copy force_takeover prompt for ${snapshot.repo_root}`,
-          keywords: "copy mastermind takeover prompt force_takeover handoff",
-          perform: async () => {
-            const ok = await copyPromptToClipboard(
-              buildMastermindTakeoverPrompt(snapshot),
-            );
-            notify(
-              ok
-                ? "Copied Mastermind takeover prompt"
-                : "Could not access clipboard",
-            );
-          },
-        },
-      );
-
-      if (snapshot.blueprint_path) {
+      const promptItems: Array<[PromptKind, string, string]> = [
+        ["brainstorm", "Copy Brainstorm Prompt", "Talk an idea through and write a blueprint"],
+        ["mastermind", "Copy Planning Prompt", "Start a mastermind that plans the work"],
+        ["takeover", "Copy Mastermind Takeover Prompt", "Move the mastermind role to a new session"],
+      ];
+      for (const [kind, title, subtitle] of promptItems) {
         items.push({
-          id: "workspace-blueprint",
+          id: `prompt-${kind}`,
           category: "Workspace",
-          title: "Open / View Project Blueprint",
-          subtitle: `View ${snapshot.blueprint_path} in Map tab`,
-          keywords: "open view project blueprint docs architecture plan",
-          perform: () => {
-            setActiveTab("map");
-            notify(`Opened Blueprint (${snapshot.blueprint_path})`);
+          title,
+          subtitle,
+          keywords: `copy prompt gary-${kind} ${kind} handoff blueprint`,
+          perform: async () => {
+            const ok = await copyTextToClipboard(buildPrompt(kind, snapshot));
+            notify(ok ? `Copied the ${PROMPT_LABELS[kind]}` : "Could not access the clipboard");
           },
         });
       }
@@ -644,7 +489,7 @@ export function App() {
           {
             id: "workspace-approve-takeover",
             category: "Workspace",
-            title: "Approve Pending Mastermind Takeover",
+            title: "Approve Mastermind Handover",
             subtitle: `Approve #${takeover.request_id} (${takeover.challenger_client} · ${takeover.challenger_model})`,
             keywords: "approve pending mastermind takeover lease",
             perform: async () => {
@@ -654,7 +499,7 @@ export function App() {
           {
             id: "workspace-deny-takeover",
             category: "Workspace",
-            title: "Deny Pending Mastermind Takeover",
+            title: "Deny Mastermind Handover",
             subtitle: `Deny #${takeover.request_id} from ${takeover.challenger_model}`,
             keywords: "deny reject pending mastermind takeover lease",
             perform: async () => {
@@ -664,20 +509,20 @@ export function App() {
         );
       }
 
-      for (const project of snapshot.projects) {
+      for (const entry of snapshot.projects) {
         const isCurrent =
-          project.is_active || project.path === snapshot.repo_root;
+          entry.is_active || entry.path === snapshot.repo_root;
         items.push({
-          id: `project-${project.repo_hash}-${project.path}`,
+          id: `project-${entry.repo_hash}-${entry.path}`,
           category: "Projects",
-          title: `Switch Project: ${project.name}`,
+          title: `Switch Project: ${entry.name}`,
           subtitle: isCurrent
-            ? `${project.path} (active · ${project.mode})`
-            : `${project.path} (${project.mode})`,
-          keywords: `project switch repo ${project.name} ${project.path} ${project.mode}`,
+            ? `${entry.path} (active · ${entry.mode})`
+            : `${entry.path} (${entry.mode})`,
+          keywords: `project switch repo ${entry.name} ${entry.path} ${entry.mode}`,
           perform: async () => {
-            await selectProject(project.path);
-            notify(`Switched project to ${project.name}`);
+            await selectProject(entry.path);
+            notify(`Switched project to ${entry.name}`);
           },
         });
       }
@@ -761,7 +606,7 @@ export function App() {
       {error ? (
         <div className="gary-error-toast" role="alert" aria-live="assertive">
           <div className="gary-error-toast__body">
-            <span className="gary-error-toast__badge">IPC Error</span>
+            <span className="gary-error-toast__badge">Error</span>
             <span className="gary-error-toast__msg">{error}</span>
           </div>
           <div className="gary-error-toast__actions">
@@ -784,128 +629,54 @@ export function App() {
         </div>
       ) : null}
 
-      {!snapshot ? (
-        <main className="gary-boot-screen" aria-live="polite">
-          <div className="gary-boot-card">
-            <span className="gary-boot-snail" aria-hidden="true">
-              🐌
-            </span>
-            <h1 className="gary-boot-title">G.A.R.Y. Agent Cockpit</h1>
-            <p className="gary-boot-subtitle">
-              {loading
-                ? "Connecting to workspace telemetry and CodeGraph…"
-                : "No workspace snapshot loaded yet."}
-            </p>
-            <UpdatePill updateInfo={updateInfo} onOpenUpdate={openUpdateModal} />
-            {!loading ? (
-              <div className="gary-boot-actions">
-                <button
-                  type="button"
-                  className="gary-btn gary-btn--primary"
-                  onClick={() => void refreshSnapshot()}
-                >
-                  Retry Connection
-                </button>
-
-                <form
-                  className="gary-init-repo-form"
-                  onSubmit={(e) => void handleBootInitSubmit(e)}
-                >
-                  <div className="gary-init-repo-form__header">
-                    <FolderPlusIcon size={15} />
-                    <span>Open / Initialize Repo…</span>
-                  </div>
-                  <input
-                    type="text"
-                    className="gary-input"
-                    placeholder="/abs/path/to/git/repo"
-                    aria-label="Repository path"
-                    value={bootRepoPath}
-                    disabled={bootInitBusy}
-                    onChange={(e) => {
-                      setBootRepoPath(e.target.value);
-                      if (bootInitError) setBootInitError(null);
-                    }}
-                  />
-                  <div className="gary-init-repo-form__row">
-                    <div
-                      className="gary-segmented-control"
-                      role="group"
-                      aria-label="Store mode"
-                    >
-                      <button
-                        type="button"
-                        className={`gary-segmented-btn${
-                          bootStoreMode === "global"
-                            ? " gary-segmented-btn--active"
-                            : ""
-                        }`}
-                        aria-pressed={bootStoreMode === "global"}
-                        disabled={bootInitBusy}
-                        onClick={() => setBootStoreMode("global")}
-                      >
-                        Global
-                      </button>
-                      <button
-                        type="button"
-                        className={`gary-segmented-btn${
-                          bootStoreMode === "local"
-                            ? " gary-segmented-btn--active"
-                            : ""
-                        }`}
-                        aria-pressed={bootStoreMode === "local"}
-                        disabled={bootInitBusy}
-                        onClick={() => setBootStoreMode("local")}
-                      >
-                        Local
-                      </button>
-                    </div>
-                    <button
-                      type="submit"
-                      className="gary-btn gary-btn--secondary"
-                      disabled={bootInitBusy}
-                    >
-                      {bootInitBusy ? "Opening…" : "Initialize & Open"}
-                    </button>
-                  </div>
-                  {bootInitError ? (
-                    <div className="gary-alert gary-alert--red" role="alert">
-                      {bootInitError}
-                    </div>
-                  ) : null}
-                </form>
-              </div>
-            ) : null}
-          </div>
-        </main>
+      {!project ? (
+        loading && !snapshot ? (
+          <main className="gary-boot-screen" aria-live="polite">
+            <div className="gary-boot-card">
+              <span className="gary-boot-snail" aria-hidden="true">
+                🐌
+              </span>
+              <p className="gary-boot-subtitle">Loading your project…</p>
+            </div>
+          </main>
+        ) : (
+          <WelcomeScreen
+            loadFailed={!snapshot}
+            projects={snapshot?.projects ?? []}
+            onRetry={() => void refreshSnapshot()}
+            onSelectProject={selectProject}
+            onInitProject={initProject}
+            onPickFolder={onPickFolder}
+            onNotify={notify}
+            updateSlot={<UpdatePill updateInfo={updateInfo} onOpenUpdate={openUpdateModal} />}
+          />
+        )
       ) : (
         <div className="gary-shell">
           <Sidebar
             activeTab={activeTab}
             onSelectTab={setActiveTab}
-            snapshot={snapshot}
+            snapshot={project}
           />
 
           <div className="gary-shell-main">
             <Header
-              snapshot={snapshot}
+              snapshot={project}
               theme={theme}
               onToggleTheme={toggleTheme}
               onSelectProject={async (repoPath) => {
                 await selectProject(repoPath);
               }}
               onInitProject={initProject}
+              onPickFolder={onPickFolder}
               onNotify={notify}
-              onReindexGraph={async () => {
-                await reindexGraph();
-              }}
               onOpenSettings={() => setSettingsOpen(true)}
-              onOpenRadar={() => setActiveTab("radar")}
+              onOpenFiles={() => setActiveTab("files")}
               updateInfo={updateInfo}
               onOpenUpdate={openUpdateModal}
             />
 
-            {snapshot.pending_takeover ? (
+            {project.pending_takeover ? (
               <section
                 className="gary-global-takeover"
                 role="region"
@@ -918,21 +689,21 @@ export function App() {
                     </span>
                     <strong>Mastermind Takeover Requested</strong>
                     <span className="gary-pill gary-pill--warn">
-                      #{snapshot.pending_takeover.request_id}
+                      #{project.pending_takeover.request_id}
                     </span>
                   </div>
                   <p className="gary-global-takeover__desc">
                     <strong>
-                      {snapshot.pending_takeover.challenger_client} (
-                      {snapshot.pending_takeover.challenger_model})
+                      {project.pending_takeover.challenger_client} (
+                      {project.pending_takeover.challenger_model})
                     </strong>{" "}
                     wants to take over from{" "}
                     <strong>
-                      {snapshot.pending_takeover.current_client} (
-                      {snapshot.pending_takeover.current_model ?? "unknown"})
+                      {project.pending_takeover.current_client} (
+                      {project.pending_takeover.current_model ?? "unknown"})
                     </strong>
-                    {snapshot.pending_takeover.reason
-                      ? ` — Reason: ${snapshot.pending_takeover.reason}`
+                    {project.pending_takeover.reason
+                      ? ` — Reason: ${project.pending_takeover.reason}`
                       : "."}
                   </p>
                 </div>
@@ -944,7 +715,7 @@ export function App() {
                     disabled={takeoverBusy !== null}
                     onClick={() => setDismissedTakeoverId(null)}
                   >
-                    Review Popup
+                    Details
                   </button>
                   <button
                     type="button"
@@ -953,7 +724,7 @@ export function App() {
                     onClick={() =>
                       void handleTakeoverAction(
                         "approve",
-                        snapshot.pending_takeover!.request_id,
+                        project.pending_takeover!.request_id,
                       )
                     }
                   >
@@ -971,7 +742,7 @@ export function App() {
                     onClick={() =>
                       void handleTakeoverAction(
                         "deny",
-                        snapshot.pending_takeover!.request_id,
+                        project.pending_takeover!.request_id,
                       )
                     }
                   >
@@ -983,35 +754,39 @@ export function App() {
             ) : null}
 
             <main className="gary-main-content" aria-label="Workspace view">
-              {activeTab === "pulse" ? (
-                <PulseView
-                  snapshot={snapshot}
-                  onApproveTakeover={approveTakeover}
-                  onDenyTakeover={denyTakeover}
+              {activeTab === "home" ? (
+                <HomeView
+                  snapshot={project}
                   onNavigateTab={setActiveTab}
-                  hideInlineTakeoverBanner
                   onInspectTask={handleInspectTask}
                   onInspectFile={handleInspectFile}
+                  onFetchStarterPrompt={getStarterPrompt}
+                  onReviewTakeover={() => setDismissedTakeoverId(null)}
                   onNotify={notify}
                 />
               ) : null}
 
-              {activeTab === "board" ? (
-                <BoardView
-                  snapshot={snapshot}
+              {activeTab === "tasks" ? (
+                <TasksView
+                  snapshot={project}
+                  mode={tasksMode}
+                  onModeChange={setTasksMode}
                   onFetchStarterPrompt={getStarterPrompt}
                   onRethinkTask={async (taskId, note) => {
                     await rethinkTask(taskId, note);
                   }}
+                  onInspectTask={handleInspectTask}
                   focusedTaskId={focusedTaskId}
                   onClearFocusedTask={clearFocusedTask}
+                  onOpenMap={() => setActiveTab("map")}
                   onNotify={notify}
                 />
               ) : null}
 
-              {activeTab === "radar" ? (
-                <RadarView
-                  snapshot={snapshot}
+              {activeTab === "files" ? (
+                <FilesView
+                  key={project.repo_root}
+                  snapshot={project}
                   onFetchGraphSlice={getGraphSlice}
                   onToggleLock={async (modulePath, reason) => {
                     await toggleHumanLock(modulePath, reason);
@@ -1025,9 +800,9 @@ export function App() {
                 />
               ) : null}
 
-              {activeTab === "gate" ? (
-                <GateView
-                  snapshot={snapshot}
+              {activeTab === "review" ? (
+                <ReviewView
+                  snapshot={project}
                   onFetchDiff={getTaskDiff}
                   onApproveTask={async (taskId, notes) => {
                     await approveTask(taskId, notes);
@@ -1044,20 +819,10 @@ export function App() {
                 />
               ) : null}
 
-              {activeTab === "plan" ? (
-                <PlanView
-                  snapshot={snapshot}
-                  onFetchStarterPrompt={getStarterPrompt}
-                  onNavigateTab={setActiveTab}
-                  onInspectTask={handleInspectTask}
-                  onNotify={notify}
-                />
-              ) : null}
-
               {activeTab === "map" ? (
                 <MapView
-                  key={snapshot.repo_root}
-                  snapshot={snapshot}
+                  key={project.repo_root}
+                  snapshot={project}
                   theme={theme}
                   onFetchMap={getProjectMap}
                   onNotify={notify}
@@ -1071,32 +836,32 @@ export function App() {
                   <span
                     className="gary-preview-pill"
                     title={`Running outside Tauri WebView using local mock state · Synced ${new Date(
-                      snapshot.generated_at,
+                      project.generated_at,
                     ).toLocaleString()}`}
                   >
                     <span className="gary-status-dot gary-status-dot--warn" aria-hidden="true" />
-                    Preview Mode (Browser Mock) · {formatRelativeSync(snapshot.generated_at, nowMs)}
+                    Preview Mode (Browser Mock) · {formatRelativeTime(project.generated_at, nowMs)}
                   </span>
                 ) : (
                   <span
                     className="gary-live-pill"
-                    title={`Snapshot synced ${formatRelativeSync(
-                      snapshot.generated_at,
+                    title={`Snapshot synced ${formatRelativeTime(
+                      project.generated_at,
                       nowMs,
-                    )} (${new Date(snapshot.generated_at).toLocaleString()})`}
+                    )} (${new Date(project.generated_at).toLocaleString()})`}
                   >
                     <span className="gary-status-dot gary-status-dot--live" aria-hidden="true" />
-                    Connected · Live · {formatRelativeSync(snapshot.generated_at, nowMs)}
+                    Connected · Live · {formatRelativeTime(project.generated_at, nowMs)}
                   </span>
                 )}
                 <span className="gary-statusbar__meta">
-                  {snapshot.tasks.length} tasks · {snapshot.locks.length} locks
+                  {project.tasks.length} tasks · {project.locks.length} locks
                 </span>
               </div>
 
               <div className="gary-statusbar__right">
                 <span className="gary-statusbar__hint">
-                  <kbd className="gary-kbd">1</kbd>–<kbd className="gary-kbd">6</kbd> views
+                  <kbd className="gary-kbd">1</kbd>–<kbd className="gary-kbd">{NAV_ITEMS.length}</kbd> views
                 </span>
                 <button
                   type="button"
@@ -1112,7 +877,7 @@ export function App() {
 
           <SettingsModal
             open={settingsOpen}
-            config={snapshot.workflow_config}
+            config={project.workflow_config}
             onSave={async (cfg) => {
               const updated = await updateWorkflowConfig(cfg);
               notify("Workflow settings saved");
@@ -1123,7 +888,7 @@ export function App() {
 
           <TakeoverModal
             open={takeoverModalOpen}
-            request={snapshot.pending_takeover}
+            request={project.pending_takeover}
             busy={takeoverBusy}
             onApprove={async (requestId) => {
               await handleTakeoverAction("approve", requestId);
@@ -1132,8 +897,8 @@ export function App() {
               await handleTakeoverAction("deny", requestId);
             }}
             onDefer={() => {
-              if (snapshot.pending_takeover) {
-                setDismissedTakeoverId(snapshot.pending_takeover.request_id);
+              if (project.pending_takeover) {
+                setDismissedTakeoverId(project.pending_takeover.request_id);
               }
             }}
           />

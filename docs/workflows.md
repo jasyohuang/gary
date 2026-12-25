@@ -13,7 +13,7 @@ G.A.R.Y. coordinates multiple AI coding sessions without taking over your termin
 
 1. **`gary-brainstorm` (Product & Idea Shaping):** Use at the start of a new project or major feature when requirements are still open. Runs 3–5 focused discovery questions per round, compares 2–3 product/architecture approaches with tradeoffs, writes an approved **`docs/BLUEPRINT.md`**, and outputs a copy-paste **`gary-mastermind` Kickoff Prompt**. Never edits app code or calls mutating MCP tools.
 2. **`gary-mastermind` (Technical Architect & Gatekeeper):** Reads `docs/BLUEPRINT.md` (if present, inheriting settled decisions into `mastermind_doc`), maps the CodeGraph (`query_graph`), freezes shared interfaces via module locks (`plan_tasks`), asks for **Starter Prompts** vs. **Direct Sub-threads**, groups tasks into Execution Waves, and validates submitted branches.
-3. **`gary-worker` (Isolated Implementer):** Claims one task into an isolated git worktree (`gary/<task_id>`), checks prior `attempts` (`rejected_approach`/`error_log`) and active locks before editing, runs tests, and submits to `[4] Gate`.
+3. **`gary-worker` (Isolated Implementer):** Claims one task into an isolated git worktree (`gary/<task_id>`), checks prior `attempts` (`rejected_approach`/`error_log`) and active locks before editing, runs tests, and submits to `4 Review`.
 
 ---
 
@@ -27,8 +27,8 @@ When the Mastermind calls `plan_tasks`, G.A.R.Y. builds a validated acyclic depe
 
 Whether a wave is marked `parallel` or `serial` depends on both the DAG and your `max_parallel_workers` setting (`gary config --max-workers <N>`):
 
-- **`parallel`:** Wave has more than one non-`done` task **and** `max_parallel_workers > 1`. Safe to run concurrently in separate panes or subagents because Mastermind partitioned them along low-coupling boundaries (`query_graph(..., depth=2)`).
-- **`serial`:** Wave has only one active task, depends on upstream merges from earlier waves, or `max_parallel_workers` is set to `1`.
+- **`parallel`:** Wave has more than one non-`done` task, at least two of them change different files, **and** `max_parallel_workers > 1`. Safe to run concurrently in separate panes or subagents because Mastermind partitioned them along low-coupling boundaries (`query_graph(..., depth=2)`).
+- **`serial`:** Wave has only one active task, all its tasks change the same files, depends on upstream merges from earlier waves, or `max_parallel_workers` is set to `1`.
 
 Inspect waves anytime with zero LLM tokens:
 
@@ -37,7 +37,15 @@ gary ask "waves"
 gary ask "waves" --json
 ```
 
-In `gary tui` `[2] Board`, tasks display wave and parallelism badges directly: `W1∥` for parallel tasks and `W2→` for serial dependencies. Downstream tasks cannot be claimed (`claim_task` rejects with `"blocked by unfinished dependency"`) until all upstream `depends_on` tasks are merged and marked `done`.
+### Tasks that change the same files
+
+Two tasks in one wave can still list the same file, or a folder and a file inside it, in `modules`. Running them side by side ends in a merge conflict, so G.A.R.Y. keeps them apart:
+
+- `gary ask "waves"`, starter prompts and both dashboards name the tasks that share files.
+- `claim_task()` without a `task_id` skips a task while one that shares its files is in progress or in review. If only such tasks are left, it says so.
+- `claim_task(task_id=...)` still works, and returns an `overlap_warning`.
+
+In `gary tui` `2 Tasks`, tasks display wave and parallelism badges directly: `W1∥` for parallel tasks and `W2→` for serial dependencies. Downstream tasks cannot be claimed (`claim_task` rejects with `"blocked by unfinished dependency"`) until all upstream `depends_on` tasks are merged and marked `done`.
 
 ---
 
@@ -58,7 +66,7 @@ Each generated Starter Prompt includes everything a cold worker session needs:
 6. Any `Prior Dead Ends / Errors (DO NOT REPEAT)` from earlier failed/abandoned attempts.
 7. Exact `submit_or_review(action="submit")` completion instruction.
 
-Grab Starter Prompts from Mastermind's output, press **`s`** in `gary tui` `[2] Board`, or run:
+Grab Starter Prompts from Mastermind's output, press **`s`** in `gary tui` `2 Tasks`, or run:
 
 ```sh
 gary ask "prompts"             # Print all open task Starter Prompts by wave
@@ -87,7 +95,7 @@ Two workflow settings (`gary config`) control how finished work is reviewed and 
 ### Default: Human-in-the-Loop (`human_triggered` + `tui_gate`)
 
 - After outputting Starter Prompts for a wave, the Mastermind **stops and waits**—it never polls `sync_state()` in a loop, so zero tokens are wasted waiting for workers.
-- When workers submit (`status = 'review'`), you inspect their diffs in `gary tui` `[4] Gate`:
+- When workers submit (`status = 'review'`), you inspect their diffs in `gary tui` `4 Review`:
   - Press **`[`** / **`]`** to jump between diff hunks.
   - Press **`M`** (then `y` to confirm) to run `git merge --no-ff` into `main`, remove the worktree, release task-owned locks, and mark the task `done`.
   - Press **`X`** to reject with feedback notes, returning the task to `ready` (preserving the worktree).
@@ -131,7 +139,7 @@ Every attempt row stores `attempt_id`, `task_id`, `session_id`, `model`, `outcom
   - `checkpoint`: durable milestone note.
   - `failed`: captures exact stderr/test errors in `error_log` and what failed in `rejected_approach` while continuing work.
   - `abandoned`: captures the dead end, clears `assigned_session_id`, and resets the task to `ready` (preserving the worktree) for another model.
-- **Review rejections (`submit_or_review(action="reject")` or `X` in Gate):**
+- **Review rejections (`submit_or_review(action="reject")` or `X` in Review):**
   - Logs `outcome = 'rejected'` with `rejected_approach = notes` and resets the task to `ready` while keeping the worktree intact.
   - **3-strike safeguard:** On the **3rd rejection**, G.A.R.Y. automatically transitions the task to `blocked` instead of `ready` so Mastermind or the human can re-scope or split the task before retrying.
 
@@ -180,7 +188,7 @@ Paths are normalized (`./` stripped, `\` converted to `/`, trailing `/` removed)
 | :--- | :--- | :--- | :--- |
 | **Shared-interface freeze** | Mastermind (`plan_tasks` `locks`) | `null` | Blocks **all** workers until expired (`expires_in_minutes`) or cleared |
 | **Task-exclusive lock** | Mastermind (`plan_tasks` `locks`) | `"T001"` | Only `T001` may commit matching paths; auto-released when `T001` is approved/merged |
-| **Human lock** | Human (`l` in `gary tui` `[3] Radar`) | `null` | Blocks **every** task unconditionally (even tasks holding a task-exclusive lock on a subpath) until toggled off with `l` |
+| **Human lock** | Human (`l` in `gary tui` `3 Files`) | `null` | Blocks **every** task unconditionally (even tasks holding a task-exclusive lock on a subpath) until toggled off with `l` |
 
 Inspect active locks anytime:
 
@@ -241,7 +249,7 @@ Just as Workers log dead ends in `attempts`, **Masterminds maintain living conti
 2. **Ongoing checkpoints:** At wave boundaries, reviews, and key decisions, Mastermind calls `sync_state(checkpoint={...}, checkpoint_summary="...")`. Each patch merges cleanly (`None` fields preserve prior sections), increments `doc.revision`, and writes an immutable snapshot to `mastermind_log`.
 3. **Pre-limit handoff:** Before running out of tokens or ending a long session, Mastermind calls `sync_state(handoff=true, checkpoint={..., takeover_notes: "..."}, checkpoint_summary="...")`, logging an explicit `"handoff"` entry in `mastermind_log`.
 4. **Zero-token takeover prompt export:** Generate a complete, ready-to-paste **Mastermind Takeover Prompt** anytime without burning LLM tokens:
-   - **From `gary tui` (`[1] Pulse` or any view):** Press **`T`** (copies via OSC 52 / OS clipboard) and inspect the Continuity summary + recent `mastermind_log` entries in the Session Inspector.
+   - **From `gary tui` (`1 Home` or any view):** Press **`T`** (copies via OSC 52 / OS clipboard) and inspect the Continuity summary + recent `mastermind_log` entries in the details panel.
    - **From the CLI:**
      ```sh
      gary ask "takeover" --copy

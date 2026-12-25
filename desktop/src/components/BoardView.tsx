@@ -14,9 +14,22 @@ import type {
   TaskDto,
   WaveDto,
 } from "../types/gary";
+import { copyTextToClipboard } from "../lib/clipboard";
+import {
+  buildTaskMap,
+  plural,
+  STAGE_LABELS,
+  taskStage,
+  waitingReason,
+  type TaskStage,
+} from "../lib/tasks";
 
 export interface BoardViewProps {
   snapshot: DesktopSnapshot;
+  mode: BoardMode;
+  /** Layout buttons shared with the plan, shown next to the title. */
+  switcher?: React.ReactNode;
+  onInspectTask?: (taskId: string, preferredTab?: "tasks" | "review") => void;
   onFetchStarterPrompt?: (taskId: string) => Promise<StarterPromptDto>;
   onRethinkTask: (taskId: string, note: string) => Promise<void>;
   focusedTaskId?: string | null;
@@ -25,13 +38,6 @@ export interface BoardViewProps {
 }
 
 type BoardMode = "kanban" | "dag";
-type KanbanColumnId =
-  | "ready"
-  | "in_progress"
-  | "review"
-  | "blocked"
-  | "orphaned"
-  | "done";
 
 interface DagEdge {
   id: string;
@@ -44,40 +50,17 @@ interface DagEdge {
   satisfied: boolean;
 }
 
-const KANBAN_COLUMNS: Array<{ id: KanbanColumnId; label: string; description: string }> = [
-  { id: "ready", label: "Ready", description: "Unblocked & claimable" },
-  { id: "in_progress", label: "In Progress", description: "Active worker sessions" },
-  { id: "review", label: "Review", description: "Awaiting Gate review" },
-  { id: "blocked", label: "Blocked", description: "Waiting on dependencies" },
-  { id: "orphaned", label: "Orphaned", description: "Session lost or abandoned" },
-  { id: "done", label: "Done", description: "Approved & merged" },
+const KANBAN_COLUMNS: Array<{ id: TaskStage; description: string }> = [
+  { id: "ready", description: "Hand one to an agent" },
+  { id: "in_progress", description: "An agent is on it" },
+  { id: "review", description: "Finished, check it" },
+  { id: "blocked", description: "Can't start yet" },
+  { id: "orphaned", description: "Needs your help" },
+  { id: "done", description: "Merged" },
 ];
 
-function getUnmetDependencies(task: TaskDto, taskMap: Map<string, TaskDto>): string[] {
-  return task.depends_on.filter((depId) => {
-    const dep = taskMap.get(depId);
-    return !dep || dep.status !== "done";
-  });
-}
-
-function getKanbanColumn(task: TaskDto, taskMap: Map<string, TaskDto>): KanbanColumnId {
-  switch (task.status) {
-    case "done":
-      return "done";
-    case "review":
-      return "review";
-    case "in_progress":
-      return "in_progress";
-    case "orphaned":
-      return "orphaned";
-    case "blocked":
-      return "blocked";
-    case "ready":
-      return getUnmetDependencies(task, taskMap).length > 0 ? "blocked" : "ready";
-    default:
-      return getUnmetDependencies(task, taskMap).length > 0 ? "blocked" : "ready";
-  }
-}
+/** Older finished tasks stay behind a button so they don't bury current work. */
+const DONE_PREVIEW = 6;
 
 function formatTimestamp(ms: number): string {
   if (!ms) return "—";
@@ -140,43 +123,18 @@ function buildFallbackStarterPrompt(
   };
 }
 
-async function copyTextToClipboard(text: string): Promise<boolean> {
-  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // Fallback below
-    }
-  }
-  if (typeof document !== "undefined") {
-    try {
-      const textarea = document.createElement("textarea");
-      textarea.value = text;
-      textarea.setAttribute("readonly", "true");
-      textarea.style.position = "fixed";
-      textarea.style.opacity = "0";
-      document.body.appendChild(textarea);
-      textarea.select();
-      const ok = document.execCommand("copy");
-      document.body.removeChild(textarea);
-      return ok;
-    } catch {
-      return false;
-    }
-  }
-  return false;
-}
-
 export function BoardView({
   snapshot,
+  mode,
+  switcher,
+  onInspectTask,
   onFetchStarterPrompt,
   onRethinkTask,
   focusedTaskId,
   onClearFocusedTask,
   onNotify,
 }: BoardViewProps) {
-  const [mode, setMode] = useState<BoardMode>("kanban");
+  const [showAllDone, setShowAllDone] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [hoveredTaskId, setHoveredTaskId] = useState<string | null>(null);
@@ -202,13 +160,7 @@ export function BoardView({
     height: 0,
   });
 
-  const taskMap = useMemo(() => {
-    const map = new Map<string, TaskDto>();
-    for (const t of snapshot.tasks) {
-      map.set(t.task_id, t);
-    }
-    return map;
-  }, [snapshot.tasks]);
+  const taskMap = useMemo(() => buildTaskMap(snapshot.tasks), [snapshot.tasks]);
 
   const sessionMap = useMemo(() => {
     const map = new Map<string, SessionDto>();
@@ -247,7 +199,7 @@ export function BoardView({
   );
 
   const groupedKanban = useMemo(() => {
-    const columns: Record<KanbanColumnId, TaskDto[]> = {
+    const columns: Record<TaskStage, TaskDto[]> = {
       ready: [],
       in_progress: [],
       review: [],
@@ -257,8 +209,9 @@ export function BoardView({
     };
     const sorted = [...filteredTasks].sort((a, b) => b.priority - a.priority);
     for (const task of sorted) {
-      columns[getKanbanColumn(task, taskMap)].push(task);
+      columns[taskStage(task, taskMap)].push(task);
     }
+    columns.done.sort((a, b) => b.updated_at - a.updated_at);
     return columns;
   }, [filteredTasks, taskMap]);
 
@@ -289,6 +242,8 @@ export function BoardView({
     [selectedTaskId, taskMap],
   );
 
+  const selectedWaiting = selectedTask ? waitingReason(selectedTask, taskMap) : null;
+
   const lastHandledFocusRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -301,7 +256,6 @@ export function BoardView({
     if (!match) return;
     lastHandledFocusRef.current = focusedTaskId;
     setSelectedTaskId(match.task_id);
-    setMode("kanban");
     if (!filteredTaskIds.has(match.task_id)) {
       setSearchQuery("");
     }
@@ -315,6 +269,12 @@ export function BoardView({
     setRethinkOpen(false);
     setRethinkNote("");
     setRethinkError(null);
+    // Opening the details narrows the board, which can push the card out of view.
+    if (selectedTaskId) {
+      document
+        .querySelector(`.gary-task-card[data-task-id="${CSS.escape(selectedTaskId)}"]`)
+        ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
   }, [selectedTaskId]);
 
   const setCardRef = useCallback(
@@ -403,8 +363,7 @@ export function BoardView({
   const handleCopyStarterPrompt = async (task: TaskDto) => {
     setStarterLoadingId(task.task_id);
     setStarterError(null);
-    const unmet = getUnmetDependencies(task, taskMap);
-    const canStartNow = task.status === "ready" && unmet.length === 0;
+    const canStartNow = taskStage(task, taskMap) === "ready";
 
     let dto: StarterPromptDto;
     try {
@@ -417,7 +376,7 @@ export function BoardView({
       const copied = await copyTextToClipboard(dto.prompt_text);
       if (copied) {
         setCopiedTaskId(task.task_id);
-        onNotify?.(`Copied Starter Prompt for ${task.task_id}`);
+        onNotify?.(`Copied starter prompt for ${task.task_id}`);
         window.setTimeout(() => {
           setCopiedTaskId((curr) => (curr === task.task_id ? null : curr));
         }, 2000);
@@ -431,7 +390,7 @@ export function BoardView({
       setStarterPrompt(fallback);
       const fallbackCopied = await copyTextToClipboard(fallback.prompt_text);
       if (fallbackCopied) {
-        onNotify?.(`Copied fallback Starter Prompt for ${task.task_id}`);
+        onNotify?.(`Copied starter prompt for ${task.task_id}`);
       }
       setStarterError(
         err instanceof Error
@@ -448,27 +407,27 @@ export function BoardView({
     if (!selectedTask) return;
     const trimmed = rethinkNote.trim();
     if (!trimmed) {
-      setRethinkError("Please enter guidance notes explaining what needs to be rethought.");
+      setRethinkError("Add a note so the next attempt goes differently.");
       return;
     }
     setRethinkSubmitting(true);
     setRethinkError(null);
     try {
       await onRethinkTask(selectedTask.task_id, trimmed);
-      onNotify?.(`Submitted Rethink for ${selectedTask.task_id}`);
+      onNotify?.(`${selectedTask.task_id} will start over`);
       setRethinkOpen(false);
       setRethinkNote("");
     } catch (err) {
-      setRethinkError(err instanceof Error ? err.message : "Failed to rethink task.");
+      setRethinkError(err instanceof Error ? err.message : "Could not start the task over.");
     } finally {
       setRethinkSubmitting(false);
     }
   };
 
   const renderTaskCard = (task: TaskDto, inDag = false) => {
-    const unmet = getUnmetDependencies(task, taskMap);
-    const column = getKanbanColumn(task, taskMap);
-    const readyToLaunch = task.status === "ready" && unmet.length === 0;
+    const column = taskStage(task, taskMap);
+    const readyToLaunch = column === "ready";
+    const waiting = waitingReason(task, taskMap);
     const session = task.assigned_session_id
       ? sessionMap.get(task.assigned_session_id)
       : undefined;
@@ -504,28 +463,19 @@ export function BoardView({
         <div className="gary-task-card__header">
           <span className="gary-task-id">{task.task_id}</span>
           <div className="gary-task-card__badges">
-            <span className="gary-badge gary-badge--wave">W{task.wave}</span>
-            <span className="gary-badge gary-badge--priority">P{task.priority}</span>
             {(task.complexity || task.recommended_model) && (
               <span
                 className="gary-badge gary-badge--tier"
-                title="Recommended model routing tier"
+                title="Suggested difficulty and model"
               >
                 {[task.complexity, task.recommended_model].filter(Boolean).join(" · ")}
-              </span>
-            )}
-            {readyToLaunch && (
-              <span className="gary-badge gary-badge--launch-ready">Ready to launch</span>
-            )}
-            {column === "blocked" && (
-              <span className="gary-badge gary-badge--blocked">
-                Blocked ({unmet.length})
               </span>
             )}
           </div>
         </div>
 
         <h4 className="gary-task-card__title">{task.title}</h4>
+        {waiting && <p className="gary-task-card__waiting">{waiting}</p>}
 
         {task.modules.length > 0 && (
           <div className="gary-task-card__modules">
@@ -542,25 +492,6 @@ export function BoardView({
           </div>
         )}
 
-        {task.depends_on.length > 0 && (
-          <div className="gary-task-card__deps">
-            <span className="gary-deps-label">Deps:</span>
-            {task.depends_on.map((depId) => {
-              const depDone = taskMap.get(depId)?.status === "done";
-              return (
-                <span
-                  key={depId}
-                  className={`gary-dep-pill ${
-                    depDone ? "gary-dep-pill--done" : "gary-dep-pill--pending"
-                  }`}
-                >
-                  {depId}
-                </span>
-              );
-            })}
-          </div>
-        )}
-
         <div className="gary-task-card__footer">
           <div className="gary-task-card__meta">
             {session && (
@@ -572,33 +503,45 @@ export function BoardView({
                 {session.model ?? session.client_name}
               </span>
             )}
-            {task.attempts.length > 0 && (
+            {(failedAttempts > 0 || task.attempts.length > 1) && (
               <span
                 className={`gary-attempts-badge ${
                   failedAttempts > 0 ? "gary-attempts-badge--warn" : ""
                 }`}
               >
-                {task.attempts.length} attempt{task.attempts.length === 1 ? "" : "s"}
+                {plural(task.attempts.length, "attempt")}
               </span>
             )}
           </div>
-          <button
-            type="button"
-            className="gary-btn gary-btn--xs gary-btn--ghost"
-            onClick={(e) => {
-              e.stopPropagation();
-              setSelectedTaskId(task.task_id);
-              void handleCopyStarterPrompt(task);
-            }}
-            disabled={starterLoadingId === task.task_id}
-            title="Copy Starter Prompt"
-          >
-            {copiedTaskId === task.task_id
-              ? "Copied!"
-              : starterLoadingId === task.task_id
-                ? "Copying..."
-                : "Copy Prompt"}
-          </button>
+          {column === "ready" || task.status === "orphaned" ? (
+            <button
+              type="button"
+              className="gary-btn gary-btn--xs gary-btn--secondary"
+              onClick={(e) => {
+                e.stopPropagation();
+                void handleCopyStarterPrompt(task);
+              }}
+              disabled={starterLoadingId === task.task_id}
+              title="Copy the prompt that starts an agent on this task"
+            >
+              {copiedTaskId === task.task_id
+                ? "Copied!"
+                : starterLoadingId === task.task_id
+                  ? "Copying..."
+                  : "Copy prompt"}
+            </button>
+          ) : column === "review" && onInspectTask ? (
+            <button
+              type="button"
+              className="gary-btn gary-btn--xs gary-btn--primary"
+              onClick={(e) => {
+                e.stopPropagation();
+                onInspectTask(task.task_id, "review");
+              }}
+            >
+              Review
+            </button>
+          ) : null}
         </div>
       </div>
     );
@@ -607,73 +550,38 @@ export function BoardView({
   const activeFocusTaskId = hoveredTaskId ?? selectedTaskId;
 
   return (
-    <section className="gary-view gary-board-view" aria-label="Task Board and Wave DAG">
-      <header className="gary-view-toolbar gary-board-toolbar">
-        <div className="gary-board-toolbar__left">
-          <h2 className="gary-view-title">Task Board</h2>
-          <div className="gary-board-stats">
-            <span className="gary-stat-pill">Total: {snapshot.tasks.length}</span>
-            <span className="gary-stat-pill gary-stat-pill--ready">
-              Ready: {groupedKanban.ready.length}
-            </span>
-            <span className="gary-stat-pill gary-stat-pill--active">
-              Active: {groupedKanban.in_progress.length}
-            </span>
-            <span className="gary-stat-pill gary-stat-pill--review">
-              Review: {groupedKanban.review.length}
-            </span>
-            <span className="gary-stat-pill gary-stat-pill--done">
-              Done: {groupedKanban.done.length}
-            </span>
-          </div>
-        </div>
-
-        <div className="gary-board-toolbar__right">
-          <input
-            type="search"
-            className="gary-input gary-search-input"
-            placeholder="Filter tasks, IDs, or modules..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            aria-label="Filter tasks"
-          />
-          <div className="gary-segmented-control" role="tablist" aria-label="Board layout">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === "kanban"}
-              className={`gary-segmented-btn${
-                mode === "kanban" ? " gary-segmented-btn--active" : ""
-              }`}
-              onClick={() => setMode("kanban")}
-            >
-              Kanban Columns
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === "dag"}
-              className={`gary-segmented-btn${
-                mode === "dag" ? " gary-segmented-btn--active" : ""
-              }`}
-              onClick={() => setMode("dag")}
-            >
-              Wave / DAG
-            </button>
-          </div>
-        </div>
+    <section className="gary-view gary-board-view" aria-label="Tasks">
+      <header className="gary-view-toolbar gary-tasks-toolbar">
+        <h2 className="gary-view-title">Tasks</h2>
+        {switcher}
+        <input
+          type="search"
+          className="gary-input gary-search-input gary-tasks-toolbar__search"
+          placeholder="Filter by name, ID or file..."
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          aria-label="Filter tasks"
+        />
       </header>
 
       <div className="gary-board-workspace">
         <div className="gary-board-main">
           {snapshot.tasks.length === 0 ? (
             <div className="gary-empty-state">
-              <p>No tasks planned yet for {snapshot.project_name}.</p>
+              <p>
+                No tasks yet. Home shows how to get a plan for {snapshot.project_name}.
+              </p>
             </div>
           ) : mode === "kanban" ? (
             <div className="gary-kanban-grid">
-              {KANBAN_COLUMNS.map((col) => {
-                const items = groupedKanban[col.id];
+              {KANBAN_COLUMNS.filter(
+                // Being stuck is an exception, so its column only appears when needed.
+                (col) => col.id !== "orphaned" || groupedKanban.orphaned.length > 0,
+              ).map((col) => {
+                const all = groupedKanban[col.id];
+                const hideOlder =
+                  col.id === "done" && !showAllDone && !searchQuery.trim();
+                const items = hideOlder ? all.slice(0, DONE_PREVIEW) : all;
                 return (
                   <div
                     key={col.id}
@@ -682,16 +590,25 @@ export function BoardView({
                   >
                     <div className="gary-kanban-column__header">
                       <div>
-                        <h3 className="gary-kanban-column__title">{col.label}</h3>
+                        <h3 className="gary-kanban-column__title">{STAGE_LABELS[col.id]}</h3>
                         <span className="gary-kanban-column__desc">{col.description}</span>
                       </div>
-                      <span className="gary-count-badge">{items.length}</span>
+                      <span className="gary-count-badge">{all.length}</span>
                     </div>
                     <div className="gary-kanban-column__body">
                       {items.length === 0 ? (
                         <div className="gary-column-empty">No tasks</div>
                       ) : (
                         items.map((task) => renderTaskCard(task, false))
+                      )}
+                      {all.length > items.length && (
+                        <button
+                          type="button"
+                          className="gary-btn gary-btn--xs gary-btn--ghost"
+                          onClick={() => setShowAllDone(true)}
+                        >
+                          Show {all.length - items.length} older
+                        </button>
                       )}
                     </div>
                   </div>
@@ -771,8 +688,7 @@ export function BoardView({
                     .map((id) => taskMap.get(id))
                     .filter((t): t is TaskDto => Boolean(t && filteredTaskIds.has(t.task_id)));
                   const launchableCount = waveTasks.filter(
-                    (t) =>
-                      t.status === "ready" && getUnmetDependencies(t, taskMap).length === 0,
+                    (t) => taskStage(t, taskMap) === "ready",
                   ).length;
                   const allDone =
                     waveTasks.length > 0 && waveTasks.every((t) => t.status === "done");
@@ -782,12 +698,12 @@ export function BoardView({
                       <div className="gary-wave-column__header">
                         <div className="gary-wave-column__title-row">
                           <h3 className="gary-wave-column__title">
-                            Wave {wave.wave_number}
+                            Step {wave.wave_number}
                           </h3>
                           <span
                             className={`gary-badge gary-badge--wave-mode gary-badge--${wave.mode}`}
                           >
-                            {wave.mode}
+                            {wave.mode === "parallel" ? "side by side" : "one at a time"}
                           </span>
                         </div>
                         <div className="gary-wave-column__meta">
@@ -797,17 +713,28 @@ export function BoardView({
                             </span>
                           ) : launchableCount > 0 ? (
                             <span className="gary-wave-status gary-wave-status--ready">
-                              {launchableCount} ready to launch
+                              {launchableCount} ready to start
                             </span>
                           ) : (
                             <span className="gary-wave-status gary-wave-status--waiting">
                               {wave.blocked_by_waves.length > 0
-                                ? `After Wave ${wave.blocked_by_waves.join(", ")}`
+                                ? `After step ${wave.blocked_by_waves.join(", ")}`
                                 : "Waiting"}
                             </span>
                           )}
                         </div>
                       </div>
+
+                      {(wave.overlaps ?? []).map((o) => (
+                        <p
+                          key={`${o.task_a}-${o.task_b}`}
+                          className="gary-task-card__waiting"
+                          title={o.modules.join("\n")}
+                        >
+                          {o.task_a} and {o.task_b} change the same files. Do one after the
+                          other.
+                        </p>
+                      ))}
 
                       <div className="gary-wave-column__tasks">
                         {waveTasks.length === 0 ? (
@@ -828,22 +755,22 @@ export function BoardView({
           <aside
             className="gary-inspector-drawer"
             role="dialog"
-            aria-label={`Task ${selectedTask.task_id} Inspector`}
+            aria-label={`Task ${selectedTask.task_id} details`}
           >
             <div className="gary-inspector-drawer__header">
               <div>
                 <div className="gary-inspector-drawer__eyebrow">
                   <span className="gary-task-id">{selectedTask.task_id}</span>
                   <span
-                    className={`gary-badge gary-badge--status-${getKanbanColumn(
+                    className={`gary-badge gary-badge--status-${taskStage(
                       selectedTask,
                       taskMap,
                     )}`}
                   >
-                    {getKanbanColumn(selectedTask, taskMap)}
+                    {STAGE_LABELS[taskStage(selectedTask, taskMap)]}
                   </span>
                   <span className="gary-badge gary-badge--wave">
-                    Wave {selectedTask.wave}
+                    Step {selectedTask.wave}
                   </span>
                 </div>
                 <h3 className="gary-inspector-drawer__title">{selectedTask.title}</h3>
@@ -852,36 +779,53 @@ export function BoardView({
                 type="button"
                 className="gary-btn gary-btn--icon"
                 onClick={() => setSelectedTaskId(null)}
-                aria-label="Close inspector"
+                aria-label="Close details"
               >
                 ×
               </button>
             </div>
 
-            <div className="gary-inspector-drawer__actions">
-              <button
-                type="button"
-                className="gary-btn gary-btn--primary"
-                onClick={() => void handleCopyStarterPrompt(selectedTask)}
-                disabled={starterLoadingId === selectedTask.task_id}
-              >
-                {copiedTaskId === selectedTask.task_id
-                  ? "Copied Starter Prompt!"
-                  : starterLoadingId === selectedTask.task_id
-                    ? "Generating Prompt..."
-                    : "Copy Starter Prompt"}
-              </button>
-              <button
-                type="button"
-                className="gary-btn gary-btn--warn"
-                onClick={() => {
-                  setRethinkOpen((prev) => !prev);
-                  setRethinkError(null);
-                }}
-              >
-                Rethink Task
-              </button>
-            </div>
+            {selectedTask.status !== "done" && (
+              <div className="gary-inspector-drawer__actions">
+                {selectedTask.status === "review" && onInspectTask ? (
+                  <button
+                    type="button"
+                    className="gary-btn gary-btn--primary"
+                    onClick={() => onInspectTask(selectedTask.task_id, "review")}
+                  >
+                    Review changes
+                  </button>
+                ) : selectedTask.status === "blocked" ? null : (
+                  <button
+                    type="button"
+                    className="gary-btn gary-btn--primary"
+                    onClick={() => void handleCopyStarterPrompt(selectedTask)}
+                    disabled={starterLoadingId === selectedTask.task_id}
+                  >
+                    {copiedTaskId === selectedTask.task_id
+                      ? "Copied starter prompt!"
+                      : starterLoadingId === selectedTask.task_id
+                        ? "Copying..."
+                        : "Copy starter prompt"}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="gary-btn gary-btn--ghost"
+                  title="Stop this attempt and start the task again with new guidance"
+                  onClick={() => {
+                    setRethinkOpen((prev) => !prev);
+                    setRethinkError(null);
+                  }}
+                >
+                  Start over with a note
+                </button>
+              </div>
+            )}
+
+            {selectedWaiting && (
+              <div className="gary-alert gary-alert--amber">{selectedWaiting}</div>
+            )}
 
             {starterError && (
               <div className="gary-alert gary-alert--amber">{starterError}</div>
@@ -891,8 +835,8 @@ export function BoardView({
               <div className="gary-starter-preview">
                 <div className="gary-starter-preview__header">
                   <span>
-                    Starter Prompt ({starterPrompt.execution_mode} ·{" "}
-                    {starterPrompt.can_start_now ? "can start now" : "blocked"})
+                    Starter prompt
+                    {starterPrompt.can_start_now ? "" : " (this task can't start yet)"}
                   </span>
                   <button
                     type="button"
@@ -911,16 +855,16 @@ export function BoardView({
             {rethinkOpen && (
               <form className="gary-rethink-box" onSubmit={handleConfirmRethink}>
                 <h4 className="gary-rethink-box__title">
-                  Rethink {selectedTask.task_id}
+                  Start {selectedTask.task_id} over
                 </h4>
                 <p className="gary-rethink-box__desc">
-                  Reset this task for replanning and record guidance notes for the next
-                  attempt.
+                  The task goes back to “Ready to start”. The next agent sees your note and
+                  what was already tried.
                 </p>
                 <textarea
                   className="gary-textarea"
                   rows={3}
-                  placeholder="Describe why this task needs a rethink and what should change..."
+                  placeholder="What should the next attempt do differently?"
                   value={rethinkNote}
                   onChange={(e) => setRethinkNote(e.target.value)}
                   disabled={rethinkSubmitting}
@@ -942,7 +886,7 @@ export function BoardView({
                     className="gary-btn gary-btn--warn"
                     disabled={rethinkSubmitting}
                   >
-                    {rethinkSubmitting ? "Submitting..." : "Confirm Rethink"}
+                    {rethinkSubmitting ? "Working..." : "Start over"}
                   </button>
                 </div>
               </form>
@@ -950,21 +894,21 @@ export function BoardView({
 
             <div className="gary-inspector-drawer__body">
               <div className="gary-inspector-section">
-                <h4>Specification</h4>
+                <h4>What to build</h4>
                 <p className="gary-inspector-text">
-                  {selectedTask.spec || "No specification provided."}
+                  {selectedTask.spec || "No description."}
                 </p>
               </div>
 
               <div className="gary-inspector-section">
-                <h4>Acceptance Criteria</h4>
+                <h4>Done when</h4>
                 <p className="gary-inspector-text">
-                  {selectedTask.acceptance_criteria || "No acceptance criteria specified."}
+                  {selectedTask.acceptance_criteria || "Not specified."}
                 </p>
               </div>
 
               <div className="gary-inspector-section">
-                <h4>Dependencies ({selectedTask.depends_on.length})</h4>
+                <h4>Waits for</h4>
                 {selectedTask.depends_on.length === 0 ? (
                   <span className="gary-muted">None</span>
                 ) : (
@@ -990,7 +934,7 @@ export function BoardView({
               </div>
 
               <div className="gary-inspector-section">
-                <h4>Owned Modules ({selectedTask.modules.length})</h4>
+                <h4>Files it may change</h4>
                 {selectedTask.modules.length === 0 ? (
                   <span className="gary-muted">None declared</span>
                 ) : (
@@ -1017,40 +961,40 @@ export function BoardView({
               </div>
 
               <div className="gary-inspector-section">
-                <h4>Workspace &amp; Execution</h4>
+                <h4>Where it runs</h4>
                 <dl className="gary-kv-list">
                   <dt>Branch</dt>
                   <dd>
                     <code className="gary-code-inline">
-                      {selectedTask.branch_name ?? "Not provisioned"}
+                      {selectedTask.branch_name ?? "Created when the task starts"}
                     </code>
                   </dd>
-                  <dt>Worktree</dt>
+                  <dt>Folder</dt>
                   <dd>
                     <code className="gary-code-inline">
-                      {selectedTask.worktree_path ?? "Not provisioned"}
+                      {selectedTask.worktree_path ?? "Created when the task starts"}
                     </code>
                   </dd>
-                  <dt>Session</dt>
+                  <dt>Agent</dt>
                   <dd>
                     {selectedTask.assigned_session_id
                       ? (() => {
                           const s = sessionMap.get(selectedTask.assigned_session_id);
                           return s
                             ? `${s.model ?? s.client_name} (${s.session_id.slice(0, 8)}… · ${
-                                s.is_alive ? "alive" : "offline"
+                                s.is_alive ? "connected" : "disconnected"
                               })`
                             : selectedTask.assigned_session_id;
                         })()
-                      : "Unassigned"}
+                      : "Nobody yet"}
                   </dd>
                 </dl>
               </div>
 
               <div className="gary-inspector-section">
-                <h4>Attempts Ledger ({selectedTask.attempts.length})</h4>
+                <h4>History</h4>
                 {selectedTask.attempts.length === 0 ? (
-                  <span className="gary-muted">No recorded attempts yet.</span>
+                  <span className="gary-muted">Nothing yet.</span>
                 ) : (
                   <div className="gary-attempts-list">
                     {selectedTask.attempts.map((attempt) => (

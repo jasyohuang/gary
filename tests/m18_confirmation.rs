@@ -168,8 +168,8 @@ fn unlock_reports_unknown_paths_and_human_locks_as_before() {
     assert_eq!(
         stderr(&out).trim(),
         "error: src/human has a human lock, so nothing was released. Only a person can remove it: \
-         in `gary tui`, open [3 Radar], select src/human and press `l`; \
-         or in the G.A.R.Y. Desktop App, open Radar and click Unlock on src/human"
+         in `gary tui`, open 3 Files, select src/human and press `l`; \
+         or in the G.A.R.Y. Desktop App, open Files and click Unlock on src/human"
     );
     assert_eq!(fx.locks(), before);
 }

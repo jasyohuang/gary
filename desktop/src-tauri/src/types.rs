@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use gary::core::brief::{AttemptRecord, ExecutionWave, StarterPrompt, TaskRecord};
+use gary::core::brief::{AttemptRecord, ExecutionWave, ModuleOverlap, StarterPrompt, TaskRecord};
 use gary::core::config::WorkflowConfig;
 use gary::core::locks::LockRecord;
 use gary::core::map::ProjectMap;
@@ -64,10 +64,18 @@ pub struct TaskDto {
     pub plan_id: Option<String>,
     pub complexity: Option<String>,
     pub recommended_model: Option<String>,
+    /// Unmerged tasks changing the same files, which this task should wait for.
+    #[serde(default)]
+    pub overlaps_with: Vec<String>,
 }
 
 impl TaskDto {
-    pub fn from_record(task: TaskRecord, wave: usize, attempts: Vec<AttemptRecord>) -> Self {
+    pub fn from_record(
+        task: TaskRecord,
+        wave: usize,
+        attempts: Vec<AttemptRecord>,
+        overlaps_with: Vec<String>,
+    ) -> Self {
         Self {
             task_id: task.task_id,
             title: task.title,
@@ -87,6 +95,7 @@ impl TaskDto {
             plan_id: task.plan_id,
             complexity: task.complexity,
             recommended_model: task.recommended_model,
+            overlaps_with,
         }
     }
 }
@@ -175,11 +184,30 @@ impl From<ActiveLockInfo> for LockDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ModuleOverlapDto {
+    pub task_a: String,
+    pub task_b: String,
+    pub modules: Vec<String>,
+}
+
+impl From<ModuleOverlap> for ModuleOverlapDto {
+    fn from(o: ModuleOverlap) -> Self {
+        Self {
+            task_a: o.task_a,
+            task_b: o.task_b,
+            modules: o.modules,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct WaveDto {
     pub wave_number: usize,
     pub mode: String,
     pub task_ids: Vec<String>,
     pub blocked_by_waves: Vec<usize>,
+    #[serde(default)]
+    pub overlaps: Vec<ModuleOverlapDto>,
 }
 
 impl From<ExecutionWave> for WaveDto {
@@ -189,6 +217,7 @@ impl From<ExecutionWave> for WaveDto {
             mode: w.mode,
             task_ids: w.task_ids,
             blocked_by_waves: w.blocked_by_waves,
+            overlaps: w.overlaps.into_iter().map(ModuleOverlapDto::from).collect(),
         }
     }
 }

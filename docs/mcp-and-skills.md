@@ -201,7 +201,7 @@ Note: `hop2` is omitted (`skip_serializing_if = "Option::is_none"`) when `depth 
 Releases locks by the same rules as [`gary unlock`](cli-reference.md#gary-unlock), for one or more paths. Unlike `gary unlock`, which needs a person to confirm in a terminal, it does not ask: the mastermind role is what allows it.
 
 - **Exact match only:** Releases every active `mastermind` lock on each path, both shared locks and locks tied to a task. A leading `./`, a trailing `/`, and `\` separators are normalized. Locks on parent or child paths stay in place.
-- **Human locks are refused** with the same message as `gary unlock`. Only a person can remove them, in `gary tui` (`[3] Radar`, press `l`) or the Desktop App's Radar view.
+- **Human locks are refused** with the same message as `gary unlock`. Only a person can remove them, in `gary tui` (`3 Files`, press `l`) or the Desktop App's Files view.
 - **All or nothing:** If any path has a `human` lock or no active `mastermind` lock, the tool returns an error naming it and releases nothing.
 - **Order:** The role is checked first, then locks are released, then the checkpoint or handoff is saved. A refused release therefore saves no `checkpoint` or `handoff` from the same call and does not advance `last_sync`.
 - **Response:** Adds `released_locks`, a list of `{ "module_path", "task_id", "reason" }` (`task_id` is `null` for a shared lock). The field is absent when `release_locks` is omitted. `active_locks` shows the locks that remain.
@@ -382,6 +382,8 @@ Every field is optional; omitted/`null` fields preserve previously stored values
 | `task_id` | `string \| null` | No | Highest-priority unblocked `ready`/`orphaned` task | Explicit task ID to claim. |
 | `session_id` | `string \| null` | No (required when sharing MCP process) | Disambiguated | Session ID returned by `register_session`. |
 
+Without a `task_id`, `claim_task` skips tasks whose files are being changed by a task in progress or in review. Claiming such a task by ID works, and adds an `overlap_warning` to the response.
+
 #### Example Response (`ClaimResult`)
 
 ```json
@@ -452,7 +454,7 @@ Every field is optional; omitted/`null` fields preserve previously stored values
 **Role:** Role-split gate  
 **Description:**
 - **`action = "submit"` (`Worker` only):** Verifies `task.assigned_session_id == session_id` and `task.status == "in_progress"`. If the worktree is dirty, stages and commits all changes (`gary(<task_id>): <title>`), triggering the `gary hook pre-commit` module lock check. Logs an `attempts` row with `outcome = 'submitted'`, sets task `status = 'review'`, and marks the worker session `idle`.
-- **`action = "approve"` (`Mastermind` only):** Refused unless `workflow_config.merge_policy` is exactly `mastermind_approve`. Under the default `tui_gate`, a human approves in the Gate (`gary tui` or the Desktop App) instead. Verifies `task.status == "review"`. Runs `git merge --no-ff` of `gary/<task_id>` into the branch the task started from: G.A.R.Y. records the branch checked out when the task's branch is created, and refuses to approve, changing nothing, when a different branch or a detached `HEAD` is checked out. Tasks without a recorded branch merge into the checked-out branch. Then removes the linked worktree, sets task `status = 'done'`, releases task-scoped locks, and optionally stores `review_note:<task_id>` in `meta`.
+- **`action = "approve"` (`Mastermind` only):** Refused unless `workflow_config.merge_policy` is exactly `mastermind_approve`. Under the default `tui_gate`, a human approves in Review (`gary tui` or the Desktop App) instead. Verifies `task.status == "review"`. Runs `git merge --no-ff` of `gary/<task_id>` into the branch the task started from: G.A.R.Y. records the branch checked out when the task's branch is created, and refuses to approve, changing nothing, when a different branch or a detached `HEAD` is checked out. Tasks without a recorded branch merge into the checked-out branch. Then removes the linked worktree, sets task `status = 'done'`, releases task-scoped locks, and optionally stores `review_note:<task_id>` in `meta`.
 - **`action = "reject"` (`Mastermind` only):** Verifies `task.status == "review"`. Logs an `attempts` row with `outcome = 'rejected'` and `rejected_approach = notes` (defaults to `"rejected by mastermind"` if `notes` is omitted). Transitions task to `status = 'blocked'` after **3** rejections, or back to `'ready'` otherwise; preserves the worktree for retry.
 
 #### Parameters (`SubmitOrReviewParams`)
@@ -532,11 +534,11 @@ Every field is optional; omitted/`null` fields preserve previously stored values
   - Also clarify missing scope/constraints, parallel worker count/LLMs, validation cadence (`human_triggered` default vs background `gary watch` listener), and merge preference (`tui_gate` default vs `mastermind_approve`; only the user changes `merge_policy`).
 - **Phase 2 — CodeGraph Partitioning:** Call `query_graph(target=..., depth=2)`, inspect `coupling` (`fan_in`/`fan_out`), `callers`, `callees`, `imported_by`, and `locks`. Partition along low-coupling seams and lock shared types/schemas (`task_id: null`).
 - **Phase 3 — Plan, Lock & Dispatch Active Wave:** Call `plan_tasks(tasks, locks)`. Present the Execution Plan by Wave (`Wave 1 [PARALLEL]` vs `Wave 2 [SERIAL after Wave 1]`). Execute Option A (`human_triggered`: stop and wait without polling `sync_state()`; or `auto_watch`: start `gary watch --json --repo <path>` in background) or Option B (spawn sub-threads up to `max_parallel_workers`, each registering its own worker `session_id` and editing only inside its `worktree_path`).
-- **Phase 4 — Validation & Architectural Gatekeeper:** Call `sync_state()`. Inspect `review_queue` read-only (`git log -n 3 gary/<task_id>`, `git diff HEAD...gary/<task_id>`). Under `tui_gate`, summarize findings for the human to press `M` in `gary tui` Gate or merge in the Desktop App (calling `approve` is refused); under `mastermind_approve`, call `submit_or_review(action="approve")`. Reject flawed work via `submit_or_review(action="reject", notes=...)`. Monitor `failures`, `orphaned`, and `dirty_modules`. When a wave finishes merging, present or spawn the next wave. When a plan ends, release its shared locks with `sync_state(release_locks=[...])`.
+- **Phase 4 — Validation & Architectural Gatekeeper:** Call `sync_state()`. Inspect `review_queue` read-only (`git log -n 3 gary/<task_id>`, `git diff HEAD...gary/<task_id>`). Under `tui_gate`, summarize findings for the human to press `M` in `gary tui` Review or merge in the Desktop App (calling `approve` is refused); under `mastermind_approve`, call `submit_or_review(action="approve")`. Reject flawed work via `submit_or_review(action="reject", notes=...)`. Monitor `failures`, `orphaned`, and `dirty_modules`. When a wave finishes merging, present or spawn the next wave. When a plan ends, release its shared locks with `sync_state(release_locks=[...])`.
 
 #### Edge Cases
 - Lease conflict -> stop, report holder client/PID, ask before `force_takeover=true`.
-- `approve` refused by `merge_policy` -> ask the user to merge in the Gate; do not change the policy.
+- `approve` refused by `merge_policy` -> ask the user to merge in Review; do not change the policy.
 - `approve` refused because another branch or a detached `HEAD` is checked out -> ask the user to check out the branch the task started from; do not switch branches or reject the task.
 - Merge conflict on `approve` -> do not resolve in the main repository; `reject` so a worker fixes it in the preserved worktree.
 - Task reaches `blocked` (3 rejections) -> inspect all 3 `rejected_approach` entries and split/clarify via `plan_tasks` or ask user.

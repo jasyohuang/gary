@@ -1,4 +1,5 @@
 use ratatui::style::{Color, Modifier, Style};
+use crate::core::brief::TaskStage;
 use ratatui::text::Line;
 use ratatui::widgets::{Block, BorderType, Borders};
 
@@ -395,6 +396,18 @@ pub fn task_status_style_cfg(status: &str, cfg: &TuiConfig) -> Style {
         "blocked" | "orphaned" => Style::default().fg(pal.red).add_modifier(Modifier::BOLD),
         "done" => muted_style_cfg(cfg),
         _ => muted_style_cfg(cfg),
+    }
+}
+
+pub fn task_stage_style(stage: TaskStage, cfg: &TuiConfig) -> Style {
+    let pal = cfg.palette();
+    let bold = |fg| Style::default().fg(fg).add_modifier(Modifier::BOLD);
+    match stage {
+        TaskStage::Review => bold(pal.amber),
+        TaskStage::Stuck => bold(pal.red),
+        TaskStage::InProgress => bold(pal.green),
+        TaskStage::Ready => bold(pal.cyan),
+        TaskStage::Waiting | TaskStage::Done => muted_style_cfg(cfg),
     }
 }
 

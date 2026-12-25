@@ -19,6 +19,7 @@ use gary::store::{Store, StoreMode};
 use gary::util::git;
 use gary::worktree;
 use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_updater::UpdaterExt;
 
 use crate::state::{
@@ -474,13 +475,16 @@ fn parse_hunk_header(line: &str) -> Option<(usize, usize)> {
     Some((old_start, new_start))
 }
 
+// These are `async` so Tauri runs them off the main thread: Git and indexing can
+// take seconds, and the window freezes while the main thread is busy.
+
 #[tauri::command(rename_all = "snake_case")]
-pub fn list_projects(state: State<'_, DesktopState>) -> Result<Vec<ProjectEntryDto>, String> {
+pub async fn list_projects(state: State<'_, DesktopState>) -> Result<Vec<ProjectEntryDto>, String> {
     Ok(list_projects_impl(&state))
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn select_project(
+pub async fn select_project(
     repo_path: String,
     state: State<'_, DesktopState>,
     app: AppHandle,
@@ -510,13 +514,34 @@ pub async fn init_project(
     Ok(snap)
 }
 
+/// Let the person choose a repository with the system folder dialog. `None` if cancelled.
 #[tauri::command(rename_all = "snake_case")]
-pub fn get_snapshot(state: State<'_, DesktopState>) -> Result<DesktopSnapshot, String> {
+pub async fn pick_folder(app: AppHandle) -> Result<Option<String>, String> {
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("Choose a Git repository")
+            .blocking_pick_folder()
+    })
+    .await
+    .map_err(|e| format!("folder dialog failed: {e}"))?;
+    picked
+        .map(|folder| {
+            folder
+                .into_path()
+                .map(|p| p.to_string_lossy().into_owned())
+                .map_err(|e| format!("can't use that folder: {e}"))
+        })
+        .transpose()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn get_snapshot(state: State<'_, DesktopState>) -> Result<DesktopSnapshot, String> {
     get_snapshot_impl(&state).map_err(err_str)
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn get_graph_slice(
+pub async fn get_graph_slice(
     target: String,
     depth: Option<u8>,
     state: State<'_, DesktopState>,
@@ -525,17 +550,12 @@ pub fn get_graph_slice(
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub async fn get_project_map(app: AppHandle) -> Result<ProjectMapDto, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        get_project_map_impl(&app.state::<DesktopState>())
-    })
-    .await
-    .map_err(|e| format!("get_project_map task failed: {e}"))?
-    .map_err(err_str)
+pub async fn get_project_map(state: State<'_, DesktopState>) -> Result<ProjectMapDto, String> {
+    get_project_map_impl(&state).map_err(err_str)
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn get_task_diff(
+pub async fn get_task_diff(
     task_id: String,
     state: State<'_, DesktopState>,
 ) -> Result<DiffPayloadDto, String> {
@@ -543,7 +563,7 @@ pub fn get_task_diff(
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn approve_task(
+pub async fn approve_task(
     task_id: String,
     notes: Option<String>,
     state: State<'_, DesktopState>,
@@ -555,7 +575,7 @@ pub fn approve_task(
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn reject_task(
+pub async fn reject_task(
     task_id: String,
     notes: String,
     state: State<'_, DesktopState>,
@@ -567,7 +587,7 @@ pub fn reject_task(
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn rethink_task(
+pub async fn rethink_task(
     task_id: String,
     note: String,
     state: State<'_, DesktopState>,
@@ -579,7 +599,7 @@ pub fn rethink_task(
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn toggle_human_lock(
+pub async fn toggle_human_lock(
     module_path: String,
     reason: Option<String>,
     state: State<'_, DesktopState>,
@@ -591,7 +611,7 @@ pub fn toggle_human_lock(
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn reindex_graph(
+pub async fn reindex_graph(
     state: State<'_, DesktopState>,
     app: AppHandle,
 ) -> Result<DesktopSnapshot, String> {
@@ -622,7 +642,7 @@ pub fn cycle_gary_hat(state: State<'_, DesktopState>, app: AppHandle) -> Result<
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn update_workflow_config(
+pub async fn update_workflow_config(
     config: WorkflowConfigDto,
     state: State<'_, DesktopState>,
     app: AppHandle,
@@ -633,7 +653,7 @@ pub fn update_workflow_config(
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn get_starter_prompt(
+pub async fn get_starter_prompt(
     task_id: String,
     state: State<'_, DesktopState>,
 ) -> Result<StarterPromptDto, String> {
@@ -641,7 +661,7 @@ pub fn get_starter_prompt(
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn approve_takeover(
+pub async fn approve_takeover(
     request_id: i64,
     state: State<'_, DesktopState>,
     app: AppHandle,
@@ -652,7 +672,7 @@ pub fn approve_takeover(
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn deny_takeover(
+pub async fn deny_takeover(
     request_id: i64,
     state: State<'_, DesktopState>,
     app: AppHandle,

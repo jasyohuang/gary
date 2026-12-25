@@ -5,11 +5,11 @@ import { makeSnapshot, renderApp } from "./test/backend";
 import type { TakeoverRequestDto } from "./types/gary";
 
 const TABS = [
-  ["1", "Pulse"],
-  ["2", "Board"],
-  ["3", "Radar"],
-  ["4", "Gate"],
-  ["5", "Plan"],
+  ["1", "Home"],
+  ["2", "Tasks"],
+  ["3", "Files"],
+  ["4", "Review"],
+  ["5", "Map"],
 ] as const;
 
 const activeTab = () =>
@@ -37,16 +37,34 @@ describe("starting up", () => {
       get_snapshot: () => Promise.reject("no active project"),
       init_project: () => makeSnapshot(),
     });
-    const open = await screen.findByRole("button", { name: "Initialize & Open" });
+    const open = await screen.findByRole("button", { name: "Open" });
     await user.click(open);
     expect(screen.getByText("Enter an absolute path to a Git repository.")).toBeTruthy();
     expect(callsTo("init_project")).toEqual([]);
 
     await user.type(screen.getByLabelText("Repository path"), "  /work/demo ");
-    await user.click(screen.getByRole("button", { name: "Local" }));
+    await user.click(screen.getByRole("button", { name: "Inside" }));
     await user.click(open);
     await ready();
     expect(callsTo("init_project")).toEqual([{ repo_path: "/work/demo", mode: "local" }]);
+  });
+
+  it("opens the folder picked in the system dialog", async () => {
+    let picked: string | null = null;
+    const { user, callsTo } = renderApp({
+      get_snapshot: () => makeSnapshot({ repo_root: "", tasks: [] }),
+      pick_folder: () => picked,
+      init_project: () => makeSnapshot(),
+    });
+    const choose = await screen.findByRole("button", { name: /Choose a project folder/ });
+    expect(screen.getByRole("heading", { name: "Welcome to Gary" })).toBeTruthy();
+    await user.click(choose);
+    expect(callsTo("init_project")).toEqual([]);
+
+    picked = "/work/demo";
+    await user.click(choose);
+    await ready();
+    expect(callsTo("init_project")).toEqual([{ repo_path: "/work/demo", mode: "global" }]);
   });
 
   it("redraws when the backend pushes a new snapshot", async () => {
@@ -77,12 +95,15 @@ describe("every view renders", () => {
     ["a brand-new project", empty],
   ])("for %s", async (_name, snapshot) => {
     const consoleError = vi.spyOn(console, "error");
-    const { user } = renderApp({ get_snapshot: () => snapshot });
+    const { user } = renderApp({
+      get_snapshot: () => snapshot,
+      get_project_map: () => ({ page: "<p>map</p>", map: {} }),
+    });
     await ready();
     for (const [key, label] of TABS) {
       await user.keyboard(key);
       expect(activeTab()).toContain(label);
-      expect(screen.getByRole("main", { name: "Workspace view" }).textContent).not.toBe("");
+      expect(screen.getByRole("main", { name: "Workspace view" }).childElementCount).toBe(1);
     }
     expect(consoleError).not.toHaveBeenCalled();
   });
@@ -94,16 +115,16 @@ describe("keyboard and preferences", () => {
     await ready();
     await user.keyboard("2");
     await user.type(screen.getByLabelText("Filter tasks"), "T003 4");
-    expect(activeTab()).toContain("Board");
+    expect(activeTab()).toContain("Tasks");
   });
 
   it("runs a command from the palette with the keyboard alone", async () => {
     const { user } = renderApp();
     await ready();
     await user.keyboard("{Control>}k{/Control}");
-    await user.type(await screen.findByLabelText("Filter commands"), "go to gate{Enter}");
+    await user.type(await screen.findByLabelText("Filter commands"), "go to review{Enter}");
     expect(screen.queryByRole("dialog", { name: "Command Palette" })).toBeNull();
-    expect(activeTab()).toContain("Gate");
+    expect(activeTab()).toContain("Review");
   });
 
   it("remembers the theme across launches", async () => {

@@ -203,7 +203,7 @@ In an interactive terminal (or with `--interactive`), `gary init` runs the 6-que
    - `[1] human_triggered` *(default)* — Mastermind checks submissions only when you ask.
    - `[2] auto_watch` — Mastermind runs `gary watch` in the background to wake automatically on worker submissions, failures, or orphans.
 4. **Merge policy (`merge_policy`)**:
-   - `[1] tui_gate` *(default)* — You inspect diffs and press `M` in `gary tui` Gate to merge.
+   - `[1] tui_gate` *(default)* — You inspect diffs and press `M` in `gary tui` Review to merge.
    - `[2] mastermind_approve` — Mastermind verifies and merges branches via MCP `submit_or_review(action="approve")`. The wizard asks you to type `yes` in a terminal before it saves this choice; otherwise it saves none of your answers.
 5. **Default test command** (optional, e.g., `cargo test` or `pytest`) — included in generated worker Starter Prompts.
 6. **Project rules / notes** (optional) — extra conventions surfaced to Mastermind and Workers.
@@ -243,7 +243,7 @@ Split your terminal (tmux, iTerm2, Ghostty, WezTerm, VS Code) so your AI CLIs ru
 +--------------------------------------------+-------------------------------+
 |  Pane 1: Mastermind (e.g. Claude / Codex)  |  Side Pane: `gary tui`        |
 |  $ claude                                  |  _@_o G.A.R.Y. [global] repo  |
-|  > Use the gary-mastermind skill to...     |  1 Pulse · 2 Board · 3 Radar  |
+|  > Use the gary-mastermind skill to...     |  1 Home · 2 Tasks · 3 Files  |
 +--------------------------------------------+-------------------------------+
 |  Pane 2: Worker 1 (e.g. OpenCode)          |  ⠋ [MASTERMIND] CODING        |
 |  $ opencode                                |  ⠙ [WORKER]     CODING  T001  |
@@ -258,11 +258,13 @@ gary tui
 ```
 
 Switch views with `1`–`5` or `Tab`:
-- **`[1] Pulse`:** ATC topology (`TOWER -> WORKERS -> GATE`), Gary the Snail's terrarium, active session roster, workflow summary, Mastermind continuity/takeover alerts, and orphan alerts.
-- **`[2] Board`:** Tasks grouped by status (`Ready`, `In Progress`, `Blocked / Orphaned`, `Review`, `Done`) and tagged by Wave (`W1∥` parallel vs `W2→` serial).
-- **`[3] Radar`:** Collapsible Code Tree with roll-up locks (`L`), active worker badges (`@T001`), collision warnings (`!`), and 1-hop dependency flow.
-- **`[4] Gate`:** Review queue with syntax-highlighted diffs against merge-base (`M` merges, `X` rejects).
-- **`[5] Plan`:** Development roadmap, progress bars, wave grouping, and worker attribution (also available on the CLI via `gary plan`).
+- **`1 Home`:** What needs you now, connected agents, the mastermind's notes, and takeover requests.
+- **`2 Tasks`:** Every task by what it needs next: `REVIEW`, `STUCK`, `WORKING`, `READY`, `WAITING`, `DONE`. Tasks that wait say why.
+- **`3 Files`:** Your code as a tree, with locks (`L`), the tasks changing each file (`@T001`), and possible conflicts (`!`).
+- **`4 Review`:** Finished tasks with their changes (`M` merges, `X` sends back with notes).
+- **`5 Plan`:** The order of work, progress, and who is on each task (also `gary plan`).
+
+The Desktop App has the same first four views. Its Tasks view includes the plan, and `5` opens the [grand map](grand-map.md).
 
 *(Mouse capture is OFF by default in `gary tui` so terminal copy/paste works normally; press `m` if you want to toggle mouse capture.)*
 
@@ -299,7 +301,7 @@ Behind the scenes, the Mastermind:
 
 If you chose **Individual Starter Prompts**, grab the ready-to-paste prompt for each unblocked Wave 1 task in any of three ways:
 - Copy directly from the Mastermind's reply.
-- Select the task in `gary tui` `[2] Board` and press **`s`** (copies via OSC 52 / OS clipboard).
+- Select the task in `gary tui` `2 Tasks` and press **`s`** (copies via OSC 52 / OS clipboard).
 - Use the zero-token CLI:
 
 ```sh
@@ -319,7 +321,7 @@ Each worker automatically:
 ### Step 4: Inspect, Merge, and Advance to Wave 2
 
 When workers move tasks into `review`:
-- In **`tui_gate` mode (default):** Open `[4] Gate` in `gary tui`, inspect the highlighted diff (use `[` / `]` to jump diff hunks), and press **`M`** (then `y`) to run `git merge --no-ff` into `main`, remove the temporary worktree, release task locks, and mark the task `done`—or press **`X`** to reject with feedback.
+- In **`tui_gate` mode (default):** Open `4 Review` in `gary tui`, inspect the highlighted diff (use `[` / `]` to jump diff hunks), and press **`M`** (then `y`) to run `git merge --no-ff` into `main`, remove the temporary worktree, release task locks, and mark the task `done`—or press **`X`** to reject with feedback.
 - In **`human_triggered` / `mastermind_approve` mode:** Tell the Mastermind `"Check review_queue and validate finished tasks"` (or let `gary watch` wake it in `auto_watch` mode). The Mastermind inspects `git diff HEAD...gary/<task_id>` and approves or rejects.
 
 Once Wave 1 tasks merge to `done`, Wave 2 tasks become unblocked. Generate or paste the next Wave's Starter Prompts (or have Mastermind dispatch the next wave) until all tasks are complete.

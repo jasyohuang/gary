@@ -10,7 +10,7 @@ Welcome to the documentation for **G.A.R.Y.** (*Get Agents Ready for You*) — t
 | :--- | :--- |
 | [**Getting Started**](getting-started.md) | Install `gary` from releases, provision AI CLIs with `gary setup`, initialize a repository, and follow the 3-stage tutorial. |
 | [**Multi-Agent Workflows**](workflows.md) | Learn the `gary-brainstorm` -> `gary-mastermind` -> `gary-worker` pipeline, execution waves, Starter Prompts vs. subagents, `gary watch`, `gary rethink` handoffs, and module locks. |
-| [**TUI Cockpit (`gary tui`)**](tui-cockpit.md) | Explore the 5 passive side-pane views (`Pulse`, `Board`, `Radar`, `Gate`, `Plan`), Gary the Snail's terrarium, takeover approval modal, responsive breakpoints, accessibility modes, and all keybindings. |
+| [**TUI Cockpit (`gary tui`)**](tui-cockpit.md) | Explore the 5 passive side-pane views (`Home`, `Tasks`, `Files`, `Review`, `Plan`), what needs you now, takeover approval, responsive breakpoints, accessibility modes, and all keybindings. |
 | [**Grand Map**](grand-map.md) | See a project as a picture in plain words with `gary map` or the Desktop App, and have your AI assistant write it. |
 | [**CLI Reference**](cli-reference.md) | Complete flag, query-pattern, exit-code, and environment-variable reference for every `gary` subcommand and retro alias. |
 | [**MCP Server & Skills**](mcp-and-skills.md) | Reference for `gary mcp`'s 7 JSON-RPC tools, shared-process `session_id` isolation, Mastermind lease rules, and `gary-brainstorm` / `gary-mastermind` / `gary-worker` contracts. |

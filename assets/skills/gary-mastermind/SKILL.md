@@ -59,7 +59,7 @@ The `gary` MCP server exposes **exactly 7 tools total**: 5 Mastermind-accessible
 
 - Pass exact `module_path`s from `active_locks`, e.g. `["src/shared/claims.rs"]`. Every `mastermind` lock on that path is released, both shared and tied to a task; locks on parent or child paths stay.
 - **All or nothing:** if any path has a human lock or no active `mastermind` lock, the call fails naming that path, nothing is released, and no `checkpoint` or `handoff` from the same call is saved. Fix the list and call again.
-- **Human locks (`locked_by: "human"`) are always refused.** Only the user can remove them, in `gary tui` `[3] Radar` or the G.A.R.Y. Desktop App.
+- **Human locks (`locked_by: "human"`) are always refused.** Only the user can remove them, in `gary tui` `3 Files` or the G.A.R.Y. Desktop App.
 - On success, `released_locks` lists what was released and `active_locks` shows what remains.
 
 ### Concrete `plan_tasks` Example
@@ -129,13 +129,13 @@ The `gary` MCP server exposes **exactly 7 tools total**: 5 Mastermind-accessible
    - **Feature scope & constraints:** Exact desired behavior, non-goals, and acceptance checks (plus language/stack only if greenfield).
    - **Worker distribution:** Which LLM coder tools/models they plan to use (so you can assign `complexity` / `recommended_model` tiers to save tokens!) and `max_parallel_workers`.
    - **Validation cadence:** Confirm **human-triggered mode (DEFAULT)** vs. background **`gary watch` listener**.
-   - **Merge preference:** Human merges via `gary tui` Gate (`tui_gate`, default) or Mastermind approves & merges (`mastermind_approve`). If the user's choice differs from `workflow_config.merge_policy`, only the user can change it (by running `gary config` in a terminal, or in the G.A.R.Y. Desktop App settings); until then the current policy applies.
+   - **Merge preference:** Human merges via `gary tui` Review (`tui_gate`, default) or Mastermind approves & merges (`mastermind_approve`). If the user's choice differs from `workflow_config.merge_policy`, only the user can change it (by running `gary config` in a terminal, or in the G.A.R.Y. Desktop App settings); until then the current policy applies.
 4. Once dispatch mode is confirmed and gaps are clear, proceed directly to Phase 2 without redundant questions.
 
 ### Phase 2: Token-Lean CodeGraph Partitioning (Before Planning)
 1. Start from `repo_overview.coupling_hubs` (already in `sync_state` on first run, or call `query_graph(target="overview")`), then call `query_graph(target=..., depth=2)` only on the specific modules/symbols relevant to the request.
 2. Rely on returned 1-line symbol **`signature`s**, `coupling` (`fan_in`, `fan_out`), `callers`, `callees`, `imported_by`, and existing `locks` — **avoid opening full source files** unless a signature is insufficient.
-3. Partition work along **low-coupling seams** so parallel tasks in the same Wave do not touch the same file or 1-hop coupled interfaces simultaneously.
+3. Partition work along **low-coupling seams** so parallel tasks in the same Wave do not touch the same file or 1-hop coupled interfaces simultaneously. Always list the files each task changes in `modules`: `waves[].overlaps` then names tasks in one Wave that share files, and those must run one after the other. Add a `depends_on` between them or split the work differently.
 4. For any shared type, trait, schema, or high-`fan_in` hub file that multiple tasks read, plan a lock (`task_id: null`) so workers cannot accidentally mutate it.
 
 ### Phase 3: Plan, Lock & Dispatch Active Wave
@@ -144,7 +144,7 @@ The `gary` MCP server exposes **exactly 7 tools total**: 5 Mastermind-accessible
 3. If the user has not yet chosen between **individual Starter Prompts** vs. **creating sub-threads/subagents directly**, stop and ask now before dispatching any worker. Then execute the chosen mode:
    - **If Individual Starter Prompts:**
      - Output a ready-to-copy Starter Prompt block (`starter_prompts[*].prompt_text`) for each task in the active wave.
-     - **Human-in-the-loop default (`review_mode == "human_triggered"`):** **STOP and wait for the user** to launch workers and trigger validation (or merge in `gary tui` Gate). Do **NOT** poll `sync_state()` in a loop.
+     - **Human-in-the-loop default (`review_mode == "human_triggered"`):** **STOP and wait for the user** to launch workers and trigger validation (or merge in `gary tui` Review). Do **NOT** poll `sync_state()` in a loop.
      - **Optional listener mode (`review_mode == "auto_watch"` or user explicitly asks to auto-watch):** Start `gary watch --json --repo <workspace-absolute-path>` in the background (waiting for its notification instead of polling), and run Phase 4 validation when `gary watch` reports `review`, `failed`, or `orphaned` events.
    - **If Creating Sub-threads / Subagents Directly:**
      - Spawn one worker sub-thread/subagent per unblocked task in the active wave (up to `max_parallel_workers`), passing each its exact `starter_prompts[*].prompt_text` and ensuring each registers its own `session_id` via `register_session(role="worker", ...)` and edits **only** inside its assigned `worktree_path`.
@@ -154,7 +154,7 @@ The `gary` MCP server exposes **exactly 7 tools total**: 5 Mastermind-accessible
 1. Call `sync_state(session_id="<your-session-id>")`.
 2. Watch every section of `sync_state()`:
    - `review_queue`: For each task in `review`, inspect its branch `gary/<task_id>` read-only in the repo (`git log -n 3 gary/<task_id>` and `git diff HEAD...gary/<task_id>`), verify acceptance criteria and tests.
-     - If `workflow_config.merge_policy == "tui_gate"` (default): summarize your verification findings for the user so they can press `M` in `gary tui` `[4] Gate` (or click Merge in the G.A.R.Y. Desktop App). Do **not** call `approve`: it is refused under this policy, even if the user asks you to merge. Point them to the Gate instead. Also remind them `[5] Plan` (`gary plan`) tracks overall roadmap progress.
+     - If `workflow_config.merge_policy == "tui_gate"` (default): summarize your verification findings for the user so they can press `M` in `gary tui` `4 Review` (or click Merge in the G.A.R.Y. Desktop App). Do **not** call `approve`: it is refused under this policy, even if the user asks you to merge. Point them to Review instead. Also remind them `5 Plan` (`gary plan`) tracks overall roadmap progress.
      - If `workflow_config.merge_policy == "mastermind_approve"`: call `submit_or_review(task_id="<id>", action="approve", notes="...", session_id="<your-session-id>")`.
      - Under either policy, a task merges only into the branch it started from, so that branch must be checked out in the main repository. Tasks without a recorded branch (created before G.A.R.Y. recorded it) merge into whatever branch is checked out, so check that it is the right one first.
      - If flawed: call `submit_or_review(task_id="<id>", action="reject", notes="<specific bug/missing test + what NOT to repeat>", session_id="<your-session-id>")` and provide an updated Starter Prompt (or spawn a fix worker per the user's dispatch choice).
@@ -197,7 +197,7 @@ Only pass changed fields in `MastermindDocPatch`. **Omitted/`null` fields preser
   "handoff": true,
   "checkpoint": {
     "current_phase": "Wave 1 done; Wave 2 ready",
-    "completed_summary": "T001 merged via Gate (validate_jwt unit tests passing).",
+    "completed_summary": "T001 merged after review (validate_jwt unit tests passing).",
     "next_steps": ["Dispatch T002 middleware task using existing dispatch_mode"],
     "takeover_notes": "Keep src/shared/claims.rs locked until T002 is merged, then release it with release_locks."
   }
@@ -210,7 +210,7 @@ When you notice long conversation history / high context usage, when finishing a
 
 1. Call `sync_state` with `handoff: true`, an informative `checkpoint_summary`, and a thorough `checkpoint` (`current_phase`, `completed_summary`, `decisions`, `open_questions`, `next_steps`, `risks_and_constraints`, `takeover_notes`). G.A.R.Y. increments `mastermind_doc.revision`, stores a full snapshot, and appends a `"handoff"` row in `mastermind_log`.
 2. Tell the user clearly that the handoff checkpoint (`rev #<N>`) is logged in G.A.R.Y., and instruct them how to start the next Mastermind in zero tokens:
-   - Run `gary ask "takeover" --copy` (or press `T` in `gary tui` `[1] Pulse`) and paste the generated **Mastermind Takeover Prompt** into a fresh LLM session.
+   - Run `gary ask "takeover" --copy` (or press `T` in `gary tui` `1 Home`) and paste the generated **Mastermind Takeover Prompt** into a fresh LLM session.
 
 ### Resuming After a Mastermind Takeover
 
@@ -232,7 +232,7 @@ When you are launched with a **Mastermind Takeover Prompt** (or the user tells y
 | `register_session` fails with `"mastermind lease held by session ..."` | **STOP.** Tell the user which client/PID holds the lease and ask whether to retry with `force_takeover=true` (which asks for confirmation in `gary tui`). |
 | `register_session` returns `status: "pending_tui_confirmation"` | **STOP.** Ask the user to press `y` (approve) or `n` (deny) in **`gary tui`** (or press `O` to reopen the modal), then resume with the returned `session_id`. |
 | `register_session` fails with `"could not resolve git repository ..."` | Ensure the workspace has `.git` and at least one commit (`git init && git commit --allow-empty -m "init"`), then retry `register_session(..., repo_path="<workspace-absolute-path>")`. |
-| `submit_or_review(action="approve")` is refused because of `merge_policy` | Ask the user to merge in the Gate (`gary tui` or the G.A.R.Y. Desktop App). Do **not** change the policy or merge another way. |
+| `submit_or_review(action="approve")` is refused because of `merge_policy` | Ask the user to merge in Review (`gary tui` or the G.A.R.Y. Desktop App). Do **not** change the policy or merge another way. |
 | Approving is refused because another branch or a detached `HEAD` is checked out | Nothing was changed and the task stays in `review`. Tell the user which branch the task started from and ask them to check it out in the main repository, then approve again. Do **not** switch branches yourself or reject the task for this. |
 | A shared `mastermind` lock blocks work that is now allowed | If the module no longer needs to be frozen, release it with `sync_state(release_locks=["<module_path>"])`. If the lock is human, ask the user. |
 | `submit_or_review(action="approve")` fails with merge conflict | Do **not** resolve conflicts in the main repository yourself. Reject the task with `submit_or_review(action="reject", notes="Rebase/resolve conflict with <branch the task started from> on <files>")` so a worker fixes it in the preserved worktree. |

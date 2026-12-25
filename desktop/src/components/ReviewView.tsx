@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { DesktopSnapshot, DiffPayloadDto, TaskDto } from "../types/gary";
 import { DiffViewer } from "./DiffViewer";
 
-export interface GateViewProps {
+export interface ReviewViewProps {
   snapshot: DesktopSnapshot;
   onFetchDiff: (taskId: string) => Promise<DiffPayloadDto>;
   onApproveTask: (taskId: string, notes?: string | null) => Promise<void>;
@@ -15,7 +15,7 @@ export interface GateViewProps {
 
 type GateModalAction = "approve" | "reject" | "rethink";
 
-export function GateView({
+export function ReviewView({
   snapshot,
   onFetchDiff,
   onApproveTask,
@@ -24,7 +24,7 @@ export function GateView({
   focusedTaskId,
   onClearFocusedTask,
   onNotify,
-}: GateViewProps) {
+}: ReviewViewProps) {
   const reviewTasks = useMemo(() => {
     return snapshot.tasks
       .filter((t) => t.status === "review")
@@ -181,10 +181,10 @@ export function GateView({
       : null;
 
   return (
-    <section className="gary-view gary-gate-view" aria-label="Gate Review Queue">
+    <section className="gary-view gary-gate-view" aria-label="Review">
       <header className="gary-view-toolbar gary-gate-toolbar">
         <div className="gary-gate-toolbar__left">
-          <h2 className="gary-view-title">Gate Review</h2>
+          <h2 className="gary-view-title">Review</h2>
           <span className="gary-stat-pill gary-stat-pill--review">
             {reviewTasks.length} awaiting review
           </span>
@@ -198,7 +198,7 @@ export function GateView({
               onClick={() => void loadDiffForTask(selectedTask.task_id)}
               disabled={diffLoading}
             >
-              {diffLoading ? "Refreshing..." : "Refresh Diff"}
+              {diffLoading ? "Refreshing..." : "Refresh"}
             </button>
             <button
               type="button"
@@ -228,13 +228,13 @@ export function GateView({
       <div className="gary-gate-layout">
         <aside className="gary-gate-queue" aria-label="Review queue list">
           <div className="gary-gate-queue__header">
-            <h3>Review Queue</h3>
+            <h3>Waiting for you</h3>
             <span className="gary-count-badge">{reviewTasks.length}</span>
           </div>
 
           {reviewTasks.length === 0 ? (
             <div className="gary-empty-state">
-              No tasks are currently in review. Submitted worker branches appear here.
+              Finished tasks appear here.
             </div>
           ) : (
             <ul className="gary-gate-queue__list">
@@ -257,9 +257,6 @@ export function GateView({
                     >
                       <div className="gary-gate-queue-item__top">
                         <span className="gary-task-id">{task.task_id}</span>
-                        <span className="gary-badge gary-badge--wave">
-                          W{task.wave}
-                        </span>
                       </div>
                       <div className="gary-gate-queue-item__title">{task.title}</div>
                       {task.branch_name && (
@@ -283,7 +280,7 @@ export function GateView({
         <div className="gary-gate-main">
           {!selectedTask ? (
             <div className="gary-empty-state">
-              All clear — no submissions pending Gate review.
+              All clear. There is nothing to review.
             </div>
           ) : (
             <>
@@ -306,15 +303,15 @@ export function GateView({
 
                 <div className="gary-gate-task-summary__details">
                   <div>
-                    <strong>Acceptance Criteria:</strong>{" "}
+                    <strong>Done when:</strong>{" "}
                     <span>{selectedTask.acceptance_criteria || "—"}</span>
                   </div>
                   {latestAttempt && (
                     <div>
-                      <strong>Latest Submission:</strong>{" "}
+                      <strong>Agent's notes:</strong>{" "}
                       <span>
-                        #{latestAttempt.attempt_id} ({latestAttempt.model ?? "worker"}):{" "}
                         {latestAttempt.summary}
+                        {latestAttempt.model ? ` (${latestAttempt.model})` : ""}
                       </span>
                     </div>
                   )}
@@ -402,15 +399,15 @@ export function GateView({
 
               {modalAction === "reject" && (
                 <p className="gary-modal__hint">
-                  The task will return to the worker queue with your guidance notes stored
-                  in the forensic attempts ledger.
+                  The task goes back to “Ready to start” and the next agent gets your notes.
+                  Its work so far is kept.
                 </p>
               )}
 
               {modalAction === "rethink" && (
                 <p className="gary-modal__hint">
-                  The task will be flagged for replanning and your note will be recorded
-                  in the attempts history.
+                  Use this when the approach itself is wrong. The task starts over, and the next
+                  agent is told not to repeat it.
                 </p>
               )}
 
@@ -480,4 +477,4 @@ export function GateView({
   );
 }
 
-export default GateView;
+export default ReviewView;

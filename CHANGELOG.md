@@ -5,18 +5,29 @@ All notable changes to **G.A.R.Y.** (*Get Agents Ready for You*) are documented 
 ## [Unreleased]
 
 ### Added
+- **Home shows what needs you now.** The Desktop App and `gary tui` open on a list of reviews, stuck tasks and tasks that can start, each with the button or key to act on it.
+- **A first run you can follow.** The Desktop App explains what Gary does, opens a project with the system's folder dialog, and walks an empty project through its first three steps.
 - **Grand Map (`gary map` and Map in the Desktop App):** See a project as a picture in plain words: how its parts connect, what it can do and how far along each feature is, and the design choices behind it. The words live in `docs/GRAND_MAP.md`, which your AI assistant writes from `gary map --prompt`. Until then, Gary draws a rough draft from the CodeGraph. The map points out where it no longer matches the code. The Desktop App's blueprint text moved from Plan to Map. The `gary-brainstorm` and `gary-mastermind` skills now know how to write and refresh the map; run `gary setup` again to update installed skills.
 - **Claude Desktop as a `gary setup` Target:** `gary setup` (or `gary setup --only claude-desktop`) adds the `gary` MCP server to `claude_desktop_config.json` on macOS, Windows, and Linux, and `gary doctor` checks it. The target is global-only (`--local` skips it) and MCP-only (no skills are installed). Fully quit and reopen Claude Desktop after setup.
 - **`gary unlock <path>`:** Releases the `mastermind` locks on one exact path, so the pre-commit hook stops blocking it. Human locks are refused and can still only be removed in `gary tui` or the Desktop App. It lists the locks and asks you to confirm first (see Changed).
 - **`release_locks` on `sync_state`:** The mastermind can release its own locks by passing a list of paths. If any path has a human lock or no active `mastermind` lock, nothing is released and nothing else in the call is saved. The MCP server still has exactly 7 tools. The `gary-mastermind` skill now releases shared locks when a plan ends; run `gary setup` again to update installed skills.
 
 ### Changed
+- **New view names, the same in the Desktop App and `gary tui`:** Home (was Pulse), Tasks (was Board), Files (was Radar) and Review (was Gate), on keys `1` to `4`. In the Desktop App, Plan moved into Tasks and `5` opens the Map. In `gary tui`, `5` is still Plan.
+- **Tasks are shown by what they need next.** A task that waits for another one is now `WAITING` instead of `READY`, with the reason, and only counts as ready when it can start. Tasks sent back three times or whose agent disconnected are `STUCK`.
+- **`gary watch --events` refuses unknown event names** instead of waiting forever for them.
+- **Submitting a task without any changes now needs notes** that say why.
 - **`gary unlock` and switching to `mastermind_approve` now need a person to type `yes` in a terminal.** This covers `gary config --merge-policy`, `gary config --edit`, and the `gary init` wizard. Scripts that run these commands without a terminal now fail with exit code 1 and change nothing (`gary init` still sets up the project, but saves no workflow preferences). No flag skips the question; the merge policy can also be changed in the Desktop App settings. This is a guardrail, not a security boundary: an agent that can drive a terminal or edit the database can still get around it.
-- **Mastermind merges now fail under the default `tui_gate` policy.** `submit_or_review(action="approve")` is refused unless `merge_policy` is `mastermind_approve`; before, the policy was not enforced. Under `tui_gate`, approve tasks yourself in the Gate (`gary tui` or the Desktop App). To let the mastermind merge, run `gary config --merge-policy mastermind_approve` in a terminal.
+- **Mastermind merges now fail under the default `tui_gate` policy.** `submit_or_review(action="approve")` is refused unless `merge_policy` is `mastermind_approve`; before, the policy was not enforced. Under `tui_gate`, approve tasks yourself in Review (`gary tui` or the Desktop App). To let the mastermind merge, run `gary config --merge-policy mastermind_approve` in a terminal.
 - **Tasks merge only into the branch they started from.** Gary records the branch that is checked out when a task's branch is created. Approving is refused, and changes nothing, when a different branch or a detached `HEAD` is checked out. Tasks without a recorded branch, such as those created before this version, merge into the checked-out branch as before.
 - `gary setup --only <targets>` now provisions the named targets even when they are not detected on the machine. Without `--only`, undetected targets are still skipped.
 
 ### Fixed
+- **Tasks that change the same files are no longer called safe to run side by side.** Waves, starter prompts and both dashboards name them, `claim_task` without a task ID skips a task while one that shares its files is unmerged, and claiming it by ID returns an `overlap_warning`.
+- Tasks held by a crashed worker are freed on the next claim or sync, even when no dashboard is running. If a task's worktree can't be created, the task is released instead of staying taken.
+- `gary rethink` refuses tasks that are already merged. `gary ask T004` finds the task.
+- The Desktop App no longer freezes while it indexes code or loads changes, and Files stays quick in large projects.
+- Help in `gary tui` scrolls, so every key can be read in an 80x24 terminal.
 - The pre-commit hook now checks both the old and the new path of a renamed or moved file, so moving a file out of a locked path is blocked.
 - The pre-commit hook now recognizes locked files whose names contain non-English characters. The changed files Gary reports for a task are corrected in the same way.
 - The Desktop App's update button now stays available when a project fails to load.

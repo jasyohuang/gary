@@ -115,12 +115,17 @@ pub fn handle_key(app: &mut AppState, key: KeyEvent) {
     // Modal handling takes precedence
     match std::mem::replace(&mut app.modal, Modal::None) {
         Modal::None => {}
-        Modal::Help => {
-            if matches!(key.code, KeyCode::Esc | KeyCode::Char('?') | KeyCode::Char('q')) {
-                app.modal = Modal::None;
-            } else {
-                app.modal = Modal::Help;
-            }
+        Modal::Help { scroll } => {
+            let last = app.help_max_scroll.get();
+            let scroll = match key.code {
+                KeyCode::Esc | KeyCode::Char('?') | KeyCode::Char('q') => return,
+                KeyCode::Up | KeyCode::Char('k') => scroll.saturating_sub(1),
+                KeyCode::Down | KeyCode::Char('j') => scroll.saturating_add(1).min(last),
+                KeyCode::PageUp => scroll.saturating_sub(8),
+                KeyCode::PageDown | KeyCode::Char(' ') => scroll.saturating_add(8).min(last),
+                _ => scroll,
+            };
+            app.modal = Modal::Help { scroll };
             return;
         }
         Modal::Messages { mut scroll } => {
@@ -321,7 +326,7 @@ pub fn handle_key(app: &mut AppState, key: KeyEvent) {
 
     match key.code {
         KeyCode::Char('q') => app.should_quit = true,
-        KeyCode::Char('?') => app.modal = Modal::Help,
+        KeyCode::Char('?') => app.modal = Modal::Help { scroll: 0 },
         KeyCode::Char('L') => app.modal = Modal::Messages { scroll: 0 },
         KeyCode::Char('z') => app.toggle_pause(),
         KeyCode::Char(':') => {

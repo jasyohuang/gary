@@ -272,10 +272,11 @@ pub fn build_development_plan_for(
     let all_tasks = brief::list_tasks(&store.conn)?;
     let tasks: Vec<TaskRecord> = match selected_plan_id.as_deref() {
         Some(pid) => all_tasks
-            .into_iter()
+            .iter()
             .filter(|t| t.plan_id.as_deref() == Some(pid))
+            .cloned()
             .collect(),
-        None => all_tasks,
+        None => all_tasks.clone(),
     };
     let sessions = sessions::list_sessions(&store.conn)?;
     let active_locks = brief::list_active_locks(&store.conn, None)?;
@@ -297,6 +298,9 @@ pub fn build_development_plan_for(
             "done" => summary.done += 1,
             "in_progress" => summary.in_progress += 1,
             "review" => summary.review += 1,
+            "ready" if brief::task_stage(t, &all_tasks) == brief::TaskStage::Waiting => {
+                summary.blocked += 1
+            }
             "ready" => summary.ready += 1,
             "blocked" => summary.blocked += 1,
             "orphaned" => summary.orphaned += 1,
@@ -330,6 +334,9 @@ pub fn build_development_plan_for(
                 "done" => done += 1,
                 "in_progress" => in_progress += 1,
                 "review" => review += 1,
+                "ready" if brief::task_stage(t, &all_tasks) == brief::TaskStage::Waiting => {
+                    blocked_or_orphaned += 1
+                }
                 "ready" => ready += 1,
                 "blocked" | "orphaned" => blocked_or_orphaned += 1,
                 _ => {}

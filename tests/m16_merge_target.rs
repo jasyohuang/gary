@@ -404,7 +404,7 @@ fn merge_prompt(fx: Fixture, width: u16, height: u16) -> String {
 
     let buf = terminal.backend().buffer();
     let cell = |x: u16, y: u16| buf[(x, y)].symbol();
-    let title = "Gate Merge";
+    let title = "Merge";
     let (left, top) = (0..height)
         .flat_map(|y| (0..width - title.len() as u16).map(move |x| (x, y)))
         .find(|&(x, y)| {

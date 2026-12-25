@@ -5,9 +5,10 @@ import type {
   GraphSliceDto,
   RadarNodeDto,
 } from "../types/gary";
+import { plural } from "../lib/tasks";
 import { GraphExplorer } from "./GraphExplorer";
 
-export interface RadarViewProps {
+export interface FilesViewProps {
   snapshot: DesktopSnapshot;
   onFetchGraphSlice: (target: string, depth?: number) => Promise<GraphSliceDto>;
   onToggleLock: (modulePath: string, reason?: string | null) => Promise<void>;
@@ -17,22 +18,34 @@ export interface RadarViewProps {
   onNotify?: (message: string) => void;
 }
 
-type RadarFilterMode = "all" | "collisions" | "locked" | "touched";
+type FilterMode = "all" | "collisions" | "locked" | "touched";
+
+/** Small projects open fully; larger ones start with their top folders closed. */
+const EXPAND_ALL_LIMIT = 60;
+const ROW_HEIGHT = 34;
+/** Rows drawn above and below the visible part, so fast scrolling shows no gaps. */
+const OVERSCAN = 12;
+
+function initiallyCollapsed(nodes: RadarNodeDto[]): Set<string> {
+  if (nodes.length <= EXPAND_ALL_LIMIT) return new Set();
+  return new Set(nodes.filter((n) => n.is_dir).map((n) => n.file_path));
+}
 
 function isDescendantOfCollapsed(
   node: RadarNodeDto,
   collapsedPaths: Set<string>,
 ): boolean {
   if (collapsedPaths.size === 0) return false;
-  for (const dirPath of collapsedPaths) {
-    if (dirPath && node.file_path !== dirPath && node.file_path.startsWith(`${dirPath}/`)) {
-      return true;
-    }
+  // Walk up the parents: far fewer steps than checking every collapsed folder.
+  let slash = node.file_path.lastIndexOf("/");
+  while (slash > 0) {
+    if (collapsedPaths.has(node.file_path.slice(0, slash))) return true;
+    slash = node.file_path.lastIndexOf("/", slash - 1);
   }
   return false;
 }
 
-export function RadarView({
+export function FilesView({
   snapshot,
   onFetchGraphSlice,
   onToggleLock,
@@ -40,10 +53,15 @@ export function RadarView({
   focusedFilePath,
   onClearFocusedFile,
   onNotify,
-}: RadarViewProps) {
+}: FilesViewProps) {
   const [searchQuery, setSearchQuery] = useState("");
-  const [filterMode, setFilterMode] = useState<RadarFilterMode>("all");
-  const [collapsedDirs, setCollapsedDirs] = useState<Set<string>>(new Set());
+  const [filterMode, setFilterMode] = useState<FilterMode>("all");
+  const [collapsedDirs, setCollapsedDirs] = useState<Set<string>>(() =>
+    initiallyCollapsed(snapshot.radar_nodes),
+  );
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(600);
+  const tableRef = useRef<HTMLDivElement | null>(null);
   const [lockReason, setLockReason] = useState("");
   const [togglingLockPath, setTogglingLockPath] = useState<string | null>(null);
   const [lockError, setLockError] = useState<string | null>(null);
@@ -170,13 +188,13 @@ export function RadarView({
     setTogglingLockPath(node.file_path);
     setLockError(null);
     try {
-      const reasonToSend = node.lock ? null : lockReason.trim() || "Locked in RadarView";
+      const reasonToSend = node.lock ? null : lockReason.trim() || "Locked by you in Gary";
       await onToggleLock(node.file_path, reasonToSend);
       onNotify?.(
         node.lock ? `Unlocked ${node.file_path}` : `Locked ${node.file_path}`,
       );
     } catch (err) {
-      setLockError(err instanceof Error ? err.message : "Failed to toggle module lock.");
+      setLockError(err instanceof Error ? err.message : "Could not change the lock.");
     } finally {
       setTogglingLockPath(null);
     }
@@ -187,12 +205,12 @@ export function RadarView({
     setReindexError(null);
     try {
       await onReindex();
-      onNotify?.("CodeGraph reindexed");
+      onNotify?.("Code re-indexed");
       if (selectedTarget) {
         void loadGraphSlice(selectedTarget, depth);
       }
     } catch (err) {
-      setReindexError(err instanceof Error ? err.message : "Failed to reindex CodeGraph.");
+      setReindexError(err instanceof Error ? err.message : "Could not re-index the code.");
     } finally {
       setReindexing(false);
     }
@@ -245,24 +263,64 @@ export function RadarView({
     });
   }, [snapshot.radar_nodes, searchQuery, filterMode, collapsedDirs]);
 
+  // Only the rows on screen are drawn: a large project has thousands.
+  useEffect(() => {
+    const el = tableRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (el.clientHeight > 0) setViewportHeight(el.clientHeight);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (tableRef.current) tableRef.current.scrollTop = 0;
+    setScrollTop(0);
+  }, [searchQuery, filterMode]);
+
+  // Collapsing folders can leave the scroll position past the end.
+  const maxFirst = Math.max(0, visibleNodes.length - Math.ceil(viewportHeight / ROW_HEIGHT));
+  const firstRow = Math.max(
+    0,
+    Math.min(Math.floor(scrollTop / ROW_HEIGHT), maxFirst) - OVERSCAN,
+  );
+  const lastRow = Math.min(
+    visibleNodes.length,
+    firstRow + Math.ceil(viewportHeight / ROW_HEIGHT) + OVERSCAN * 2,
+  );
+  const drawnNodes = visibleNodes.slice(firstRow, lastRow);
+
+  // Bring a file opened from another view into sight.
+  const pendingRevealRef = useRef<string | null>(null);
+  if (focusedFilePath) pendingRevealRef.current = focusedFilePath;
+  useEffect(() => {
+    const target = pendingRevealRef.current;
+    if (!target || !tableRef.current) return;
+    const index = visibleNodes.findIndex((n) => n.file_path === target);
+    if (index < 0) return;
+    pendingRevealRef.current = null;
+    tableRef.current.scrollTop = Math.max(0, index * ROW_HEIGHT - viewportHeight / 2);
+  }, [visibleNodes, viewportHeight]);
+
   return (
-    <section className="gary-view gary-radar-view" aria-label="Module Radar and CodeGraph">
+    <section className="gary-view gary-radar-view" aria-label="Files">
       <header className="gary-view-toolbar gary-radar-toolbar">
         <div className="gary-radar-toolbar__left">
-          <h2 className="gary-view-title">Module Radar</h2>
+          <h2 className="gary-view-title">Files</h2>
           <div className="gary-radar-stats">
             <span className="gary-stat-pill">
-              Nodes: {snapshot.radar_nodes.length}
+              {plural(snapshot.radar_nodes.filter((n) => !n.is_dir).length, "file")}
             </span>
-            <span className="gary-stat-pill">Locks: {snapshot.locks.length}</span>
+            <span className="gary-stat-pill">{plural(snapshot.locks.length, "lock")}</span>
             {redCount > 0 && (
               <span className="gary-stat-pill gary-stat-pill--red">
-                Red Collisions: {redCount}
+                {plural(redCount, "conflict")}
               </span>
             )}
             {amberCount > 0 && (
               <span className="gary-stat-pill gary-stat-pill--amber">
-                Amber Alerts: {amberCount}
+                {plural(amberCount, "possible conflict")}
               </span>
             )}
           </div>
@@ -272,7 +330,7 @@ export function RadarView({
           <input
             type="text"
             className="gary-input gary-lock-reason-input"
-            placeholder="Lock reason (optional)..."
+            placeholder="Reason for locking (optional)"
             value={lockReason}
             onChange={(e) => setLockReason(e.target.value)}
             aria-label="Optional lock reason"
@@ -283,7 +341,7 @@ export function RadarView({
             onClick={() => void handleReindex()}
             disabled={reindexing}
           >
-            {reindexing ? "Reindexing..." : "Reindex CodeGraph"}
+            {reindexing ? "Scanning..." : "Re-index code"}
           </button>
         </div>
       </header>
@@ -304,16 +362,16 @@ export function RadarView({
               <span
                 className={`gary-badge gary-badge--collision-${alert.severity}`}
               >
-                {alert.severity.toUpperCase()} COLLISION
+                {alert.severity === "red" ? "Conflict" : "Possible conflict"}
               </span>
               <span className="gary-collision-banner__tasks">
-                <strong>{alert.task_a}</strong> × <strong>{alert.task_b}</strong>
+                <strong>{alert.task_a}</strong> and <strong>{alert.task_b}</strong> both affect
               </span>
               <button
                 type="button"
                 className="gary-link-btn gary-collision-banner__file"
                 onClick={() => void loadGraphSlice(alert.file, depth)}
-                title="Inspect collision file in CodeGraph"
+                title="Show how this file is connected"
               >
                 <code>{alert.file}</code>
               </button>
@@ -328,18 +386,18 @@ export function RadarView({
             <input
               type="search"
               className="gary-input gary-search-input"
-              placeholder="Search files, modules, languages, or task IDs..."
+              placeholder="Search files or task IDs..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              aria-label="Search radar nodes"
+              aria-label="Search files"
             />
-            <div className="gary-segmented-control" role="group" aria-label="Node filters">
+            <div className="gary-segmented-control" role="group" aria-label="Show">
               {(
                 [
                   ["all", "All"],
-                  ["collisions", "Collisions"],
+                  ["collisions", "Conflicts"],
                   ["locked", "Locked"],
-                  ["touched", "Active"],
+                  ["touched", "Being changed"],
                 ] as const
               ).map(([id, label]) => (
                 <button
@@ -356,27 +414,44 @@ export function RadarView({
             </div>
           </div>
 
-          <div className="gary-radar-table-wrap">
+          <div
+            ref={tableRef}
+            className="gary-radar-table-wrap"
+            onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+          >
             {visibleNodes.length === 0 ? (
               <div className="gary-empty-state">
                 {snapshot.radar_nodes.length === 0
-                  ? "No indexed CodeGraph nodes yet. Click Reindex CodeGraph to scan."
-                  : "No modules match your current search or filter."}
+                  ? "No code has been scanned yet. Choose Re-index code to scan this project."
+                  : "No files match."}
               </div>
             ) : (
               <table className="gary-radar-table">
+                <colgroup>
+                  <col />
+                  <col className="gary-radar-col--num" />
+                  <col className="gary-radar-col--num" />
+                  <col className="gary-radar-col--tasks" />
+                  <col className="gary-radar-col--lock" />
+                </colgroup>
                 <thead>
                   <tr>
-                    <th>Module / File</th>
-                    <th className="gary-num-col">In</th>
-                    <th className="gary-num-col">Out</th>
-                    <th>Touches</th>
-                    <th>Lock &amp; Risk</th>
-                    <th>Action</th>
+                    <th>File</th>
+                    <th className="gary-num-col" title="How many places use this file">
+                      Used by
+                    </th>
+                    <th className="gary-num-col" title="How many things this file uses">
+                      Uses
+                    </th>
+                    <th title="Tasks changing this file right now">Tasks</th>
+                    <th>Lock</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {visibleNodes.map((node) => {
+                  {firstRow > 0 ? (
+                    <tr aria-hidden="true" style={{ height: firstRow * ROW_HEIGHT }} />
+                  ) : null}
+                  {drawnNodes.map((node) => {
                     const isCollapsed = collapsedDirs.has(node.file_path);
                     const isSelected = selectedTarget === node.file_path;
                     const isToggling = togglingLockPath === node.file_path;
@@ -422,16 +497,17 @@ export function RadarView({
                             <button
                               type="button"
                               className="gary-radar-node-btn"
-                              onClick={() => void loadGraphSlice(node.file_path, depth)}
+                              onClick={() =>
+                                node.is_dir
+                                  ? handleToggleCollapse(node.file_path)
+                                  : void loadGraphSlice(node.file_path, depth)
+                              }
                               title={node.file_path}
                             >
                               <span className="gary-radar-node-name">{node.name}</span>
-                              {node.language && (
-                                <span className="gary-lang-tag">{node.language}</span>
-                              )}
                               {node.is_dir && (
                                 <span className="gary-muted">
-                                  ({node.file_count}f)
+                                  {plural(node.file_count, "file")}
                                 </span>
                               )}
                             </button>
@@ -455,31 +531,15 @@ export function RadarView({
                           )}
                         </td>
 
-                        <td>
-                          <div className="gary-radar-status-badges">
-                            {node.collision && (
-                              <span
-                                className={`gary-badge gary-badge--collision-${node.collision}`}
-                              >
-                                {node.collision}
-                              </span>
-                            )}
-                            {node.lock && (
-                              <span
-                                className={`gary-badge gary-badge--lock gary-badge--locked-by-${node.lock.locked_by}`}
-                                title={node.lock.reason}
-                              >
-                                {node.lock.locked_by}
-                                {node.lock.task_id ? `:${node.lock.task_id}` : ""}
-                              </span>
-                            )}
-                            {!node.collision && !node.lock && (
-                              <span className="gary-muted">clear</span>
-                            )}
-                          </div>
-                        </td>
-
-                        <td>
+                        <td className="gary-radar-cell-lock">
+                          {node.lock ? (
+                            <span
+                              className={`gary-badge gary-badge--lock gary-badge--locked-by-${node.lock.locked_by}`}
+                              title={node.lock.reason}
+                            >
+                              {node.lock.task_id ?? node.lock.locked_by}
+                            </span>
+                          ) : null}
                           <button
                             type="button"
                             className={`gary-btn gary-btn--xs ${
@@ -503,6 +563,12 @@ export function RadarView({
                       </tr>
                     );
                   })}
+                  {lastRow < visibleNodes.length ? (
+                    <tr
+                      aria-hidden="true"
+                      style={{ height: (visibleNodes.length - lastRow) * ROW_HEIGHT }}
+                    />
+                  ) : null}
                 </tbody>
               </table>
             )}
@@ -514,13 +580,13 @@ export function RadarView({
             <input
               type="text"
               className="gary-input"
-              placeholder="Jump to file path or symbol name..."
+              placeholder="Look up a file or function..."
               value={customTargetInput}
               onChange={(e) => setCustomTargetInput(e.target.value)}
               aria-label="Query graph target"
             />
             <button type="submit" className="gary-btn gary-btn--secondary">
-              Explore
+              Look up
             </button>
           </form>
 
@@ -541,4 +607,4 @@ export function RadarView({
   );
 }
 
-export default RadarView;
+export default FilesView;

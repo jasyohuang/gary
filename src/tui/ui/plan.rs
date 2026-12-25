@@ -9,6 +9,7 @@ use ratatui::widgets::{
     List, ListItem, ListState, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap,
 };
 
+use crate::core::brief::TaskStage;
 use crate::core::plan::{percent, progress_bar, resolve_task_worker};
 use crate::core::sessions::SessionRecord;
 use crate::tui::anim;
@@ -60,7 +61,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
         };
         let list_block = theme::panel_block(
             &format!(
-                "Development Plan ({pos_lbl} {} {} waves)",
+                "Plan ({pos_lbl} {} {} steps)",
                 g.sep.trim(),
                 app.snapshot.waves.len()
             ),
@@ -85,12 +86,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
                 .iter()
                 .map(|t| {
                     let wave_num = app.snapshot.task_wave.get(&t.task_id).copied().unwrap_or(1);
-                    let is_parallel = app
-                        .snapshot
-                        .waves
-                        .iter()
-                        .find(|w| w.wave_number == wave_num)
-                        .is_some_and(|w| w.mode == "parallel");
+                    let is_parallel = app.runs_side_by_side(t);
                     let wave_badge = if is_parallel {
                         format!("W{wave_num}{} ", g.par)
                     } else {
@@ -115,7 +111,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
                                 format!(" by:{model}")
                             }
                         }
-                        None => " unassigned".to_string(),
+                        None => " nobody yet".to_string(),
                     };
                     let worker_short = theme::truncate_end(&worker_tag, 18, cfg.ascii);
                     let worker_fg = match &worker_ref {
@@ -124,15 +120,15 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
                         None => pal.text_muted,
                     };
 
-                    let reserved = 18 + worker_short.chars().count();
+                    let reserved = 15 + worker_short.chars().count();
                     let title_budget = inner_w.saturating_sub(reserved).max(8);
                     let title_trunc = theme::truncate_end(&t.title, title_budget, cfg.ascii);
 
                     ListItem::new(Line::from(vec![
                         Span::styled(wave_badge, Style::default().fg(wave_fg)),
                         Span::styled(
-                            format!("{:<11} ", t.status.to_ascii_uppercase()),
-                            theme::task_status_style_cfg(&t.status, cfg),
+                            format!("{:<8} ", app.task_stage(t).label()),
+                            theme::task_stage_style(app.task_stage(t), cfg),
                         ),
                         Span::styled(
                             format!("{:<5} ", t.task_id),
@@ -161,12 +157,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
 
         if let Some(t) = tasks.get(app.selected_plan) {
             let wave_num = app.snapshot.task_wave.get(&t.task_id).copied().unwrap_or(1);
-            let wave_info = app
-                .snapshot
-                .waves
-                .iter()
-                .find(|w| w.wave_number == wave_num);
-            let mode_str = wave_info.map(|w| w.mode.as_str()).unwrap_or("serial");
+            let mode_str = if app.runs_side_by_side(t) { "side by side" } else { "one at a time" };
             let attempts = app
                 .snapshot
                 .attempts_by_task
@@ -195,9 +186,12 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
             .unwrap_or_default();
             lines.push(Line::from(vec![
                 Span::styled("Status: ", theme::muted_style_cfg(cfg)),
-                Span::styled(&t.status, theme::task_status_style_cfg(&t.status, cfg)),
                 Span::styled(
-                    format!("  Wave {wave_num} ({mode_str})  P{}{tier_lbl}", t.priority),
+                    app.task_stage(t).label(),
+                    theme::task_stage_style(app.task_stage(t), cfg),
+                ),
+                Span::styled(
+                    format!("  Step {wave_num} ({mode_str})  P{}{tier_lbl}", t.priority),
                     theme::muted_style_cfg(cfg),
                 ),
             ]));
@@ -222,7 +216,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
                 None => {
                     lines.push(Line::from(vec![
                         Span::styled("Worker: ", theme::muted_style_cfg(cfg)),
-                        Span::styled("unassigned", theme::muted_style_cfg(cfg)),
+                        Span::styled("nobody yet", theme::muted_style_cfg(cfg)),
                     ]));
                 }
             }
@@ -234,20 +228,20 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
             }
             if !t.depends_on.is_empty() {
                 lines.push(Line::from(vec![
-                    Span::styled("Deps:   ", theme::muted_style_cfg(cfg)),
+                    Span::styled("After:  ", theme::muted_style_cfg(cfg)),
                     Span::raw(t.depends_on.join(", ")),
                 ]));
             }
             if !t.modules.is_empty() {
                 lines.push(Line::from(vec![
-                    Span::styled("Modules:", theme::muted_style_cfg(cfg)),
+                    Span::styled("Files:  ", theme::muted_style_cfg(cfg)),
                     Span::raw(format!(" {}", t.modules.join(", "))),
                 ]));
             }
             if !t.spec.is_empty() {
                 lines.push(Line::from(""));
                 lines.push(Line::from(Span::styled(
-                    "What We're Building (Spec):",
+                    "What to build:",
                     Style::default().fg(pal.blue).add_modifier(Modifier::BOLD),
                 )));
                 for l in t.spec.lines() {
@@ -257,7 +251,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
             if !t.acceptance_criteria.is_empty() {
                 lines.push(Line::from(""));
                 lines.push(Line::from(Span::styled(
-                    "Acceptance Criteria:",
+                    "Done when:",
                     Style::default().fg(pal.green).add_modifier(Modifier::BOLD),
                 )));
                 for l in t.acceptance_criteria.lines() {
@@ -290,7 +284,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
         }
 
         let total_lines = lines.len();
-        let insp_block = theme::panel_block("Plan Item & Worker Inspector", app.inspector_focused, cfg);
+        let insp_block = theme::panel_block("Details", app.inspector_focused, cfg);
         let para = Paragraph::new(lines)
             .block(insp_block)
             .wrap(Wrap { trim: false })
@@ -316,23 +310,10 @@ fn render_progress_banner(frame: &mut Frame, area: Rect, app: &AppState) {
     let pal = cfg.palette();
     let scoped = app.plan_scoped_tasks();
     let total = scoped.len();
-    let done = scoped.iter().filter(|t| t.status == "done").count();
-    let active = scoped.iter().filter(|t| t.status == "in_progress").count();
-    let review = scoped.iter().filter(|t| t.status == "review").count();
-    let ready = scoped.iter().filter(|t| t.status == "ready").count();
-    let blocked = scoped
-        .iter()
-        .filter(|t| matches!(t.status.as_str(), "blocked" | "orphaned"))
-        .count();
+    let in_stage = |stage| scoped.iter().filter(|t| app.task_stage(t) == stage).count();
+    let done = in_stage(TaskStage::Done);
     let pct = percent(done, total);
     let bar = progress_bar(done, total, 18);
-
-    let active_workers = app
-        .snapshot
-        .sessions
-        .iter()
-        .filter(|s| s.status != "disconnected" && s.current_task_id.is_some())
-        .count();
 
     let selected_plan_rec = app
         .effective_plan_id()
@@ -348,7 +329,7 @@ fn render_progress_banner(frame: &mut Frame, area: Rect, app: &AppState) {
     } else if !doc.current_phase.trim().is_empty() {
         doc.current_phase.trim()
     } else {
-        "Track roadmap progress, execution waves, and assigned workers."
+        "Track roadmap progress, the order of work, and who is on each task."
     };
 
     let progress_line = Line::from(vec![
@@ -363,7 +344,14 @@ fn render_progress_banner(frame: &mut Frame, area: Rect, app: &AppState) {
                 .add_modifier(Modifier::BOLD),
         ),
         Span::styled(
-            format!("| {active} active · {review} review · {ready} ready · {blocked} blk/orph · {active_workers} busy workers"),
+            format!(
+                "| {} working, {} to review, {} ready, {} waiting, {} stuck",
+                in_stage(TaskStage::InProgress),
+                in_stage(TaskStage::Review),
+                in_stage(TaskStage::Ready),
+                in_stage(TaskStage::Waiting),
+                in_stage(TaskStage::Stuck),
+            ),
             theme::muted_style_cfg(cfg),
         ),
     ]);
@@ -428,7 +416,7 @@ fn render_progress_banner(frame: &mut Frame, area: Rect, app: &AppState) {
     if area.height >= 6 || banner_lines.len() < 3 {
         banner_lines.push(bp_line);
     }
-    let block = theme::panel_block("Overall Build Progress", false, cfg);
+    let block = theme::panel_block("Progress", false, cfg);
     frame.render_widget(Paragraph::new(banner_lines).block(block), area);
 }
 
@@ -443,7 +431,7 @@ pub(crate) fn detect_blueprint_path(root: &Path) -> Option<&'static str> {
     }
 }
 
-/// Render a compact Blueprint status line shared by Pulse and Plan views.
+/// Render a compact Blueprint status line shared by the Home and Plan views.
 pub(crate) fn blueprint_status_line(
     cfg: &theme::TuiConfig,
     root: &Path,
@@ -503,7 +491,7 @@ pub(crate) fn empty_tasks_hint_lines(
                 Style::default().fg(pal.mint).add_modifier(Modifier::BOLD),
             ),
             Span::styled(
-                format!(" {dash} plan tasks/waves"),
+                format!(" {dash} plan the tasks"),
                 theme::muted_style_cfg(cfg),
             ),
         ]),

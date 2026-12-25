@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { EdgeNodeRefDto, GraphSliceDto, LockDto } from "../types/gary";
 
 export interface GraphExplorerProps {
@@ -157,6 +157,15 @@ export function GraphExplorer({
     setHistory((prev) => prev.slice(0, -1));
     onSelectTarget(prevTarget, depth);
   };
+
+  // The selected file sits in the middle, so start there when the chart is taller than its box.
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || loading) return;
+    canvas.scrollTop = (canvas.scrollHeight - canvas.clientHeight) / 2;
+    canvas.scrollLeft = (canvas.scrollWidth - canvas.clientWidth) / 2;
+  }, [slice, loading]);
 
   const layout = useMemo(() => {
     if (!slice) {
@@ -375,10 +384,10 @@ export function GraphExplorer({
   );
 
   return (
-    <div className="gary-graph-explorer" aria-label="CodeGraph Explorer">
+    <div className="gary-graph-explorer" aria-label="Connections">
       <div className="gary-graph-explorer__header">
         <div className="gary-graph-explorer__title-group">
-          <h3 className="gary-graph-explorer__title">CodeGraph Explorer</h3>
+          <h3 className="gary-graph-explorer__title">Connections</h3>
           {history.length > 0 && (
             <button
               type="button"
@@ -399,10 +408,10 @@ export function GraphExplorer({
           {slice && (
             <div className="gary-graph-metrics">
               <span className="gary-metric-pill">
-                Fan-In: <strong>{slice.coupling.fan_in}</strong>
+                Used by <strong>{slice.coupling.fan_in}</strong>
               </span>
               <span className="gary-metric-pill">
-                Fan-Out: <strong>{slice.coupling.fan_out}</strong>
+                Uses <strong>{slice.coupling.fan_out}</strong>
               </span>
               {slice.locks.length > 0 && (
                 <span className="gary-badge gary-badge--lock">
@@ -410,7 +419,7 @@ export function GraphExplorer({
                 </span>
               )}
               {slice.truncated && (
-                <span className="gary-badge gary-badge--amber">Truncated</span>
+                <span className="gary-badge gary-badge--amber">Showing part</span>
               )}
             </div>
           )}
@@ -423,7 +432,7 @@ export function GraphExplorer({
               }`}
               onClick={() => onDepthChange(1)}
             >
-              1-Hop
+              Direct
             </button>
             <button
               type="button"
@@ -432,7 +441,7 @@ export function GraphExplorer({
               }`}
               onClick={() => onDepthChange(2)}
             >
-              2-Hop
+              Two steps
             </button>
           </div>
         </div>
@@ -469,19 +478,19 @@ export function GraphExplorer({
         </div>
       )}
 
-      <div className="gary-graph-canvas-wrap">
+      <div className="gary-graph-canvas-wrap" ref={canvasRef}>
         {loading ? (
           <div className="gary-graph-state gary-graph-state--loading">
-            Querying CodeGraph slice...
+            Looking up connections...
           </div>
         ) : !slice ? (
           <div className="gary-graph-state gary-graph-state--empty">
-            Select a file, collision, or symbol from Radar to inspect its dependency graph.
+            Pick a file to see what uses it and what it uses.
           </div>
         ) : layout.nodes.length === 0 ? (
           <div className="gary-graph-state gary-graph-state--empty">
             <p>
-              No callers, callees, or imports indexed around{" "}
+              Nothing in this project uses, or is used by,{" "}
               <code className="gary-code-inline">{slice.target}</code>.
             </p>
           </div>
@@ -492,7 +501,7 @@ export function GraphExplorer({
             width={layout.width}
             height={layout.height}
             role="img"
-            aria-label={`CodeGraph centered on ${slice.target}`}
+            aria-label={`Connections of ${slice.target}`}
           >
             <defs>
               <marker
@@ -552,7 +561,7 @@ export function GraphExplorer({
                 <text x={12} y={38} className="gary-graph-node__sublabel">
                   {layout.centerNode.lockedBy
                     ? `Target · Locked (${layout.centerNode.lockedBy.locked_by})`
-                    : `Target · in:${slice.coupling.fan_in} out:${slice.coupling.fan_out}`}
+                    : "Selected"}
                 </text>
               </g>
             )}
@@ -569,7 +578,7 @@ export function GraphExplorer({
                     transform={`translate(${node.x}, ${node.y})`}
                     role="button"
                     tabIndex={0}
-                    aria-label={`Recenter graph on ${node.label} (${relationDisplay(
+                    aria-label={`Show connections of ${node.label} (${relationDisplay(
                       node.relation,
                     )})`}
                     onClick={() => handleNavigate(node.clickTarget)}
@@ -621,8 +630,8 @@ export function GraphExplorer({
 
       <div className="gary-graph-explorer__footer">
         <div className="gary-graph-legend">
-          <span className="gary-legend-item gary-legend-item--caller">Callers</span>
-          <span className="gary-legend-item gary-legend-item--callee">Callees</span>
+          <span className="gary-legend-item gary-legend-item--caller">Uses this</span>
+          <span className="gary-legend-item gary-legend-item--callee">Used by this</span>
           <span className="gary-legend-item gary-legend-item--import">
             Imports / Imported By
           </span>
@@ -642,7 +651,7 @@ export function GraphExplorer({
             <span className="gary-muted">Click node to recenter</span>
           </div>
         ) : (
-          <span className="gary-muted">Click any node in the graph to recenter</span>
+          <span className="gary-muted">Click a box to see its connections</span>
         )}
       </div>
     </div>

@@ -7,6 +7,7 @@ pub mod watcher;
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_dialog::init())
         .manage(state::DesktopState::new())
         .setup(|app| {
             watcher::spawn_watcher(app.handle().clone());
@@ -16,6 +17,7 @@ pub fn run() {
             commands::list_projects,
             commands::select_project,
             commands::init_project,
+            commands::pick_folder,
             commands::get_snapshot,
             commands::get_graph_slice,
             commands::get_project_map,

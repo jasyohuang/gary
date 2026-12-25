@@ -6,6 +6,7 @@ use ratatui::widgets::{
     List, ListItem, ListState, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap,
 };
 
+use crate::core::brief::TaskStage;
 use crate::core::sessions::Role;
 use crate::tui::anim;
 use crate::tui::app::AppState;
@@ -94,7 +95,7 @@ fn render_session_list(
     } else {
         format!("{}/{}", app.selected_pulse + 1, sessions.len())
     };
-    let list_block = theme::panel_block(&format!("Live Sessions ({pos_lbl})"), focused, cfg);
+    let list_block = theme::panel_block(&format!("Agents ({pos_lbl})"), focused, cfg);
 
     if sessions.is_empty() {
         let mut empty_lines: Vec<Line> =
@@ -129,12 +130,15 @@ fn render_session_list(
                 anim::status_spinner_cfg(&s.status, app.tick_count, cfg)
             };
             let role_tag = match s.role {
-                Role::Mastermind => "TOWER ",
+                Role::Mastermind => "MASTER",
                 Role::Worker => "WORKER",
                 Role::Unassigned => "WAIT  ",
             };
+            // A submitted task isn't finished until someone merges it.
+            let last_done = s.last_completed_task_id.as_deref();
+            let in_review = app.awaits_review(s);
             let status_txt = if is_done_worker {
-                "DONE".to_string()
+                if in_review { "SUBMITTED" } else { "DONE" }.to_string()
             } else {
                 s.status.to_uppercase()
             };
@@ -144,9 +148,8 @@ fn render_session_list(
                 theme::status_pill_style_cfg(&s.status, cfg)
             };
             let task_lbl = if is_done_worker {
-                s.last_completed_task_id
-                    .as_deref()
-                    .map(|t| format!("done:{t}"))
+                last_done
+                    .map(|t| if in_review { format!("review:{t}") } else { format!("done:{t}") })
                     .unwrap_or_else(|| "done".to_string())
             } else {
                 s.current_task_id
@@ -191,6 +194,50 @@ fn render_session_list(
     frame.render_stateful_widget(list, area, &mut state);
 }
 
+/// The next things a person can do, most urgent first.
+fn needs_you_lines(app: &AppState) -> Vec<Line<'static>> {
+    let cfg = &app.config;
+    let pal = cfg.palette();
+    let ids = |stage: TaskStage| -> Vec<&str> {
+        app.snapshot
+            .tasks
+            .iter()
+            .filter(|t| app.task_stage(t) == stage)
+            .map(|t| t.task_id.as_str())
+            .collect()
+    };
+    let mut lines = Vec::new();
+    let mut add = |ids: Vec<&str>, what: &str, fg| {
+        if ids.is_empty() {
+            return;
+        }
+        let more = ids.len().saturating_sub(3);
+        let shown = ids[..ids.len() - more].join(", ");
+        let extra = if more > 0 { format!(" +{more}") } else { String::new() };
+        lines.push(Line::from(vec![
+            Span::styled(
+                format!("{shown}{extra} "),
+                Style::default().fg(fg).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(what.to_string(), Style::default().fg(pal.text_primary)),
+        ]));
+    };
+    add(ids(TaskStage::Review), "to review (press 4)", pal.amber);
+    add(ids(TaskStage::Stuck), "stuck (press 2, then s to resume)", pal.red);
+    add(ids(TaskStage::Ready), "ready to start (press 2, then s)", pal.cyan);
+    if lines.is_empty() {
+        let text = if app.snapshot.tasks.is_empty() {
+            "Nothing yet. Plan some tasks to get going."
+        } else if app.snapshot.tasks.iter().all(|t| t.status == "done") {
+            "All tasks are done."
+        } else {
+            "Nothing right now. Agents are working."
+        };
+        lines.push(Line::from(Span::styled(text, Style::default().fg(pal.green))));
+    }
+    lines
+}
+
 fn render_session_inspector(
     frame: &mut Frame,
     area: Rect,
@@ -201,7 +248,8 @@ fn render_session_inspector(
     let cfg = &app.config;
     let pal = cfg.palette();
     let g = cfg.glyphs();
-    let mut lines = Vec::new();
+    let mut lines = needs_you_lines(app);
+    lines.push(Line::from(""));
     let wf = &app.snapshot.workflow_config;
 
     lines.push(Line::from(vec![
@@ -261,7 +309,7 @@ fn render_session_inspector(
             if s.is_completed_worker() {
                 Span::styled(
                     format!(
-                        "{} completed {} ({} submitted — no need to claim another task)",
+                        "{} finished {} ({} submitted, no need to claim another task)",
                         g.ok,
                         s.last_completed_task_id.as_deref().unwrap_or("task"),
                         s.completed_tasks_count
@@ -286,22 +334,10 @@ fn render_session_inspector(
         lines.push(Line::from(""));
         lines.push(Line::from(Span::styled(
             format!(
-                "{} Pending Mastermind overtake #{}: {} ({}) — press O [y/N]",
+                "{} Request #{} to take over as mastermind: {} ({}), press O to answer",
                 g.warn, req.request_id, req.challenger_client, req.challenger_model
             ),
             Style::default().fg(pal.amber).add_modifier(Modifier::BOLD),
-        )));
-    }
-
-    let orphan_count = tasks.iter().filter(|t| t.status == "orphaned").count();
-    if orphan_count > 0 {
-        lines.push(Line::from(""));
-        lines.push(Line::from(Span::styled(
-            format!(
-                "{} {orphan_count} orphaned task(s) in [2] Board (press s for Starter Prompt).",
-                g.warn
-            ),
-            Style::default().fg(pal.red).add_modifier(Modifier::BOLD),
         )));
     }
 
@@ -309,7 +345,7 @@ fn render_session_inspector(
     let doc = &app.snapshot.mastermind_doc;
     let doc_actor = doc.updated_by_model.as_deref().unwrap_or("not yet documented");
     lines.push(Line::from(vec![
-        Span::styled("Continuity: ", theme::muted_style_cfg(cfg)),
+        Span::styled("Notes:      ", theme::muted_style_cfg(cfg)),
         Span::styled(
             format!("rev #{} {} {}", doc.revision, g.sep.trim(), doc_actor),
             Style::default().fg(pal.blue).add_modifier(Modifier::BOLD),
@@ -317,7 +353,7 @@ fn render_session_inspector(
     ]));
     if !doc.current_phase.trim().is_empty() {
         lines.push(Line::from(vec![
-            Span::styled("Phase:      ", theme::muted_style_cfg(cfg)),
+            Span::styled("Now:        ", theme::muted_style_cfg(cfg)),
             Span::raw(theme::truncate_end(doc.current_phase.trim(), 48, cfg.ascii)),
         ]));
     }
@@ -354,12 +390,12 @@ fn render_session_inspector(
         ]));
     }
     lines.push(Line::from(Span::styled(
-        "Press T (or gary ask \"takeover\" --copy) to hand off Mastermind.",
+        "Press T (or gary ask \"takeover\" --copy) to hand over the mastermind role.",
         theme::muted_style_cfg(cfg),
     )));
 
     let total_lines = lines.len();
-    let insp_block = theme::panel_block("Session Inspector", app.inspector_focused, cfg);
+    let insp_block = theme::panel_block("What needs you", app.inspector_focused, cfg);
     let para = Paragraph::new(lines)
         .block(insp_block)
         .wrap(Wrap { trim: false })

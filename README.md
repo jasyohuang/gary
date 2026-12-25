@@ -14,7 +14,7 @@
 [![GitHub Releases](https://img.shields.io/github/v/release/jasyohuang/gary?label=Download%20Release)](https://github.com/jasyohuang/gary/releases)
 [![CI](https://github.com/jasyohuang/gary/actions/workflows/ci.yml/badge.svg)](https://github.com/jasyohuang/gary/actions/workflows/ci.yml)
 
-G.A.R.Y. (`gary`) is a zero-dependency **CLI + terminal Watchtower (`gary tui`)** paired with an optional **native Desktop App**. Keep using **Claude Code**, **Claude Desktop**, **Google Antigravity**, **OpenCode**, or **Codex CLI** normally — G.A.R.Y. coordinates them with isolated git worktrees, module locks, an offline 10-language CodeGraph, and clean handoffs. Only **`git`** is required (macOS, Linux, or Windows).
+G.A.R.Y. (`gary`) is a zero-dependency **CLI + terminal dashboard (`gary tui`)** paired with an optional **native Desktop App**. Keep using **Claude Code**, **Claude Desktop**, **Google Antigravity**, **OpenCode**, or **Codex CLI** normally — G.A.R.Y. coordinates them with isolated git worktrees, module locks, an offline 10-language CodeGraph, and clean handoffs. Only **`git`** is required (macOS, Linux, or Windows).
 
 ---
 
@@ -50,7 +50,7 @@ Pre-built release binaries are currently unsigned:
   Shape new ideas                  Plan Waves & lock modules           Isolated coding
   (optional for existing repos)    - Reads CodeGraph / BLUEPRINT.md    - Own git worktree
   - Saves docs/BLUEPRINT.md        - Splits parallel vs serial Waves   - Respects module locks
-  - Prints Mastermind prompt       - Starter Prompts or Subagents      - Submits to Gate
+  - Prints Mastermind prompt       - Starter Prompts or Subagents      - Submits for review
 ```
 
 ---
@@ -74,9 +74,9 @@ You do **not** need to restructure your repository or add config files to use G.
    Mastermind queries your existing CodeGraph (`query_graph`), locks shared/sensitive interfaces, splits work into parallel (`W1∥`) vs. serial (`W2→`) Waves, and asks whether you want **Individual Starter Prompts** (to run across Claude Code, Codex, OpenCode, or Antigravity) or **Direct Subagents**.
 
 3. **Team-friendly safeguards:**
-   - **Lock sensitive files upfront:** Toggle locks in `[3] Radar` (`l` key or Desktop toggle) — G.A.R.Y.'s pre-commit hook blocks workers from committing locked paths.
+   - **Lock sensitive files upfront:** Toggle locks in `3 Files` (`l` key or Desktop toggle) — G.A.R.Y.'s pre-commit hook blocks workers from committing locked paths.
    - **Sync after teammate pulls:** Run `gary index` after pulling major upstream commits so the CodeGraph stays fresh.
-   - **Reversible anytime:** All worker changes stay isolated on `gary/<task_id>` branches until you explicitly approve and merge at the Gate; `gary setup --remove` cleanly removes MCP entries and skills.
+   - **Reversible anytime:** All worker changes stay isolated on `gary/<task_id>` branches until you explicitly approve and merge in Review; `gary setup --remove` cleanly removes MCP entries and skills.
 
 ---
 
@@ -96,20 +96,27 @@ You do **not** need to restructure your repository or add config files to use G.
 
 ---
 
-## Watchtower, Merging & Recovery
+## Following the Work, Merging & Recovery
 
-Monitor everything in **`gary tui`** (`1`–`5` or `Tab`) or the **Desktop App**:
-- **`[1] Pulse`** — Watchtower session topology, active status (`CODING`/`TESTING`/`IDLE`), Skills & Integrations, and Mastermind Continuity / takeover alerts.
-- **`[2] Board`** — Tasks grouped by status and Execution Wave (`s` copies a task's Starter Prompt).
-- **`[3] Radar`** — Collapsible repository tree showing locked modules (`L`), active workers, and 1–2 hop collision warnings (`l` toggles locks).
-- **`[4] Gate`** — Syntax-highlighted diffs; press **`M`** (then `y`) to safely `git merge --no-ff` into `main`, or **`X`** to reject with feedback.
-- **`[5] Plan`** — Overall completion percentage, `docs/BLUEPRINT.md` preview, wave progress bars, and worker attribution (also via `gary plan`).
+The **Desktop App** and **`gary tui`** show the same views (switch with `1`–`5`):
+
+![The Desktop App's Home view: what needs you now, progress and connected agents](docs/images/desktop-home.png)
+
+| View | What it is for |
+| :--- | :--- |
+| **1 Home** | What needs you now (reviews, stuck tasks, tasks ready to start), progress, and who is working on what |
+| **2 Tasks** | Every task by what it needs next. Copy the prompt that starts a task. The Desktop App also has the plan and the dependencies here |
+| **3 Files** | Your code, with locks, the tasks changing each file, and possible conflicts |
+| **4 Review** | Finished work: read the changes, then merge them or send them back with notes |
+| **5** | **Map** in the Desktop App, **Plan** in `gary tui` (also `gary plan`) |
+
+Merging runs `git merge --no-ff` into the branch the task started from, and always asks first.
 
 **See the whole project at a glance:** `gary map`, or **Map** in the Desktop App, draws how the project is put together, what it can do and why it was built that way. It is written for people, in everyday words. See the [Grand Map guide](docs/grand-map.md).
 
 **When an agent gets stuck or runs low on context:**
 - **Reset a stalled worker:** Press `r` in `gary tui` or run `gary rethink --task T001` to save the diff/error into the forensic ledger, stash edits cleanly, and reopen the task for another model.
-- **Hand off Mastermind cleanly:** Run `gary ask "takeover" --copy` (or press `T` in `[1] Pulse`) and paste into a new session; G.A.R.Y. asks for confirmation in Watchtower so only one Mastermind stays active.
+- **Hand off Mastermind cleanly:** Run `gary ask "takeover" --copy` (or press `T` in `1 Home`) and paste into a new session; G.A.R.Y. asks for confirmation in the dashboard so only one Mastermind stays active.
 
 ---
 
@@ -119,7 +126,7 @@ Monitor everything in **`gary tui`** (`1`–`5` or `Tab`) or the **Desktop App**
 | :--- | :--- |
 | `gary setup` | Register `gary mcp` and install all 3 skills across detected AI CLIs |
 | `gary init` | Initialize G.A.R.Y. in the current repo (`--global` default, or `--local`) |
-| `gary tui` | Open the 5-tab passive terminal Watchtower alongside your AI terminals |
+| `gary tui` | Open the 5-view terminal dashboard alongside your AI terminals |
 | `gary index` | Refresh the offline CodeGraph index (useful after pulling upstream changes) |
 | `gary map` | Open the [grand map](docs/grand-map.md): the project's blueprint, features and design as a picture in plain words |
 | `gary plan` | Print roadmap progress, execution waves, and worker assignments |
@@ -137,7 +144,7 @@ Monitor everything in **`gary tui`** (`1`–`5` or `Tab`) or the **Desktop App**
 | [**Documentation Index**](docs/README.md) | Sitemap across all guides |
 | [**Getting Started**](docs/getting-started.md) | Release installation, `gary setup` config paths, `gary init`, and updates |
 | [**Multi-Agent Workflows**](docs/workflows.md) | 3-stage pipeline, Waves, `gary watch`, `gary rethink`, and takeover |
-| [**TUI Cockpit (`gary tui`)**](docs/tui-cockpit.md) | Guide for `Pulse`, `Board`, `Radar`, `Gate`, `Plan`, and keybindings |
+| [**TUI Cockpit (`gary tui`)**](docs/tui-cockpit.md) | Guide for `Home`, `Tasks`, `Files`, `Review`, `Plan`, and keybindings |
 | [**Grand Map**](docs/grand-map.md) | A visual, plain-language map of your project, and how to get one written |
 | [**CLI Reference**](docs/cli-reference.md) | Full subcommand flags, `gary ask` queries, exit codes, and env vars |
 | [**MCP Server & Skills**](docs/mcp-and-skills.md) | All 7 `gary mcp` tools, shared-process isolation, and all 3 skill contracts |

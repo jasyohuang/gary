@@ -16,7 +16,7 @@ flowchart TB
 
     subgraph BIN["Single Static Binary: gary (src/main.rs -> src/cli/mod.rs)"]
         CLI["CLI Commands (init, index, ask, rethink, setup, install, doctor, config, watch, hook)"]
-        TUI["Passive Side-Pane TUI (src/tui/) - Pulse, Board, Radar, Gate"]
+        TUI["Passive Side-Pane TUI (src/tui/) - Home, Tasks, Files, Review, Plan"]
         MCP["MCP Stdio Server (src/mcp/mod.rs) - rmcp JSON-RPC over stdin/stdout"]
         CORE["Core Domain (src/core/) - tasks, sessions, locks, brief, liveness, config, pet"]
         GRAPH["CodeGraph Engine (src/graph/) - 10 tree-sitter grammars + BLAKE3 + FTS5"]
@@ -66,7 +66,7 @@ flowchart TB
 | `src/worktree/` | Linked git worktree provisioning, diffing, `--no-ff` merging, stashing, and idempotent pre-commit hook installation (`mod.rs`). |
 | `src/mcp/` | `GaryServer` over `rmcp::transport::stdio()` supporting multi-session and multi-repo multiplexing (`mod.rs`). |
 | `src/provision/` | Cross-CLI MCP config patching (`jsonc-parser`, `toml_edit`) and embedded skill installation (`mod.rs`, `targets.rs`, `doctor.rs`). |
-| `src/tui/` | `ratatui` passive side-pane cockpit (`Pulse`, `Board`, `Radar`, `Gate`), collision detection, diff viewer, and modal workflows. |
+| `src/tui/` | `ratatui` passive side-pane cockpit (`Home`, `Tasks`, `Files`, `Review`), collision detection, diff viewer, and modal workflows. |
 | `src/logging.rs`, `src/util/` | Mode-isolated `tracing` setup (`Mcp`, `Tui`, `Cli`), system `git` CLI wrappers (`util/git.rs`), and clipboard helpers (`util/clipboard.rs`). |
 
 ---
@@ -179,9 +179,9 @@ stateDiagram-v2
 
     orphaned --> ready : "rethink() [stashes diff, logs abandoned]"
 
-    review --> done : "submit_or_review(approve) or TUI Gate M [merge --no-ff + remove worktree + release locks]"
-    review --> ready : "submit_or_review(reject) or TUI Gate X [rejected_count < 3]"
-    review --> blocked : "submit_or_review(reject) or TUI Gate X [rejected_count >= 3]"
+    review --> done : "submit_or_review(approve) or M in the terminal dashboard [merge --no-ff + remove worktree + release locks]"
+    review --> ready : "submit_or_review(reject) or X in the terminal dashboard [rejected_count < 3]"
+    review --> blocked : "submit_or_review(reject) or X in the terminal dashboard [rejected_count >= 3]"
 ```
 
 - **Priority & Dependency Scheduling:** When `claim_task` is invoked without an explicit `task_id`, it selects the highest `priority` (descending), earliest `created_at` (ascending) task in `ready` or `orphaned` whose `depends_on` tasks are all `done`. Calling `claim_task` while the same `session_id` already holds an `in_progress` task is idempotent if `task_id` matches or is omitted.
@@ -204,7 +204,7 @@ stateDiagram-v2
 4. **Depth-1 / Depth-2 Queries (`src/graph/query.rs`):**
    - `resolve_target` resolves the query string in 4 tiers: (1) exact `file_path`, (2) path suffix (`LIKE '%/<target>'`), (3) exact `symbol_name`, (4) `graph_fts` `bm25(graph_fts)` prefix search (`"token"*`).
    - `query_graph(conn, target, depth)` clamps `depth` to `1..=2`, returns 1-hop `callers`, `callees`, `imports`, `imported_by`, optional `hop2: Option<Hop2Slice>` (for `depth == 2`, deduplicated against hop-1 and target files), active overlapping `locks`, and file-level `CouplingMetrics { fan_in, fan_out }`. Result lists are capped at `LIST_CAP = 50` (setting `truncated = true`).
-   - `module_coupling_table` and `file_neighbors` power the TUI Radar view and 1–2 hop collision detection.
+   - `module_coupling_table` and `file_neighbors` power the Files view and 1–2 hop collision detection.
 
 ---
 

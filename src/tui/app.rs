@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -6,8 +7,8 @@ use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::text::Line;
 
 use crate::core::brief::{
-    self, AttemptRecord, ExecutionWave, StarterPrompt, TaskRecord, build_starter_prompt,
-    compute_execution_waves, task_wave_map,
+    self, AttemptRecord, ExecutionWave, StarterPrompt, TaskRecord, TaskStage,
+    build_starter_prompt, compute_execution_waves, task_wave_map,
 };
 use crate::core::config::{self, WorkflowConfig};
 use crate::core::liveness;
@@ -44,10 +45,10 @@ impl Tab {
 
     pub fn title(&self) -> &'static str {
         match self {
-            Tab::Pulse => "1 Pulse",
-            Tab::Board => "2 Board",
-            Tab::Radar => "3 Radar",
-            Tab::Gate => "4 Gate",
+            Tab::Pulse => "1 Home",
+            Tab::Board => "2 Tasks",
+            Tab::Radar => "3 Files",
+            Tab::Gate => "4 Review",
             Tab::Plan => "5 Plan",
         }
     }
@@ -140,7 +141,9 @@ pub enum Modal {
     Messages {
         scroll: u16,
     },
-    Help,
+    Help {
+        scroll: u16,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -195,11 +198,11 @@ pub struct PaletteItem {
 }
 
 pub const PALETTE_ITEMS: &[PaletteItem] = &[
-    PaletteItem { label: "Switch to Pulse tab", shortcut: "1", action: PaletteAction::TabPulse },
-    PaletteItem { label: "Switch to Board tab", shortcut: "2", action: PaletteAction::TabBoard },
-    PaletteItem { label: "Switch to Radar tab", shortcut: "3", action: PaletteAction::TabRadar },
-    PaletteItem { label: "Switch to Gate tab", shortcut: "4", action: PaletteAction::TabGate },
-    PaletteItem { label: "Switch to Plan tab (Roadmap & Progress)", shortcut: "5", action: PaletteAction::TabPlan },
+    PaletteItem { label: "Go to Home (agents and what needs you)", shortcut: "1", action: PaletteAction::TabPulse },
+    PaletteItem { label: "Go to Tasks (board)", shortcut: "2", action: PaletteAction::TabBoard },
+    PaletteItem { label: "Go to Files (locks, conflicts, dependencies)", shortcut: "3", action: PaletteAction::TabRadar },
+    PaletteItem { label: "Go to Review (check and merge)", shortcut: "4", action: PaletteAction::TabGate },
+    PaletteItem { label: "Go to Plan (order of work and progress)", shortcut: "5", action: PaletteAction::TabPlan },
     PaletteItem { label: "Toggle inspector drawer", shortcut: "i", action: PaletteAction::ToggleInspector },
     PaletteItem { label: "Pause / resume live polling", shortcut: "z", action: PaletteAction::TogglePause },
     PaletteItem { label: "Open session message log", shortcut: "L", action: PaletteAction::ShowMessages },
@@ -213,11 +216,11 @@ pub const PALETTE_ITEMS: &[PaletteItem] = &[
     PaletteItem { label: "Copy Starter Prompt for worker LLM", shortcut: "s", action: PaletteAction::CopyStarterPrompt },
     PaletteItem { label: "Copy Mastermind Takeover Prompt (OSC 52)", shortcut: "T", action: PaletteAction::CopyMastermindTakeover },
     PaletteItem { label: "Review pending Mastermind overtake request", shortcut: "O", action: PaletteAction::ReviewTakeover },
-    PaletteItem { label: "Rethink selected task", shortcut: "r", action: PaletteAction::RethinkTask },
+    PaletteItem { label: "Start the selected task over", shortcut: "r", action: PaletteAction::RethinkTask },
     PaletteItem { label: "Toggle human lock on module", shortcut: "l", action: PaletteAction::ToggleHumanLock },
     PaletteItem { label: "Refresh & re-index CodeGraph", shortcut: "R", action: PaletteAction::ReindexGraph },
-    PaletteItem { label: "Merge selected review task to main", shortcut: "M", action: PaletteAction::MergeReview },
-    PaletteItem { label: "Reject selected review task", shortcut: "X", action: PaletteAction::RejectReview },
+    PaletteItem { label: "Merge the selected task", shortcut: "M", action: PaletteAction::MergeReview },
+    PaletteItem { label: "Send the selected task back with notes", shortcut: "X", action: PaletteAction::RejectReview },
     PaletteItem { label: "Show keyboard shortcuts help", shortcut: "?", action: PaletteAction::ShowHelp },
     PaletteItem { label: "Quit G.A.R.Y. TUI", shortcut: "q", action: PaletteAction::Quit },
 ];
@@ -244,6 +247,7 @@ pub struct TuiSnapshot {
     pub workflow_config: WorkflowConfig,
     pub waves: Vec<ExecutionWave>,
     pub task_wave: HashMap<String, usize>,
+    pub task_stage: HashMap<String, TaskStage>,
     pub starter_prompts: HashMap<String, StarterPrompt>,
     pub selected_module_graph: Option<GraphSlice>,
     pub mastermind_doc: MastermindDoc,
@@ -279,6 +283,8 @@ pub struct AppState {
     tracked_gate_id: Option<String>,
     tracked_plan_id: Option<String>,
     pub modal: Modal,
+    /// How far the help window can scroll at its current size, set when it is drawn.
+    pub help_max_scroll: Cell<u16>,
     pub snoozed_takeover_id: Option<i64>,
     pub active_notice: Option<Notice>,
     pub message_log: Vec<Notice>,
@@ -325,6 +331,7 @@ impl AppState {
             tracked_gate_id: None,
             tracked_plan_id: None,
             modal: Modal::None,
+            help_max_scroll: Cell::new(0),
             snoozed_takeover_id: None,
             active_notice: None,
             message_log: Vec::new(),
@@ -591,17 +598,41 @@ impl AppState {
             .collect()
     }
 
-    /// Board items ordered by section: Ready, In Progress, Blocked/Orphaned, Review, Done.
+    /// What `task` needs next, worked out when the snapshot was loaded.
+    pub fn task_stage(&self, task: &TaskRecord) -> TaskStage {
+        self.snapshot
+            .task_stage
+            .get(&task.task_id)
+            .copied()
+            .unwrap_or(TaskStage::Waiting)
+    }
+
+    /// Whether the last task this agent handed in still waits for someone to merge it.
+    pub fn awaits_review(&self, session: &SessionRecord) -> bool {
+        session.last_completed_task_id.as_deref().is_some_and(|id| {
+            self.snapshot.tasks.iter().any(|t| t.task_id == id && t.status == "review")
+        })
+    }
+
+    /// Whether `task` can run next to every other task in its wave.
+    pub fn runs_side_by_side(&self, task: &TaskRecord) -> bool {
+        let wave = self.snapshot.task_wave.get(&task.task_id).copied().unwrap_or(1);
+        self.snapshot
+            .waves
+            .iter()
+            .find(|w| w.wave_number == wave)
+            .is_some_and(|w| {
+                w.mode == "parallel"
+                    && !w
+                        .overlaps
+                        .iter()
+                        .any(|o| o.task_a == task.task_id || o.task_b == task.task_id)
+            })
+    }
+
+    /// Board items ordered by what needs a person first: Review, Stuck, Working, Ready, Waiting, Done.
     pub fn ordered_board_tasks(&self) -> Vec<&TaskRecord> {
         let q = self.filter_text.trim().to_ascii_lowercase();
-        let section_rank = |status: &str| match status {
-            "ready" => 0,
-            "in_progress" => 1,
-            "blocked" | "orphaned" => 2,
-            "review" => 3,
-            "done" => 4,
-            _ => 5,
-        };
         let mut items: Vec<&TaskRecord> = self
             .snapshot
             .tasks
@@ -613,9 +644,10 @@ impl AppState {
                 t.task_id.to_ascii_lowercase().contains(&q)
                     || t.title.to_ascii_lowercase().contains(&q)
                     || t.status.to_ascii_lowercase().contains(&q)
+                    || self.task_stage(t).label().to_ascii_lowercase().contains(&q)
             })
             .collect();
-        items.sort_by_key(|t| (section_rank(&t.status), std::cmp::Reverse(t.priority), t.created_at));
+        items.sort_by_key(|t| (self.task_stage(t), std::cmp::Reverse(t.priority), t.created_at));
         items
     }
 
@@ -705,7 +737,7 @@ impl AppState {
             .collect()
     }
 
-    /// Resolved plan ID currently focused in `[5] Plan` (`None` means All Plans).
+    /// Resolved plan ID currently focused in the Plan view (`None` means All Plans).
     pub fn effective_plan_id(&self) -> Option<&str> {
         match self.selected_plan_filter.as_deref() {
             Some("__all__") => None,
@@ -1140,7 +1172,7 @@ impl AppState {
 
     pub fn toggle_selected_lock(&mut self) {
         if self.tab != Tab::Radar {
-            self.notify_warn("Switch to [3 Radar] to toggle a module lock");
+            self.notify_warn("Go to 3 Files to lock or unlock a file");
             return;
         }
         let Some(entry) = self.radar_selected_entry() else {
@@ -1273,7 +1305,7 @@ impl AppState {
                         branch,
                     };
                 } else {
-                    self.set_toast("No review task selected in Gate");
+                    self.set_toast("No task waiting for review");
                 }
             }
             PaletteAction::RejectReview => {
@@ -1283,11 +1315,11 @@ impl AppState {
                         input: String::new(),
                     };
                 } else {
-                    self.set_toast("No review task selected in Gate");
+                    self.set_toast("No task waiting for review");
                 }
             }
             PaletteAction::ShowHelp => {
-                self.modal = Modal::Help;
+                self.modal = Modal::Help { scroll: 0 };
             }
             PaletteAction::Quit => {
                 self.should_quit = true;
@@ -1313,7 +1345,7 @@ impl AppState {
 
     pub fn confirm_merge(&mut self, task_id: &str) {
         let target = self.merge_target(task_id);
-        match tasks::approve(&mut self.store, None, task_id, Some("approved in TUI Gate")) {
+        match tasks::approve(&mut self.store, None, task_id, Some("approved in the terminal dashboard")) {
             Ok(_) => {
                 let _ = self.recompute_collisions();
                 let _ = self.refresh_snapshot();
@@ -1325,7 +1357,7 @@ impl AppState {
 
     pub fn confirm_reject(&mut self, task_id: &str, notes: &str) {
         let msg = if notes.trim().is_empty() {
-            "rejected in TUI Gate"
+            "sent back from the terminal dashboard"
         } else {
             notes.trim()
         };
@@ -1744,6 +1776,10 @@ pub fn load_snapshot(
     let active_plan_id = plan::active_or_latest_plan_id(&plans);
     let task_wave = task_wave_map(&tasks);
     let waves = compute_execution_waves(&tasks, workflow_config.max_parallel_workers);
+    let task_stage = tasks
+        .iter()
+        .map(|t| (t.task_id.clone(), brief::task_stage(t, &tasks)))
+        .collect();
     let mut starter_prompts = HashMap::new();
     for t in &tasks {
         if t.status != "done"
@@ -1768,6 +1804,7 @@ pub fn load_snapshot(
         workflow_config,
         waves,
         task_wave,
+        task_stage,
         starter_prompts,
         selected_module_graph: None,
         mastermind_doc,

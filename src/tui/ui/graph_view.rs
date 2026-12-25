@@ -24,8 +24,8 @@ fn short_name(path: &str, max_len: usize, ascii: bool) -> String {
     theme::truncate_start(&joined, max_len, ascii)
 }
 
-/// Crisp box-drawn Watchtower topology for `[1] Pulse`:
-/// `[TOWER] ──▶ [WORKERS] ──▶ [GATE]` (never blurry Braille circles).
+/// Crisp box-drawn Watchtower topology for the Home view:
+/// `[MASTERMIND] ──▶ [WORKERS] ──▶ [REVIEW]` (never blurry Braille circles).
 pub fn render_watchtower(frame: &mut Frame, area: Rect, app: &AppState) {
     let cfg = &app.config;
     let pal = cfg.palette();
@@ -107,14 +107,14 @@ pub fn render_watchtower(frame: &mut Frame, area: Rect, app: &AppState) {
         let arrow = if cfg.ascii { "-->" } else { "──▶" };
         let lines = vec![
             Line::from(vec![
-                Span::styled("TOWER:   ", Style::default().fg(mm_col).add_modifier(Modifier::BOLD)),
+                Span::styled("MASTER:  ", Style::default().fg(mm_col).add_modifier(Modifier::BOLD)),
                 Span::raw(mm_lbl),
             ]),
             Line::from(vec![
                 Span::styled("WORKERS: ", Style::default().fg(pal.mint).add_modifier(Modifier::BOLD)),
                 Span::raw(format!("{w_summary}  {arrow}  ")),
                 Span::styled(
-                    format!("GATE: {review_count}r / {done_count}d"),
+                    format!("REVIEW: {review_count}r / {done_count}d"),
                     Style::default().fg(pal.green).add_modifier(Modifier::BOLD),
                 ),
             ]),
@@ -170,7 +170,7 @@ pub fn render_watchtower(frame: &mut Frame, area: Rect, app: &AppState) {
     ])
     .block(
         Block::default()
-            .title(" TOWER ")
+            .title(" MASTERMIND ")
             .borders(Borders::ALL)
             .border_type(sub_bt)
             .border_style(Style::default().fg(tower_col)),
@@ -222,7 +222,7 @@ pub fn render_watchtower(frame: &mut Frame, area: Rect, app: &AppState) {
                     .to_string()
             };
             let status_word = if is_done_worker {
-                "DONE".to_string()
+                if app.awaits_review(w) { "SUBMITTED" } else { "DONE" }.to_string()
             } else {
                 w.status.to_uppercase()
             };
@@ -308,7 +308,7 @@ pub fn render_watchtower(frame: &mut Frame, area: Rect, app: &AppState) {
     ])
     .block(
         Block::default()
-            .title(" GATE ")
+            .title(" REVIEW ")
             .borders(Borders::ALL)
             .border_type(sub_bt)
             .border_style(Style::default().fg(gate_col)),
@@ -350,7 +350,7 @@ fn render_connector_arrow(frame: &mut Frame, area: Rect, color: ratatui::style::
     );
 }
 
-/// Crisp Box-Drawn Dependency Flow panel for `[3] Radar`:
+/// Crisp Box-Drawn Dependency Flow panel for the Files view:
 /// `CALLERS / IMPORTED BY` -> Selected Module/Dir Hero Box -> `CALLEES / IMPORTS` + Collision Alerts.
 pub fn render_radar_flow(frame: &mut Frame, area: Rect, app: &AppState) {
     let cfg = &app.config;

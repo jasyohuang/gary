@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { buildPrompt } from "../lib/prompts";
 import type {
   DesktopSnapshot,
   SessionDto,
@@ -6,13 +7,23 @@ import type {
   TaskDto,
   WaveDto,
 } from "../types/gary";
-import type { DesktopTab } from "./Sidebar";
+import { copyTextToClipboard } from "../lib/clipboard";
+import {
+  buildTaskMap,
+  countStages,
+  modulesOverlap,
+  percentDone,
+  STAGE_LABELS,
+  taskStage,
+  waitingReason,
+  type TaskStage,
+} from "../lib/tasks";
 
 export interface PlanViewProps {
   snapshot: DesktopSnapshot;
   onFetchStarterPrompt?: (taskId: string) => Promise<StarterPromptDto>;
-  onNavigateTab?: (tab: DesktopTab) => void;
-  onInspectTask?: (taskId: string, preferredTab?: "board" | "gate") => void;
+  onInspectTask?: (taskId: string, preferredTab?: "tasks" | "review") => void;
+  onOpenMap?: () => void;
   onNotify?: (message: string) => void;
 }
 
@@ -83,8 +94,8 @@ function resolveWorkerForTask(
   return null;
 }
 
-function taskStatusClass(status: string): string {
-  switch (status) {
+function taskStatusClass(stage: TaskStage): string {
+  switch (stage) {
     case "done":
       return "gary-status-pill--done";
     case "in_progress":
@@ -92,68 +103,25 @@ function taskStatusClass(status: string): string {
     case "review":
       return "gary-status-pill--review";
     case "blocked":
+      return "gary-status-pill--waiting";
     case "orphaned":
       return "gary-status-pill--alert";
-    default:
+    case "ready":
       return "gary-status-pill--ready";
   }
 }
 
-async function copyTextToClipboard(text: string): Promise<boolean> {
-  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // Fallback below
-    }
-  }
-  if (typeof document !== "undefined") {
-    try {
-      const textarea = document.createElement("textarea");
-      textarea.value = text;
-      textarea.setAttribute("readonly", "true");
-      textarea.style.position = "fixed";
-      textarea.style.opacity = "0";
-      document.body.appendChild(textarea);
-      textarea.select();
-      const ok = document.execCommand("copy");
-      document.body.removeChild(textarea);
-      return ok;
-    } catch {
-      return false;
-    }
-  }
-  return false;
-}
-
-function buildMastermindKickoffPrompt(snapshot: DesktopSnapshot): string {
-  const bpPath = snapshot.blueprint_path ?? "docs/BLUEPRINT.md";
-  return [
-    `Follow the gary-mastermind skill strictly for repository ${snapshot.repo_root}.`,
-    "",
-    "1. Call register_session(role=\"mastermind\", model=\"<your-model>\", repo_path=\"" +
-      snapshot.repo_root +
-      "\") and save session_id.",
-    `2. Read ${bpPath} in full to align on architecture, scope, and module boundaries.`,
-    "3. Call plan_tasks(...) to decompose the blueprint into non-overlapping waves, tasks, dependencies, and module locks.",
-    "4. Post clean Worker Starter Prompts once the task graph is ready.",
-  ].join("\n");
-}
-
-function buildBrainstormPrompt(snapshot: DesktopSnapshot): string {
-  return [
-    `Follow the gary-brainstorm skill for repository ${snapshot.repo_root} (${snapshot.project_name}).`,
-    "",
-    "Interview me on goals, architecture, constraints, and verification criteria, then write a structured docs/BLUEPRINT.md ready for Mastermind task decomposition.",
-  ].join("\n");
+/** Whether any two unfinished tasks can run at once without sharing files. */
+function hasIndependentPair(tasks: TaskDto[]): boolean {
+  const open = tasks.filter((t) => t.status !== "done");
+  return open.some((a, i) => open.slice(i + 1).some((b) => !modulesOverlap(a, b)));
 }
 
 export function PlanView({
   snapshot,
   onFetchStarterPrompt,
-  onNavigateTab,
   onInspectTask,
+  onOpenMap,
   onNotify,
 }: PlanViewProps) {
   const [searchQuery, setSearchQuery] = useState("");
@@ -198,6 +166,9 @@ export function PlanView({
     return snapshot.tasks.filter((t) => t.plan_id === effectivePlanKey);
   }, [effectivePlanKey, snapshot.tasks]);
 
+  // Dependencies can point at another plan, so stages need every task.
+  const stageMap = useMemo(() => buildTaskMap(snapshot.tasks), [snapshot.tasks]);
+
   const taskById = useMemo(() => {
     const map = new Map<string, TaskDto>();
     for (const t of scopedTasks) {
@@ -208,37 +179,11 @@ export function PlanView({
 
   const summary = useMemo(() => {
     const total = scopedTasks.length;
-    let done = 0;
-    let inProgress = 0;
-    let review = 0;
-    let ready = 0;
-    let blocked = 0;
-    let orphaned = 0;
+    const counts = countStages(scopedTasks, stageMap);
+    const { done, review, ready, blocked, orphaned } = counts;
+    const inProgress = counts.in_progress;
 
-    for (const t of scopedTasks) {
-      switch (t.status) {
-        case "done":
-          done++;
-          break;
-        case "in_progress":
-          inProgress++;
-          break;
-        case "review":
-          review++;
-          break;
-        case "ready":
-          ready++;
-          break;
-        case "blocked":
-          blocked++;
-          break;
-        case "orphaned":
-          orphaned++;
-          break;
-      }
-    }
-
-    const percentDone = total > 0 ? Math.round((done / total) * 100) : 0;
+    const percentDoneValue = percentDone(done, total);
     const donePct = total > 0 ? (done / total) * 100 : 0;
     const reviewPct = total > 0 ? (review / total) * 100 : 0;
     const inProgressPct = total > 0 ? (inProgress / total) * 100 : 0;
@@ -254,24 +199,13 @@ export function PlanView({
       blocked,
       orphaned,
       unstartedCount,
-      percentDone,
+      percentDone: percentDoneValue,
       donePct,
       reviewPct,
       inProgressPct,
       unstartedPct,
     };
-  }, [scopedTasks]);
-
-  const activeWorkers = useMemo(
-    () =>
-      snapshot.sessions.filter(
-        (s) =>
-          s.is_alive &&
-          s.status !== "disconnected" &&
-          (s.role === "worker" || s.current_task_id !== null),
-      ),
-    [snapshot.sessions],
-  );
+  }, [scopedTasks, stageMap]);
 
   const normalizedWaves = useMemo<
     Array<{
@@ -326,7 +260,7 @@ export function PlanView({
         );
         return {
           wave_number: wn,
-          mode: tasksInWave.length > 1 && maxPar > 1 ? "parallel" : "serial",
+          mode: maxPar > 1 && hasIndependentPair(tasksInWave) ? "parallel" : "serial",
           task_ids: tasksInWave.map((t) => t.task_id),
           blocked_by_waves: idx === 0 ? [] : [waveNums[idx - 1]],
         };
@@ -340,13 +274,14 @@ export function PlanView({
           .filter((t): t is TaskDto => Boolean(t));
         const done = allWaveTasks.filter((t) => t.status === "done").length;
         const total = allWaveTasks.length;
-        const percent = total > 0 ? Math.round((done / total) * 100) : 0;
+        const percent = percentDone(done, total);
 
         const filteredTasks = allWaveTasks.filter((t) => {
+          const stage = taskStage(t, stageMap);
           if (statusFilter !== "all") {
             if (statusFilter === "blocked_orphaned") {
-              if (t.status !== "blocked" && t.status !== "orphaned") return false;
-            } else if (t.status !== statusFilter) {
+              if (stage !== "blocked" && stage !== "orphaned") return false;
+            } else if (stage !== statusFilter) {
               return false;
             }
           }
@@ -373,6 +308,7 @@ export function PlanView({
     snapshot.workflow_config.max_parallel_workers,
     scopedTasks,
     taskById,
+    stageMap,
     sessionById,
     statusFilter,
     searchQuery,
@@ -402,7 +338,7 @@ export function PlanView({
         throw new Error("Clipboard access unavailable");
       }
       setCopiedTaskId(task.task_id);
-      onNotify?.(`Copied Starter Prompt for ${task.task_id}`);
+      onNotify?.(`Copied starter prompt for ${task.task_id}`);
       window.setTimeout(() => {
         setCopiedTaskId((cur) => (cur === task.task_id ? null : cur));
       }, 2200);
@@ -415,8 +351,8 @@ export function PlanView({
     setCopyError(null);
     const text =
       kind === "kickoff"
-        ? buildMastermindKickoffPrompt(snapshot)
-        : buildBrainstormPrompt(snapshot);
+        ? buildPrompt("mastermind", snapshot)
+        : buildPrompt("brainstorm", snapshot);
     const copied = await copyTextToClipboard(text);
     if (!copied) {
       setCopyError("Clipboard access unavailable.");
@@ -437,13 +373,13 @@ export function PlanView({
 
   const filterOptions: Array<{ id: PlanStatusFilter; label: string }> = [
     { id: "all", label: `All (${summary.total})` },
-    { id: "in_progress", label: `In Progress (${summary.inProgress})` },
+    { id: "in_progress", label: `In progress (${summary.inProgress})` },
     { id: "review", label: `Review (${summary.review})` },
     { id: "ready", label: `Ready (${summary.ready})` },
     { id: "done", label: `Done (${summary.done})` },
     {
       id: "blocked_orphaned",
-      label: `Blocked / Orphaned (${summary.blocked + summary.orphaned})`,
+      label: `Waiting or stuck (${summary.blocked + summary.orphaned})`,
     },
   ];
 
@@ -516,14 +452,6 @@ export function PlanView({
                   Plan Complete
                 </span>
               ) : null}
-              <span className="gary-badge gary-tag gary-tag--muted">
-                Doc Rev #{doc.revision}
-              </span>
-              {doc.dispatch_mode ? (
-                <span className="gary-badge gary-badge--info gary-tag gary-tag--info">
-                  Dispatch: {doc.dispatch_mode}
-                </span>
-              ) : null}
               {doc.current_phase ? (
                 <span className="gary-badge gary-tag gary-tag--phase">
                   {doc.current_phase}
@@ -534,12 +462,12 @@ export function PlanView({
               {selectedPlan
                 ? selectedPlan.goal.trim() || selectedPlan.title
                 : doc.project_goal.trim() ||
-                  `${snapshot.project_name} — Build Roadmap & Progress`}
+                  `${snapshot.project_name} — Plan`}
             </h2>
             {selectedPlan?.status === "completed" ? (
               <p className="gary-plan-hero__arch">
-                This plan is 100% complete. Requesting a new feature from the same Mastermind
-                will automatically start a separate plan.
+                Everything in this plan is merged. Ask the mastermind for something new and it
+                starts a separate plan.
               </p>
             ) : doc.architecture_overview.trim() ? (
               <p className="gary-plan-hero__arch">{doc.architecture_overview}</p>
@@ -549,7 +477,7 @@ export function PlanView({
           <div className="gary-plan-pct-callout" aria-label={`${summary.percentDone}% complete`}>
             <span className="gary-plan-pct-callout__value">{summary.percentDone}%</span>
             <span className="gary-plan-pct-callout__label">
-              {summary.done} / {summary.total} shipped
+              {summary.done} / {summary.total} merged
             </span>
           </div>
         </div>
@@ -572,28 +500,22 @@ export function PlanView({
           {summary.reviewPct > 0 ? (
             <div
               className="gary-plan-bar__segment gary-plan-bar__segment--review gary-plan-progress-fill"
-              style={{
-                width: `${summary.reviewPct}%`,
-                backgroundColor: "var(--gary-info, #38bdf8)",
-              }}
-              title={`${summary.review} In Review (${Math.round(summary.reviewPct)}%)`}
+              style={{ width: `${summary.reviewPct}%` }}
+              title={`${summary.review} In review (${Math.round(summary.reviewPct)}%)`}
             />
           ) : null}
           {summary.inProgressPct > 0 ? (
             <div
               className="gary-plan-bar__segment gary-plan-bar__segment--progress gary-plan-progress-fill gary-plan-progress-fill--active"
-              style={{
-                width: `${summary.inProgressPct}%`,
-                backgroundColor: "var(--gary-warn-strong, #f59e0b)",
-              }}
-              title={`${summary.inProgress} In Progress (${Math.round(summary.inProgressPct)}%)`}
+              style={{ width: `${summary.inProgressPct}%` }}
+              title={`${summary.inProgress} In progress (${Math.round(summary.inProgressPct)}%)`}
             />
           ) : null}
           {summary.unstartedPct > 0 ? (
             <div
               className="gary-plan-bar__segment gary-plan-bar__segment--unstarted"
               style={{ width: `${summary.unstartedPct}%`, backgroundColor: "transparent" }}
-              title={`${summary.ready} Ready · ${summary.blocked + summary.orphaned} Blocked / Orphaned`}
+              title={`${summary.ready} Ready · ${summary.blocked + summary.orphaned} Waiting or stuck`}
             />
           ) : null}
         </div>
@@ -606,18 +528,15 @@ export function PlanView({
             </span>
           </div>
           <div className="gary-plan-metric">
-            <span
-              className="gary-plan-metric__dot gary-plan-metric__dot--review"
-              style={{ backgroundColor: "var(--gary-info, #38bdf8)" }}
-            />
+            <span className="gary-plan-metric__dot gary-plan-metric__dot--review" />
             <span>
-              <strong>{summary.review}</strong> In Review
+              <strong>{summary.review}</strong> In review
             </span>
           </div>
           <div className="gary-plan-metric">
             <span className="gary-plan-metric__dot gary-plan-metric__dot--active" />
             <span>
-              <strong>{summary.inProgress}</strong> In Progress
+              <strong>{summary.inProgress}</strong> In progress
             </span>
           </div>
           <div className="gary-plan-metric">
@@ -627,11 +546,19 @@ export function PlanView({
             </span>
           </div>
           <div className="gary-plan-metric">
-            <span className="gary-plan-metric__dot gary-plan-metric__dot--alert" />
+            <span className="gary-plan-metric__dot gary-plan-metric__dot--blocked" />
             <span>
-              <strong>{summary.blocked + summary.orphaned}</strong> Blocked / Orphaned
+              <strong>{summary.blocked}</strong> Waiting
             </span>
           </div>
+          {summary.orphaned > 0 ? (
+            <div className="gary-plan-metric">
+              <span className="gary-plan-metric__dot gary-plan-metric__dot--alert" />
+              <span>
+                <strong>{summary.orphaned}</strong> Stuck
+              </span>
+            </div>
+          ) : null}
         </div>
 
         {doc.decisions.length > 0 || doc.next_steps.length > 0 ? (
@@ -678,7 +605,7 @@ export function PlanView({
           >
             <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
               <h3 className="gary-card-title" style={{ margin: 0 }}>
-                Project Blueprint
+                Blueprint
               </h3>
               {snapshot.blueprint_path ? (
                 <code className="gary-badge gary-code-inline">{snapshot.blueprint_path}</code>
@@ -692,13 +619,13 @@ export function PlanView({
                 onClick={() => void handleCopyBlueprintPrompt("kickoff")}
               >
                 {copiedBlueprintAction === "kickoff"
-                  ? "Copied Kickoff Prompt ✓"
-                  : "Copy Mastermind Kickoff Prompt"}
+                  ? "Copied ✓"
+                  : "Copy planning prompt"}
               </button>
               <button
                 type="button"
                 className="gary-btn gary-btn--xs gary-btn--ghost"
-                onClick={() => onNavigateTab?.("map")}
+                onClick={() => onOpenMap?.()}
               >
                 See it in Map
               </button>
@@ -742,73 +669,8 @@ export function PlanView({
         </section>
       ) : null}
 
-      {/* 2. Who Is Working Right Now */}
-      <section className="gary-card gary-plan-workers" aria-label="Active workers">
-        <div className="gary-card-header">
-          <div>
-            <h3 className="gary-card-title">Who Is Building Right Now</h3>
-            <p className="gary-card-subtitle">
-              Live worker attribution mapped to assigned tasks and worktrees
-            </p>
-          </div>
-          <span className="gary-badge gary-tag gary-tag--muted">
-            {activeWorkers.length} live worker{activeWorkers.length === 1 ? "" : "s"}
-          </span>
-        </div>
-
-        {activeWorkers.length === 0 ? (
-          <div className="gary-plan-empty-workers">
-            <span>No workers are currently executing tasks.</span>
-            {onNavigateTab ? (
-              <button
-                type="button"
-                className="gary-btn gary-btn--xs gary-btn--secondary"
-                onClick={() => onNavigateTab("board")}
-              >
-                Open Board for Starter Prompts
-              </button>
-            ) : null}
-          </div>
-        ) : (
-          <div className="gary-plan-worker-grid">
-            {activeWorkers.map((worker) => {
-              const assigned = worker.current_task_id
-                ? taskById.get(worker.current_task_id)
-                : undefined;
-              return (
-                <div key={worker.session_id} className="gary-plan-worker-card">
-                  <div className="gary-plan-worker-card__head">
-                    <span className="gary-status-dot gary-status-dot--live" aria-hidden="true" />
-                    <span className="gary-plan-worker-card__model">
-                      {worker.model ?? worker.client_name}
-                    </span>
-                    <span className="gary-badge gary-badge--info">{worker.status}</span>
-                  </div>
-                  <div className="gary-plan-worker-card__meta">
-                    <span>{worker.client_name}</span>
-                    <span>PID {worker.pid}</span>
-                  </div>
-                  <div className="gary-plan-worker-card__task">
-                    {assigned ? (
-                      <>
-                        <code>{assigned.task_id}</code>
-                        <span>{assigned.title}</span>
-                      </>
-                    ) : worker.current_task_id ? (
-                      <code>{worker.current_task_id}</code>
-                    ) : (
-                      <span className="gary-muted-text">Idle / awaiting claim_task()</span>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
-
-      {/* 3. Wave-by-Wave Roadmap & Progress Timeline */}
-      <section className="gary-plan-roadmap" aria-label="Wave roadmap">
+      {/* 2. Steps in order, with progress */}
+      <section className="gary-plan-roadmap" aria-label="Steps">
         <div className="gary-plan-toolbar">
           <div className="gary-plan-filters" role="group" aria-label="Filter plan by status">
             {filterOptions.map((opt) => {
@@ -834,7 +696,7 @@ export function PlanView({
           <input
             type="search"
             className="gary-input gary-plan-search"
-            placeholder="Filter tasks, specs, modules, or workers..."
+            placeholder="Filter by name, ID, file or agent..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             aria-label="Filter development plan items"
@@ -858,16 +720,16 @@ export function PlanView({
                 <header className="gary-plan-wave-card__header">
                   <div className="gary-plan-wave-card__title-group">
                     <h3 className="gary-plan-wave-card__title">
-                      Wave {wave.wave_number}
+                      Step {wave.wave_number}
                     </h3>
                     <span
                       className={`gary-mode-tag gary-mode-tag--${wave.mode === "parallel" ? "parallel" : "serial"}`}
                     >
-                      {wave.mode.toUpperCase()}
+                      {wave.mode === "parallel" ? "side by side" : "one at a time"}
                     </span>
                     {wave.blocked_by_waves.length > 0 ? (
                       <span className="gary-plan-wave-card__deps">
-                        After Wave {wave.blocked_by_waves.join(", ")}
+                        after step {wave.blocked_by_waves.join(", ")}
                       </span>
                     ) : null}
                   </div>
@@ -886,6 +748,8 @@ export function PlanView({
 
                 <div className="gary-plan-task-list">
                   {tasks.map((task) => {
+                    const stage = taskStage(task, stageMap);
+                    const waiting = waitingReason(task, stageMap);
                     const worker = resolveWorkerForTask(task, sessionById);
                     const expanded = expandedTaskId === task.task_id;
                     return (
@@ -913,19 +777,22 @@ export function PlanView({
                           }}
                         >
                           <div className="gary-plan-task-row__left">
-                            <span className={`gary-status-pill ${taskStatusClass(task.status)}`}>
-                              {task.status.replace("_", " ")}
+                            <span className={`gary-status-pill ${taskStatusClass(stage)}`}>
+                              {STAGE_LABELS[stage]}
                             </span>
                             <code className="gary-plan-task-id">{task.task_id}</code>
                             {(task.complexity || task.recommended_model) ? (
                               <span
                                 className="gary-badge gary-badge--tier"
-                                title="Recommended model routing tier"
+                                title="Suggested difficulty and model"
                               >
                                 {[task.complexity, task.recommended_model].filter(Boolean).join(" · ")}
                               </span>
                             ) : null}
                             <span className="gary-plan-task-title">{task.title}</span>
+                            {waiting ? (
+                              <span className="gary-task-card__waiting">{waiting}</span>
+                            ) : null}
                           </div>
 
                           <div className="gary-plan-task-row__right">
@@ -953,7 +820,7 @@ export function PlanView({
                                   </span>
                                 </>
                               ) : (
-                                <span>Unassigned</span>
+                                <span>{task.status === "done" ? "Merged" : "Nobody yet"}</span>
                               )}
                             </span>
                             <span className="gary-plan-task-chevron" aria-hidden="true">
@@ -975,60 +842,52 @@ export function PlanView({
                                 </span>
                               ) : null}
                               {task.modules.length > 0 ? (
-                                <span>Modules: {task.modules.join(", ")}</span>
+                                <span>Files: {task.modules.join(", ")}</span>
                               ) : null}
                             </div>
 
                             {task.spec ? (
                               <div className="gary-plan-detail-block">
-                                <strong>What we are building</strong>
+                                <strong>What to build</strong>
                                 <p>{task.spec}</p>
                               </div>
                             ) : null}
 
                             {task.acceptance_criteria ? (
                               <div className="gary-plan-detail-block">
-                                <strong>Acceptance criteria</strong>
+                                <strong>Done when</strong>
                                 <p>{task.acceptance_criteria}</p>
                               </div>
                             ) : null}
 
                             <div className="gary-plan-task-actions">
-                              {task.status !== "done" ? (
+                              {stage !== "done" && stage !== "review" ? (
                                 <button
                                   type="button"
                                   className="gary-btn gary-btn--xs gary-btn--secondary"
                                   onClick={() => void handleCopyStarterPrompt(task)}
                                 >
                                   {copiedTaskId === task.task_id
-                                    ? "Copied Prompt ✓"
-                                    : "Copy Starter Prompt"}
+                                    ? "Copied ✓"
+                                    : "Copy starter prompt"}
                                 </button>
                               ) : null}
-                              {task.status === "review" && (onInspectTask || onNavigateTab) ? (
+                              {stage === "review" && onInspectTask ? (
                                 <button
                                   type="button"
                                   className="gary-btn gary-btn--xs gary-btn--primary"
-                                  onClick={() =>
-                                    onInspectTask
-                                      ? onInspectTask(task.task_id, "gate")
-                                      : onNavigateTab?.("gate")
-                                  }
+                                  onClick={() => onInspectTask(task.task_id, "review")}
                                 >
-                                  Review in Gate
+                                  Review changes
                                 </button>
                               ) : null}
-                              {onInspectTask || onNavigateTab ? (
+                              {onInspectTask ? (
                                 <button
                                   type="button"
                                   className="gary-btn gary-btn--xs gary-btn--ghost"
-                                  onClick={() =>
-                                    onInspectTask
-                                      ? onInspectTask(task.task_id, "board")
-                                      : onNavigateTab?.("board")
-                                  }
+                                  onClick={() => onInspectTask(task.task_id, "tasks")}
                                 >
-                                  Open in Board
+                                  Show on board
                                 </button>
                               ) : null}
                             </div>

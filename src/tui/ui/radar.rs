@@ -129,7 +129,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
         } else {
             format!("{}/{}", app.selected_radar + 1, entries.len())
         };
-        let list_block = theme::panel_block(&format!("Code Tree ({pos_lbl})"), focused, cfg);
+        let list_block = theme::panel_block(&format!("Files ({pos_lbl})"), focused, cfg);
         let list = List::new(items)
             .block(list_block)
             .highlight_style(theme::selection_style(focused, cfg));

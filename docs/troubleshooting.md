@@ -51,7 +51,7 @@ GARY: src/core/tasks.rs is locked by mastermind (Lock shared interfaces during W
    gary ask "locks"
    gary ask "locks on src/core/tasks.rs"
    ```
-   Or open `[3] Radar` in `gary tui` (files/folders with `L` are locked).
+   Or open `3 Files` in `gary tui` (files/folders with `L` are locked).
 2. **Unstage and revert the locked file inside the worker worktree:**
    ```sh
    git reset HEAD <locked-file>
@@ -59,7 +59,7 @@ GARY: src/core/tasks.rs is locked by mastermind (Lock shared interfaces during W
    ```
 3. **Decide based on ownership:**
    - **Accidental edit:** Keep the locked file reverted and re-submit (`submit_or_review(action="submit")`).
-   - **Human lock toggled in TUI:** If you intentionally locked a file with `l` in `[3] Radar` and want to release it, press `l` on that item again to unlock it.
+   - **Human lock toggled in TUI:** If you intentionally locked a file with `l` in `3 Files` and want to release it, press `l` on that item again to unlock it.
    - **Locked file is genuinely required for the task:** Do not force the commit. Call `log_checkpoint(task_id="<ID>", outcome="failed", summary="blocked by module lock on <file>", rejected_approach="...")` and ask the Mastermind or user to update locks/task scope.
 
 ---

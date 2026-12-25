@@ -1,6 +1,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
+use anyhow::bail;
 use clap::Args;
 
 use crate::core::brief::{self, HandoffBrief, TaskRecord};
@@ -169,6 +170,22 @@ fn run_inner(repo: &Path, args: AskArgs) -> anyhow::Result<()> {
             (hb.to_markdown(), serde_json::to_string_pretty(&hb)?)
         }
         AskRoute::Fts(q) => {
+            // A bare task ID such as `T004` means the task, not a code symbol.
+            let known = brief::list_tasks(&store.conn)?
+                .into_iter()
+                .find(|t| t.task_id.eq_ignore_ascii_case(&q));
+            if let Some(task) = known {
+                let attempts = brief::list_attempts(&store.conn, &task.task_id)?;
+                let val = serde_json::json!({ "task": task, "attempts": attempts });
+                return finish(
+                    &args,
+                    format_single_task(&task, attempts.len()),
+                    serde_json::to_string_pretty(&val)?,
+                );
+            }
+            if looks_like_task_id(&q) {
+                bail!("task '{q}' not found (run `gary ask tasks` to list them)");
+            }
             let hits = fts_search(&store.conn, &q, 50)?;
             (
                 format_fts(&q, &hits),
@@ -177,6 +194,16 @@ fn run_inner(repo: &Path, args: AskArgs) -> anyhow::Result<()> {
         }
     };
 
+    finish(&args, text_out, json_out)
+}
+
+/// `T` followed by digits, the IDs that `plan_tasks` generates.
+fn looks_like_task_id(q: &str) -> bool {
+    q.strip_prefix(['T', 't'])
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn finish(args: &AskArgs, text_out: String, json_out: String) -> anyhow::Result<()> {
     let output = if args.json { json_out } else { text_out };
     println!("{output}");
 
@@ -443,6 +470,14 @@ fn format_waves(waves: &[brief::ExecutionWave], tasks: &[TaskRecord]) -> String 
                 out.push_str(&format!("  - {} [{}] {}\n", t.task_id, t.status, t.title));
             }
         }
+        for o in &w.overlaps {
+            out.push_str(&format!(
+                "  ! {} and {} share {}; run one after the other\n",
+                o.task_a,
+                o.task_b,
+                o.modules.join(", ")
+            ));
+        }
     }
     out
 }
@@ -458,7 +493,7 @@ fn format_prompts(prompts: &[brief::StarterPrompt]) -> String {
             sp.wave,
             sp.execution_mode.to_ascii_uppercase(),
             sp.task_id,
-            if sp.can_start_now { "READY NOW" } else { "WAIT FOR DEPS" },
+            if sp.can_start_now { "READY NOW" } else { "WAIT" },
             sp.prompt_text
         ));
     }
@@ -489,7 +524,9 @@ fn format_single_task(t: &TaskRecord, attempt_count: usize) -> String {
 
 fn format_fts(query: &str, hits: &[SymbolMatch]) -> String {
     if hits.is_empty() {
-        return format!("No symbols matching '{query}'.\n");
+        return format!(
+            "No symbols matching '{query}'. Other questions gary can answer: overview, tasks, plan, locks, task <ID>, callers of <symbol>.\n"
+        );
     }
     let mut out = format!("Matches for '{query}':\n");
     for h in hits {

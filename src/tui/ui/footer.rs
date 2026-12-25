@@ -48,7 +48,7 @@ pub fn footer_pairs(app: &AppState) -> Vec<(&'static str, &'static str)> {
         pairs.push(("Esc", "list"));
         pairs.push(("j/k", "scroll"));
         if app.tab == Tab::Gate {
-            pairs.push(("[/]", "hunk"));
+            pairs.push(("[/]", "change"));
         }
     } else {
         match app.tab {
@@ -61,7 +61,7 @@ pub fn footer_pairs(app: &AppState) -> Vec<(&'static str, &'static str)> {
             Tab::Board => {
                 pairs.push(("s", "prompt"));
                 pairs.push(("y", "brief"));
-                pairs.push(("r", "rethink"));
+                pairs.push(("r", "start over"));
                 pairs.push(("Enter", "inspect"));
             }
             Tab::Radar => {
@@ -72,14 +72,14 @@ pub fn footer_pairs(app: &AppState) -> Vec<(&'static str, &'static str)> {
             }
             Tab::Gate => {
                 pairs.push(("M", "merge"));
-                pairs.push(("X", "reject"));
-                pairs.push(("[/]", "hunk"));
+                pairs.push(("X", "send back"));
+                pairs.push(("[/]", "change"));
                 pairs.push(("Enter", "diff"));
             }
             Tab::Plan => {
                 pairs.push(("s", "prompt"));
                 pairs.push(("y", "brief"));
-                pairs.push(("r", "rethink"));
+                pairs.push(("r", "start over"));
                 pairs.push(("Enter", "inspect"));
             }
         }
