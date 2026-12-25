@@ -60,7 +60,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
         };
         let list_block = theme::panel_block(
             &format!(
-                "Development Plan ({pos_lbl} {} {} waves)",
+                "Plan ({pos_lbl} {} {} steps)",
                 g.sep.trim(),
                 app.snapshot.waves.len()
             ),
@@ -124,15 +124,15 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
                         None => pal.text_muted,
                     };
 
-                    let reserved = 18 + worker_short.chars().count();
+                    let reserved = 15 + worker_short.chars().count();
                     let title_budget = inner_w.saturating_sub(reserved).max(8);
                     let title_trunc = theme::truncate_end(&t.title, title_budget, cfg.ascii);
 
                     ListItem::new(Line::from(vec![
                         Span::styled(wave_badge, Style::default().fg(wave_fg)),
                         Span::styled(
-                            format!("{:<11} ", t.status.to_ascii_uppercase()),
-                            theme::task_status_style_cfg(&t.status, cfg),
+                            format!("{:<8} ", app.task_stage(t).label()),
+                            theme::task_stage_style(app.task_stage(t), cfg),
                         ),
                         Span::styled(
                             format!("{:<5} ", t.task_id),
@@ -166,7 +166,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
                 .waves
                 .iter()
                 .find(|w| w.wave_number == wave_num);
-            let mode_str = wave_info.map(|w| w.mode.as_str()).unwrap_or("serial");
+            let mode_str = wave_info.map_or("one at a time", |w| theme::wave_mode_label(&w.mode));
             let attempts = app
                 .snapshot
                 .attempts_by_task
@@ -195,9 +195,12 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
             .unwrap_or_default();
             lines.push(Line::from(vec![
                 Span::styled("Status: ", theme::muted_style_cfg(cfg)),
-                Span::styled(&t.status, theme::task_status_style_cfg(&t.status, cfg)),
                 Span::styled(
-                    format!("  Wave {wave_num} ({mode_str})  P{}{tier_lbl}", t.priority),
+                    app.task_stage(t).label(),
+                    theme::task_stage_style(app.task_stage(t), cfg),
+                ),
+                Span::styled(
+                    format!("  Step {wave_num} ({mode_str})  P{}{tier_lbl}", t.priority),
                     theme::muted_style_cfg(cfg),
                 ),
             ]));
@@ -234,7 +237,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
             }
             if !t.depends_on.is_empty() {
                 lines.push(Line::from(vec![
-                    Span::styled("Deps:   ", theme::muted_style_cfg(cfg)),
+                    Span::styled("After:  ", theme::muted_style_cfg(cfg)),
                     Span::raw(t.depends_on.join(", ")),
                 ]));
             }
@@ -348,7 +351,7 @@ fn render_progress_banner(frame: &mut Frame, area: Rect, app: &AppState) {
     } else if !doc.current_phase.trim().is_empty() {
         doc.current_phase.trim()
     } else {
-        "Track roadmap progress, execution waves, and assigned workers."
+        "Track roadmap progress, the order of work, and who is on each task."
     };
 
     let progress_line = Line::from(vec![
@@ -443,7 +446,7 @@ pub(crate) fn detect_blueprint_path(root: &Path) -> Option<&'static str> {
     }
 }
 
-/// Render a compact Blueprint status line shared by Pulse and Plan views.
+/// Render a compact Blueprint status line shared by the Home and Plan views.
 pub(crate) fn blueprint_status_line(
     cfg: &theme::TuiConfig,
     root: &Path,
@@ -503,7 +506,7 @@ pub(crate) fn empty_tasks_hint_lines(
                 Style::default().fg(pal.mint).add_modifier(Modifier::BOLD),
             ),
             Span::styled(
-                format!(" {dash} plan tasks/waves"),
+                format!(" {dash} plan the tasks"),
                 theme::muted_style_cfg(cfg),
             ),
         ]),

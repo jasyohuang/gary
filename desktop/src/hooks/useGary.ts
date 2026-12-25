@@ -62,14 +62,14 @@ export function createMockSnapshot(): DesktopSnapshot {
       },
       {
         task_id: "T003",
-        title: "Build frontend shell, Pulse view, and Project Switcher",
+        title: "Build frontend shell, Home view, and Project Switcher",
         spec: "Implement useGary hook and shell UI components.",
         acceptance_criteria: "npm run build succeeds with zero TypeScript errors.",
         status: "in_progress",
         depends_on: ["T001"],
         modules: [
           "desktop/src/hooks/useGary.ts",
-          "desktop/src/components/PulseView.tsx",
+          "desktop/src/components/HomeView.tsx",
         ],
         assigned_session_id: "sess-worker-2",
         worktree_path: "/tmp/gary/worktrees/T003",
@@ -83,14 +83,14 @@ export function createMockSnapshot(): DesktopSnapshot {
       },
       {
         task_id: "T004",
-        title: "Build Board, Radar, Gate, DiffViewer, and GraphExplorer views",
+        title: "Build Tasks, Files, Review, DiffViewer, and GraphExplorer views",
         spec: "Implement Kanban board, CodeGraph radar, and review gate.",
         acceptance_criteria: "All views render snapshot data cleanly.",
         status: "review",
         depends_on: ["T001"],
         modules: [
           "desktop/src/components/BoardView.tsx",
-          "desktop/src/components/GateView.tsx",
+          "desktop/src/components/ReviewView.tsx",
         ],
         assigned_session_id: "sess-worker-3",
         worktree_path: "/tmp/gary/worktrees/T004",
@@ -278,7 +278,7 @@ export function createMockSnapshot(): DesktopSnapshot {
       {
         plan_id: "P002",
         title: "Desktop Cockpit Views",
-        goal: "Ship Watchtower, Board, Radar, Gate, and Plan views.",
+        goal: "Ship the Home, Tasks, Files, and Review views.",
         status: "active",
         blueprint_path: "docs/BLUEPRINT.md",
         created_by_session_id: "sess-mastermind-1",
@@ -340,6 +340,7 @@ export interface UseGaryResult {
   listProjects: () => Promise<ProjectEntryDto[]>;
   selectProject: (repoPath: string) => Promise<DesktopSnapshot>;
   initProject: (repoPath: string, mode?: "global" | "local") => Promise<DesktopSnapshot>;
+  pickFolder: () => Promise<string | null>;
   getGraphSlice: (target: string, depth?: number) => Promise<GraphSliceDto>;
   getTaskDiff: (taskId: string) => Promise<DiffPayloadDto>;
   approveTask: (taskId: string, notes?: string | null) => Promise<TaskDto>;
@@ -576,6 +577,12 @@ export function useGary(): UseGaryResult {
       });
     },
     [tauriAvailable, runIpc, updateMockSnapshot],
+  );
+
+  const pickFolder = useCallback(
+    async (): Promise<string | null> =>
+      tauriAvailable ? runIpc(() => invoke<string | null>("pick_folder")) : null,
+    [tauriAvailable, runIpc],
   );
 
   const getGraphSlice = useCallback(
@@ -1027,6 +1034,7 @@ export function useGary(): UseGaryResult {
     listProjects,
     selectProject,
     initProject,
+    pickFolder,
     getGraphSlice,
     getTaskDiff,
     approveTask,

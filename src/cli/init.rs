@@ -65,6 +65,7 @@ pub fn run(repo: &Path, args: InitArgs) -> anyhow::Result<()> {
     );
     println!("  state: {}", store.paths.state_dir.display());
     if !args.no_index {
+        println!("  graph: indexing code (large repositories can take a minute)...");
         let stats = index_repo(&mut store, true)?;
         println!(
             "  graph: {} files -> {} nodes, {} edges in {} ms",
@@ -95,6 +96,12 @@ pub fn run(repo: &Path, args: InitArgs) -> anyhow::Result<()> {
     if interactive {
         println!("  workflow preferences saved (change anytime with `gary config --edit`).");
     }
+
+    println!();
+    println!("Next steps:");
+    println!("  1. Run `gary setup` once to connect your AI coding tools.");
+    println!("  2. Ask one of them to \"follow the gary-mastermind skill\" and describe your goal.");
+    println!("  3. Run `gary tui` to watch progress and review finished work.");
 
     Ok(())
 }

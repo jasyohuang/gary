@@ -2,63 +2,92 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Clear, Paragraph, Wrap};
+use ratatui::widgets::{Clear, Paragraph};
 
 use crate::tui::theme::{self, TuiConfig};
 use crate::tui::ui::modal::centered_rect;
 
-pub fn render(frame: &mut Frame, size: Rect, cfg: &TuiConfig) {
+/// Width of the column that lists the keys.
+const KEY_COLUMN: usize = 19;
+
+/// Draw the help window and return how many lines it can scroll at this size.
+pub fn render(frame: &mut Frame, size: Rect, scroll: u16, cfg: &TuiConfig) -> u16 {
     let pal = cfg.palette();
-    let area = centered_rect(80, 84, size);
+    let area = centered_rect(94, 84, size);
     frame.render_widget(Clear, area);
 
-    let key = |k: &'static str, desc: &'static str| {
-        Line::from(vec![
-            Span::styled(
-                format!("  {k:<15}"),
-                Style::default().fg(pal.cyan).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(desc, Style::default().fg(pal.text_primary)),
-        ])
+    let width = usize::from(area.width.saturating_sub(2));
+    let heading = |text: &'static str, fg| {
+        vec![Line::from(Span::styled(
+            text,
+            Style::default().fg(fg).add_modifier(Modifier::BOLD),
+        ))]
+    };
+    // Long descriptions continue under themselves instead of under the keys.
+    let key = |keys: &'static str, desc: &'static str| -> Vec<Line<'static>> {
+        let mut rows = vec![String::new()];
+        for word in desc.split_whitespace() {
+            let row = rows.last_mut().expect("starts with one row");
+            if !row.is_empty() && KEY_COLUMN + row.len() + 1 + word.len() > width {
+                rows.push(word.to_string());
+            } else {
+                if !row.is_empty() {
+                    row.push(' ');
+                }
+                row.push_str(word);
+            }
+        }
+        rows.into_iter()
+            .enumerate()
+            .map(|(i, row)| {
+                let label = if i == 0 { keys } else { "" };
+                Line::from(vec![
+                    Span::styled(
+                        format!("  {label:<w$}", w = KEY_COLUMN - 2),
+                        Style::default().fg(pal.cyan).add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(row, Style::default().fg(pal.text_primary)),
+                ])
+            })
+            .collect()
     };
 
-    let lines = vec![
-        Line::from(Span::styled(
-            "Navigation & Layout",
-            Style::default().fg(pal.mint).add_modifier(Modifier::BOLD),
-        )),
-        key("1 - 5 / Tab", "Switch views (Pulse, Board, Radar, Gate, Plan)"),
-        key("Up/Dn / j/k", "Move selection (or scroll focused inspector)"),
-        key("g/G / Home/End", "Jump to top or bottom of list/inspector"),
+    let lines: Vec<Line> = [
+        heading("Moving around", pal.mint),
+        key("1 - 5 / Tab", "Switch views (Home, Tasks, Files, Review, Plan)"),
+        key("Up/Dn / j/k", "Move selection (or scroll the details panel)"),
+        key("g/G / Home/End", "Jump to the top or bottom"),
         key("Ctrl+U / Ctrl+D", "Scroll half-page up / down"),
-        key("Enter / i", "Focus/drill into Inspector drawer / toggle drawer"),
+        key("Enter / i", "Open the details panel / show or hide it"),
         key("/ / Esc", "Filter list / Esc steps back (never quits at root)"),
-        key("Ctrl+P / :", "Open fuzzy Command Palette"),
+        key("Ctrl+P / :", "Search every command"),
         key("z / L", "Pause/resume live updates / open Message Log"),
         key("m", "Toggle mouse capture (OFF by default for text copy)"),
-        Line::from(""),
-        Line::from(Span::styled(
-            "Orchestration & Starter Prompts",
-            Style::default().fg(pal.blue).add_modifier(Modifier::BOLD),
-        )),
-        key("s", "Copy ready-to-paste Worker Starter Prompt (OSC 52)"),
-        key("T", "Copy Mastermind Takeover Prompt (OSC 52)"),
-        key("O", "Review pending Mastermind overtake request [y/N]"),
-        key("y", "Copy compact Handoff Brief (OSC 52)"),
-        key("r", "Rethink stalled task (y confirms; Enter/Esc cancels)"),
-        key("l / R", "Lock file or folder in Radar / Re-index CodeGraph"),
-        key("Space / h", "Expand/fold folder or jump to parent in Radar tree"),
-        key("[ / ]", "Jump to prev / next diff hunk in Gate"),
-        key("M / X", "Merge (y confirms) or Reject task in Gate"),
-        key("p", "Switch repository in Global mode"),
-        Line::from(""),
-        Line::from(Span::styled(
-            "Flags: --ascii, --reduced-motion, --no-color (or NO_COLOR=1). Press Esc or ? to close.",
-            theme::muted_style_cfg(cfg),
-        )),
-    ];
+        vec![Line::from("")],
+        heading("Working with tasks", pal.blue),
+        key("s", "Copy the starter prompt to paste into an AI tool"),
+        key("T", "Copy the prompt that hands over the mastermind role"),
+        key("O", "Answer a request to take over as mastermind"),
+        key("y", "Copy a short summary of the task"),
+        key("r", "Start a stuck task over (y confirms)"),
+        key("l / R", "In Files: lock or unlock / re-index the code"),
+        key("Space / h", "In Files: open or close a folder / go to its parent"),
+        key("[ / ]", "In Review: previous / next change"),
+        key("M / X", "In Review: merge (y confirms) / send back with notes"),
+        key("p", "Switch project"),
+        vec![Line::from("")],
+        heading("Options when starting gary tui", pal.mint),
+        key("--ascii", "Plain characters only"),
+        key("--reduced-motion", "No animation"),
+        key("--no-color", "No colors (or set NO_COLOR=1)"),
+    ]
+    .concat();
 
-    let block = theme::modal_block("G.A.R.Y. Keyboard Shortcuts", cfg);
-    let para = Paragraph::new(lines).block(block).wrap(Wrap { trim: false });
-    frame.render_widget(para, area);
+    let last = u16::try_from(lines.len())
+        .unwrap_or(u16::MAX)
+        .saturating_sub(area.height.saturating_sub(2));
+    let block = theme::modal_block("Keyboard shortcuts (Up/Dn to scroll, Esc to close)", cfg);
+    let para = Paragraph::new(lines).block(block);
+    frame.render_widget(para.scroll((scroll.min(last), 0)), area);
+    last
 }

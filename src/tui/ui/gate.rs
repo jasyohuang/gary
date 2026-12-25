@@ -27,7 +27,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
         let inner_w = list_area.width.saturating_sub(4) as usize;
         let items: Vec<ListItem> = if tasks.is_empty() {
             vec![ListItem::new(Line::from(Span::styled(
-                "No tasks awaiting review. Workers submit via submit_or_review(submit).",
+                "Nothing to review. Finished tasks appear here before they are merged.",
                 theme::muted_style_cfg(cfg),
             )))]
         } else {
@@ -54,7 +54,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
         } else {
             format!("{}/{}", app.selected_gate + 1, tasks.len())
         };
-        let list_block = theme::panel_block(&format!("Gate Review Queue ({pos_lbl})"), focused, cfg);
+        let list_block = theme::panel_block(&format!("Waiting for you ({pos_lbl})"), focused, cfg);
         let list = List::new(items)
             .block(list_block)
             .highlight_style(theme::selection_style(focused, cfg));
@@ -81,9 +81,9 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
                 Span::styled("M", Style::default().fg(pal.green).add_modifier(Modifier::BOLD)),
                 Span::styled(" merge   ", theme::muted_style_cfg(cfg)),
                 Span::styled("X", Style::default().fg(pal.red).add_modifier(Modifier::BOLD)),
-                Span::styled(" reject   ", theme::muted_style_cfg(cfg)),
+                Span::styled(" send back   ", theme::muted_style_cfg(cfg)),
                 Span::styled("[/]", Style::default().fg(pal.cyan).add_modifier(Modifier::BOLD)),
-                Span::styled(" jump hunk", theme::muted_style_cfg(cfg)),
+                Span::styled(" next change", theme::muted_style_cfg(cfg)),
             ]));
             if let Some(note) = app.snapshot.review_notes.get(&t.task_id) {
                 lines.push(Line::from(vec![
@@ -91,11 +91,28 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
                     Span::styled(note, Style::default().fg(pal.amber)),
                 ]));
             }
+            if !t.acceptance_criteria.trim().is_empty() {
+                lines.push(Line::from(vec![
+                    Span::styled("Done when: ", theme::muted_style_cfg(cfg)),
+                    Span::raw(t.acceptance_criteria.trim().replace('\n', "; ")),
+                ]));
+            }
+            let submitted = app
+                .snapshot
+                .attempts_by_task
+                .get(&t.task_id)
+                .and_then(|a| a.iter().rev().find(|a| a.outcome == "submitted"));
+            if let Some(attempt) = submitted {
+                lines.push(Line::from(vec![
+                    Span::styled("Agent's notes: ", theme::muted_style_cfg(cfg)),
+                    Span::raw(attempt.summary.trim().replace('\n', " ")),
+                ]));
+            }
             lines.push(Line::from(""));
             if let Some(cached) = app.diff_cache.get(&t.task_id) {
                 if cached.lines.is_empty() {
                     lines.push(Line::from(Span::styled(
-                        "(No diff changes between main and branch yet)",
+                        "(This task has no code changes)",
                         theme::muted_style_cfg(cfg),
                     )));
                 } else {
@@ -103,19 +120,19 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
                 }
             } else {
                 lines.push(Line::from(Span::styled(
-                    "Loading syntax-highlighted diff...",
+                    "Loading changes...",
                     theme::muted_style_cfg(cfg),
                 )));
             }
         } else {
             lines.push(Line::from(Span::styled(
-                "No review task selected.",
+                "Nothing to review right now.",
                 theme::muted_style_cfg(cfg),
             )));
         }
 
         let total_lines = lines.len();
-        let insp_block = theme::panel_block("Diff & Approval Gate", app.inspector_focused, cfg);
+        let insp_block = theme::panel_block("Changes", app.inspector_focused, cfg);
         let para = Paragraph::new(lines)
             .block(insp_block)
             .wrap(Wrap { trim: false })

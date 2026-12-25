@@ -4,7 +4,7 @@ use std::sync::Mutex;
 
 use anyhow::{Context, bail};
 use gary::core::brief::{
-    self, TaskRecord, compute_execution_waves, list_attempts, list_tasks, task_wave_map,
+    self, TaskRecord, active_overlaps, compute_execution_waves, list_attempts, list_tasks, task_wave_map,
 };
 use gary::core::config::{self, WorkflowConfig};
 use gary::core::liveness;
@@ -287,7 +287,12 @@ pub fn build_snapshot_from_store(store: &Store) -> anyhow::Result<DesktopSnapsho
         }
         let wave = wave_map.get(&t.task_id).copied().unwrap_or(1);
         let attempts = list_attempts(&store.conn, &t.task_id)?;
-        tasks.push(TaskDto::from_record(t.clone(), wave, attempts));
+        tasks.push(TaskDto::from_record(
+            t.clone(),
+            wave,
+            attempts,
+            active_overlaps(t, &task_records),
+        ));
     }
 
     let session_records = sessions::list_sessions(&store.conn)?;
@@ -402,7 +407,8 @@ pub fn build_task_dto(store: &Store, task: TaskRecord) -> anyhow::Result<TaskDto
     let wave_map = task_wave_map(&all_tasks);
     let wave = wave_map.get(&task.task_id).copied().unwrap_or(1);
     let attempts = list_attempts(&store.conn, &task.task_id)?;
-    Ok(TaskDto::from_record(task, wave, attempts))
+    let overlaps = active_overlaps(&task, &all_tasks);
+    Ok(TaskDto::from_record(task, wave, attempts, overlaps))
 }
 
 fn compute_collisions_for_dirty(

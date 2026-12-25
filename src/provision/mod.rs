@@ -336,7 +336,16 @@ pub fn run_setup(repo: &Path, opts: SetupOptions) -> anyhow::Result<SetupReport>
 
 fn dry_label(dry: bool, verb: &str) -> String {
     if dry {
-        format!("would {verb}")
+        // Labels start with a past-tense verb: "installed skill", "updated MCP entry".
+        let (done, rest) = verb.split_once(' ').unwrap_or((verb, ""));
+        let base = match done {
+            "removed" => "remove",
+            "updated" => "update",
+            "installed" => "install",
+            "created" => "create",
+            other => other,
+        };
+        format!("would {base} {rest}").trim_end().to_string()
     } else {
         verb.to_string()
     }

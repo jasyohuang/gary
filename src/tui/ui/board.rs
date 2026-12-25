@@ -6,6 +6,7 @@ use ratatui::widgets::{
     List, ListItem, ListState, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap,
 };
 
+use crate::core::brief::{self, TaskRecord};
 use crate::tui::app::{AppState, split_main_layout};
 use crate::tui::theme;
 
@@ -29,14 +30,15 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
         let inner_w = list_area.width.saturating_sub(4) as usize;
         let items: Vec<ListItem> = if tasks.is_empty() {
             vec![ListItem::new(Line::from(Span::styled(
-                "No tasks planned yet. Mastermind creates waves via plan_tasks.",
+                "No tasks yet. Ask your AI tool to plan with the gary-mastermind skill.",
                 theme::muted_style_cfg(cfg),
             )))]
         } else {
             tasks
                 .iter()
                 .map(|t| {
-                    let sec = section_tag(&t.status);
+                    let stage = app.task_stage(t);
+                    let sec = stage.label();
                     let wave_num = app.snapshot.task_wave.get(&t.task_id).copied().unwrap_or(1);
                     let is_parallel = app
                         .snapshot
@@ -56,7 +58,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
                         Span::styled(wave_badge, Style::default().fg(wave_fg)),
                         Span::styled(
                             format!("{sec:<8} "),
-                            theme::task_status_style_cfg(&t.status, cfg),
+                            theme::task_stage_style(stage, cfg),
                         ),
                         Span::styled(
                             format!("{:<5} ", t.task_id),
@@ -76,7 +78,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
             format!("{}/{}", app.selected_board + 1, tasks.len())
         };
         let list_block = theme::panel_block(
-            &format!("Board ({pos_lbl} {} {}w)", g.sep.trim(), app.snapshot.waves.len()),
+            &format!("Tasks ({pos_lbl} {} {} steps)", g.sep.trim(), app.snapshot.waves.len()),
             focused,
             cfg,
         );
@@ -100,8 +102,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
                 .waves
                 .iter()
                 .find(|w| w.wave_number == wave_num)
-                .map(|w| w.mode.as_str())
-                .unwrap_or("serial");
+                .map_or("one at a time", |w| theme::wave_mode_label(&w.mode));
             lines.push(Line::from(vec![
                 Span::styled(
                     format!("{} ", t.task_id),
@@ -117,28 +118,37 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
             let tier_lbl = gary_tier_badge(t.complexity.as_deref(), t.recommended_model.as_deref());
             lines.push(Line::from(vec![
                 Span::styled("Status: ", theme::muted_style_cfg(cfg)),
-                Span::styled(&t.status, theme::task_status_style_cfg(&t.status, cfg)),
                 Span::styled(
-                    format!("  Wave {wave_num} ({mode_str})  P{}{tier_lbl}", t.priority),
+                    app.task_stage(t).label(),
+                    theme::task_stage_style(app.task_stage(t), cfg),
+                ),
+                Span::styled(
+                    format!("  Step {wave_num} ({mode_str})  P{}{tier_lbl}", t.priority),
                     theme::muted_style_cfg(cfg),
                 ),
             ]));
+            if let Some(reason) = waiting_reason(t, &app.snapshot.tasks) {
+                lines.push(Line::from(vec![
+                    Span::styled("Why:    ", theme::muted_style_cfg(cfg)),
+                    Span::styled(reason, Style::default().fg(pal.amber)),
+                ]));
+            }
             if let Some(owner) = &t.assigned_session_id {
                 lines.push(Line::from(vec![
-                    Span::styled("Owner:  ", theme::muted_style_cfg(cfg)),
+                    Span::styled("Agent:  ", theme::muted_style_cfg(cfg)),
                     Span::raw(theme::truncate_end(owner, 20, cfg.ascii)),
                 ]));
             }
             if !t.depends_on.is_empty() {
                 lines.push(Line::from(vec![
-                    Span::styled("Deps:   ", theme::muted_style_cfg(cfg)),
+                    Span::styled("After:  ", theme::muted_style_cfg(cfg)),
                     Span::raw(t.depends_on.join(", ")),
                 ]));
             }
             if !t.modules.is_empty() {
                 lines.push(Line::from(vec![
-                    Span::styled("Modules:", theme::muted_style_cfg(cfg)),
-                    Span::raw(format!(" {}", t.modules.join(", "))),
+                    Span::styled("Files:  ", theme::muted_style_cfg(cfg)),
+                    Span::raw(t.modules.join(", ")),
                 ]));
             }
             if let Some(sp) = app.snapshot.starter_prompts.get(&t.task_id) {
@@ -150,9 +160,9 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
                     ),
                     Span::styled(
                         if sp.can_start_now {
-                            "(s: copy · READY TO LAUNCH)"
+                            "(s: copy, ready to start)"
                         } else {
-                            "(s: copy · waiting on deps)"
+                            "(s: copy, not ready to start yet)"
                         },
                         theme::muted_style_cfg(cfg),
                     ),
@@ -166,7 +176,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
             }
             if !t.spec.is_empty() {
                 lines.push(Line::from(""));
-                lines.push(Line::from(Span::styled("Spec:", Style::default().fg(pal.blue))));
+                lines.push(Line::from(Span::styled("What to build:", Style::default().fg(pal.blue))));
                 for l in t.spec.lines() {
                     lines.push(Line::from(l.to_string()));
                 }
@@ -174,7 +184,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
             if !t.acceptance_criteria.is_empty() {
                 lines.push(Line::from(""));
                 lines.push(Line::from(Span::styled(
-                    "Acceptance Criteria:",
+                    "Done when:",
                     Style::default().fg(pal.green),
                 )));
                 for l in t.acceptance_criteria.lines() {
@@ -186,7 +196,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
             {
                 lines.push(Line::from(""));
                 lines.push(Line::from(Span::styled(
-                    "Attempts & Rejected Approaches:",
+                    "History:",
                     Style::default().fg(pal.amber).add_modifier(Modifier::BOLD),
                 )));
                 for a in attempts.iter().rev() {
@@ -205,7 +215,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
                         && !rej.is_empty()
                     {
                         lines.push(Line::from(Span::styled(
-                            "  Rejected:",
+                            "  What didn't work:",
                             Style::default().fg(pal.red),
                         )));
                         for l in rej.lines().take(8) {
@@ -239,7 +249,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
         }
 
         let total_lines = lines.len();
-        let insp_block = theme::panel_block("Task Inspector", app.inspector_focused, cfg);
+        let insp_block = theme::panel_block("Details", app.inspector_focused, cfg);
         let para = Paragraph::new(lines)
             .block(insp_block)
             .wrap(Wrap { trim: false })
@@ -261,20 +271,24 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
 }
 
 fn gary_tier_badge(complexity: Option<&str>, model: Option<&str>) -> String {
-    match crate::core::brief::model_tier_hint(complexity, model) {
+    match brief::model_tier_hint(complexity, model) {
         Some(h) => format!("  [{h}]"),
         None => String::new(),
     }
 }
 
-fn section_tag(status: &str) -> &'static str {
-    match status {
-        "ready" => "READY",
-        "in_progress" => "ACTIVE",
-        "blocked" => "BLOCKED",
-        "orphaned" => "ORPHAN",
-        "review" => "REVIEW",
-        "done" => "DONE",
-        _ => "OTHER",
+/// Why a task can't start yet or needs help, in plain words.
+pub(crate) fn waiting_reason(task: &TaskRecord, all: &[TaskRecord]) -> Option<String> {
+    match task.status.as_str() {
+        "orphaned" => return Some("its agent disconnected before finishing".into()),
+        "blocked" => return Some("sent back three times, press r to start it over".into()),
+        "ready" => {}
+        _ => return None,
     }
+    let unmet = brief::unmet_dependencies(task, all);
+    if !unmet.is_empty() {
+        return Some(format!("waiting for {}", unmet.join(", ")));
+    }
+    let overlaps = brief::active_overlaps(task, all);
+    (!overlaps.is_empty()).then(|| format!("changes the same files as {}", overlaps.join(", ")))
 }

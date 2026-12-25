@@ -9,6 +9,7 @@ use crate::core::brief::{
     self, AttemptRecord, ExecutionWave, StarterPrompt, TaskRecord,
 };
 use crate::core::config::{self, WorkflowConfig};
+use crate::core::liveness;
 use crate::core::locks;
 use crate::core::mastermind::{self, MastermindDoc, MastermindDocPatch, MastermindLogEntry};
 use crate::core::plan::{self, PlanRecord};
@@ -103,6 +104,9 @@ pub struct ClaimResult {
     pub locks: Vec<ActiveLockInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo_context: Option<WorkerRepoContext>,
+    /// Set when another unmerged task owns some of the same files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlap_warning: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -718,8 +722,12 @@ pub fn claim_task(
     requested_task_id: Option<&str>,
 ) -> anyhow::Result<ClaimResult> {
     sessions::require_role(&store.conn, session_id, Role::Worker, "claim_task")?;
+    // Free tasks held by crashed workers even when no dashboard is running.
+    let _ = liveness::sweep(store);
     let now = now_ms();
     let paths = store.paths.clone();
+    let all_tasks = brief::list_tasks(&store.conn)?;
+    let before = |id: &str| all_tasks.iter().find(|t| t.task_id == id);
 
     let task = store.tx(|tx| {
         // Idempotent check: does this worker already hold an in_progress task?
@@ -780,16 +788,31 @@ pub fn claim_task(
             )?;
             let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
             let mut picked = None;
+            let mut waiting_on_files = None;
             for r in rows {
                 let (tid, deps_raw) = r?;
                 let deps: Vec<String> = serde_json::from_str(&deps_raw).unwrap_or_default();
                 let unblocked = deps
                     .iter()
                     .all(|d| status_map.get(d).map(String::as_str) == Some("done"));
-                if unblocked {
+                if !unblocked {
+                    continue;
+                }
+                let overlaps = before(&tid)
+                    .map(|t| brief::active_overlaps(t, &all_tasks))
+                    .unwrap_or_default();
+                if overlaps.is_empty() {
                     picked = Some(tid);
                     break;
                 }
+                waiting_on_files.get_or_insert((tid, overlaps.join(", ")));
+            }
+            if picked.is_none()
+                && let Some((tid, owners)) = waiting_on_files
+            {
+                bail!(
+                    "no task can start yet: '{tid}' changes the same files as {owners}, which is not merged. This worker session is complete and does not need to wait; to start '{tid}' anyway, claim it by task_id"
+                );
             }
             picked.ok_or_else(|| {
                 anyhow::anyhow!(
@@ -821,8 +844,29 @@ pub fn claim_task(
     })?;
 
     // Provision worktree and install pre-commit hook outside the SQLite transaction.
-    let (wt_path, branch) = worktree::ensure_worktree(&store.paths, &task.task_id)?;
+    let (wt_path, branch) = match worktree::ensure_worktree(&store.paths, &task.task_id) {
+        Ok(created) => created,
+        Err(e) => {
+            // Without a worktree nobody can work on it, so give the task back.
+            if let Some(prev) = before(&task.task_id).filter(|t| t.status != "in_progress") {
+                release_failed_claim(store, session_id, prev)?;
+            }
+            return Err(e.context(format!(
+                "could not create a worktree for '{}'; the task was released and can be claimed again",
+                task.task_id
+            )));
+        }
+    };
     let _ = worktree::install_hook(&store.paths);
+    let overlap_warning = before(&task.task_id).and_then(|t| {
+        let owners = brief::active_overlaps(t, &all_tasks);
+        (!owners.is_empty()).then(|| {
+            format!(
+                "{} is changing the same files and is not merged yet. Expect a merge conflict; keep edits to the shared files minimal.",
+                owners.join(", ")
+            )
+        })
+    });
 
     let attempts = brief::list_attempts(&store.conn, &task.task_id)?;
     let locks = brief::list_active_locks(&store.conn, None)?;
@@ -850,6 +894,39 @@ pub fn claim_task(
         graph_slices,
         locks,
         repo_context,
+        overlap_warning,
+    })
+}
+
+/// Undo a claim whose worktree could not be created.
+fn release_failed_claim(
+    store: &mut Store,
+    session_id: &str,
+    prev: &TaskRecord,
+) -> anyhow::Result<()> {
+    let now = now_ms();
+    store.tx(|tx| {
+        tx.execute(
+            "UPDATE tasks
+             SET status = ?1, assigned_session_id = ?2, worktree_path = ?3,
+                 branch_name = ?4, updated_at = ?5
+             WHERE task_id = ?6 AND assigned_session_id = ?7",
+            params![
+                prev.status,
+                prev.assigned_session_id,
+                prev.worktree_path,
+                prev.branch_name,
+                now,
+                prev.task_id,
+                session_id
+            ],
+        )?;
+        tx.execute(
+            "UPDATE sessions SET current_task_id = NULL, status = 'idle', last_seen = ?1
+             WHERE session_id = ?2",
+            params![now, session_id],
+        )?;
+        Ok(())
     })
 }
 
@@ -948,6 +1025,20 @@ pub fn submit(
 
     if worktree::is_dirty(&wt_path)? {
         worktree::commit_all(&wt_path, &format!("gary({task_id}): {}", task.title))?;
+    }
+
+    // A submission with no changes and no explanation is almost always work done
+    // in the wrong folder, so catch it before someone reviews an empty diff.
+    let has_notes = notes.is_some_and(|n| !n.trim().is_empty());
+    let branch = task.branch_name.as_deref().unwrap_or("HEAD");
+    if !has_notes
+        && worktree::changed_files(&wt_path, &store.paths.root, branch)
+            .is_ok_and(|files| files.is_empty())
+    {
+        bail!(
+            "task '{task_id}' has no changes in {}. Make the edits there and submit again, or pass notes explaining why no change was needed",
+            wt_path.display()
+        );
     }
 
     let diff_summary = best_effort_diff_stat(&store.paths.root, &task);
@@ -1175,6 +1266,12 @@ pub fn rethink(
     } else {
         select_rethink_candidate(&store.conn)?
     };
+    if task.status == "done" {
+        bail!(
+            "task '{}' is already merged, so it can't be rethought. Plan a follow-up task instead",
+            task.task_id
+        );
+    }
 
     let wt_path = task
         .worktree_path
@@ -1293,6 +1390,7 @@ pub fn sync_state_with_checkpoint(
     handoff: bool,
 ) -> anyhow::Result<SyncStateResult> {
     let sess = sessions::require_role(&store.conn, session_id, Role::Mastermind, "sync_state")?;
+    let _ = liveness::sweep(store);
     let sess_model = sess.model;
     let meta_key = format!("last_sync:{session_id}");
     let since: i64 = store

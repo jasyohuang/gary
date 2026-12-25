@@ -51,6 +51,8 @@ export interface TaskDto {
   plan_id: string | null;
   complexity?: string | null;
   recommended_model?: string | null;
+  /** Unmerged tasks changing the same files, which this task should wait for. */
+  overlaps_with?: string[];
 }
 
 export interface PlanDto {
@@ -101,11 +103,18 @@ export interface LockDto {
   created_at: number | null;
 }
 
+export interface ModuleOverlapDto {
+  task_a: string;
+  task_b: string;
+  modules: string[];
+}
+
 export interface WaveDto {
   wave_number: number;
   mode: WaveMode | string;
   task_ids: string[];
   blocked_by_waves: number[];
+  overlaps?: ModuleOverlapDto[];
 }
 
 export interface StarterPromptDto {

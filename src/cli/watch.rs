@@ -3,12 +3,15 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
+use anyhow::bail;
 use clap::Args;
 use serde::Serialize;
 
 use crate::core::brief;
 use crate::core::liveness;
 use crate::store::Store;
+
+const WATCH_EVENTS: [&str; 4] = ["review", "failed", "orphaned", "done"];
 
 #[derive(Debug, Args)]
 pub struct WatchArgs {
@@ -57,14 +60,23 @@ pub fn run(repo: &Path, args: WatchArgs) -> ExitCode {
 }
 
 fn run_inner(repo: &Path, args: WatchArgs) -> anyhow::Result<Option<ExitCode>> {
-    let mut store = Store::open(repo)?;
     let watched: BTreeSet<String> = args
         .events
         .iter()
         .map(|s| s.trim().to_ascii_lowercase())
         .filter(|s| !s.is_empty())
         .collect();
+    if let Some(unknown) = watched.iter().find(|e| !WATCH_EVENTS.contains(&e.as_str())) {
+        bail!(
+            "unknown event '{unknown}' (choose from {})",
+            WATCH_EVENTS.join(", ")
+        );
+    }
+    if watched.is_empty() {
+        bail!("no events to watch (choose from {})", WATCH_EVENTS.join(", "));
+    }
 
+    let mut store = Store::open(repo)?;
     let mut prev_statuses: HashMap<String, String> = brief::list_tasks(&store.conn)?
         .into_iter()
         .map(|t| (t.task_id, t.status))

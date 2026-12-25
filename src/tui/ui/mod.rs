@@ -79,7 +79,10 @@ pub fn draw(frame: &mut Frame, app: &AppState) {
         Modal::Messages { scroll } => {
             modal::render_message_log(frame, size, &app.message_log, *scroll, &app.config);
         }
-        Modal::Help => help::render(frame, size, &app.config),
+        Modal::Help { scroll } => {
+            let last = help::render(frame, size, *scroll, &app.config);
+            app.help_max_scroll.set(last);
+        },
     }
 }
 

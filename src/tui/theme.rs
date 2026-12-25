@@ -1,4 +1,5 @@
 use ratatui::style::{Color, Modifier, Style};
+use crate::core::brief::TaskStage;
 use ratatui::text::Line;
 use ratatui::widgets::{Block, BorderType, Borders};
 
@@ -396,6 +397,23 @@ pub fn task_status_style_cfg(status: &str, cfg: &TuiConfig) -> Style {
         "done" => muted_style_cfg(cfg),
         _ => muted_style_cfg(cfg),
     }
+}
+
+pub fn task_stage_style(stage: TaskStage, cfg: &TuiConfig) -> Style {
+    let pal = cfg.palette();
+    let bold = |fg| Style::default().fg(fg).add_modifier(Modifier::BOLD);
+    match stage {
+        TaskStage::Review => bold(pal.amber),
+        TaskStage::Stuck => bold(pal.red),
+        TaskStage::InProgress => bold(pal.green),
+        TaskStage::Ready => bold(pal.cyan),
+        TaskStage::Waiting | TaskStage::Done => muted_style_cfg(cfg),
+    }
+}
+
+/// Plain words for a wave's stored mode.
+pub fn wave_mode_label(mode: &str) -> &'static str {
+    if mode == "parallel" { "side by side" } else { "one at a time" }
 }
 
 /// Measure display cell width using Ratatui's own width calculation.

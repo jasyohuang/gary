@@ -91,7 +91,7 @@ pub fn render_confirm_merge(
             Style::default().fg(pal.green).add_modifier(Modifier::BOLD),
         )),
         Line::from(""),
-        Line::from("Runs `git merge --no-ff` in the main repo and marks task done."),
+        Line::from("Runs `git merge --no-ff` in your project and marks the task done."),
         Line::from(""),
         Line::from(Span::styled(
             "Press y to merge, or Enter / n / Esc to cancel.",
@@ -109,7 +109,7 @@ pub fn render_confirm_merge(
         popup.y = area.y + (area.height - needed) / 2;
     }
     frame.render_widget(Clear, popup);
-    let block = theme::modal_block("Gate Merge", cfg);
+    let block = theme::modal_block("Merge", cfg);
     frame.render_widget(
         Paragraph::new(text).block(block).wrap(Wrap { trim: false }),
         popup,
@@ -192,7 +192,7 @@ pub fn render_reject_notes(
     let pal = cfg.palette();
     let popup = centered_rect(72, 34, area);
     frame.render_widget(Clear, popup);
-    let block = theme::modal_block("Gate Reject", cfg);
+    let block = theme::modal_block("Send back", cfg);
     let inner = block.inner(popup);
     let text = vec![
         Line::from(Span::styled(

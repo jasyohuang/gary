@@ -1,7 +1,8 @@
+import { buildTaskMap, countStages } from "../lib/tasks";
 import type { DesktopSnapshot } from "../types/gary";
-import { AlertIcon, BookOpenIcon } from "./Icons";
+import { AlertIcon } from "./Icons";
 
-export type DesktopTab = "pulse" | "board" | "radar" | "gate" | "plan";
+export type DesktopTab = "home" | "tasks" | "files" | "review";
 
 export interface SidebarProps {
   activeTab: DesktopTab;
@@ -9,65 +10,75 @@ export interface SidebarProps {
   snapshot: DesktopSnapshot;
 }
 
-interface NavItemConfig {
+export interface NavItemConfig {
   id: DesktopTab;
   label: string;
   hotkey: string;
   description: string;
+  /** Extra words that find this view in the command palette. */
+  keywords: string;
 }
 
-const NAV_ITEMS: readonly NavItemConfig[] = [
-  { id: "pulse", label: "Pulse", hotkey: "1", description: "Watchtower" },
-  { id: "board", label: "Board", hotkey: "2", description: "Waves & Tasks" },
-  { id: "radar", label: "Radar", hotkey: "3", description: "CodeGraph & Locks" },
-  { id: "gate", label: "Gate", hotkey: "4", description: "Diff & Merge" },
-  { id: "plan", label: "Plan", hotkey: "5", description: "Roadmap & Progress" },
+export const NAV_ITEMS: readonly NavItemConfig[] = [
+  {
+    id: "home",
+    label: "Home",
+    hotkey: "1",
+    description: "What needs you now",
+    keywords: "pulse watchtower sessions agents next actions progress",
+  },
+  {
+    id: "tasks",
+    label: "Tasks",
+    hotkey: "2",
+    description: "Board and plan",
+    keywords: "board kanban plan roadmap waves dependencies starter prompt",
+  },
+  {
+    id: "files",
+    label: "Files",
+    hotkey: "3",
+    description: "Who is changing what",
+    keywords: "radar codegraph locks collisions explorer",
+  },
+  {
+    id: "review",
+    label: "Review",
+    hotkey: "4",
+    description: "Check and merge work",
+    keywords: "gate diff merge approve reject rethink",
+  },
 ];
 
-function getCount(snapshot: DesktopSnapshot, status: string): number {
-  if (typeof snapshot.counts[status] === "number") {
-    return snapshot.counts[status];
-  }
-  return snapshot.tasks.filter((task) => task.status === status).length;
-}
-
 export function Sidebar({ activeTab, onSelectTab, snapshot }: SidebarProps) {
-  const reviewCount = getCount(snapshot, "review");
-  const doneCount = getCount(snapshot, "done");
-  const totalCount = snapshot.tasks.length;
-  const inProgressCount = getCount(snapshot, "in_progress");
-  const collisionCount = snapshot.collisions.length;
-  const aliveSessionsCount = snapshot.sessions.filter((s) => s.is_alive).length;
-
-  const liveMastermind = snapshot.sessions.find(
-    (s) => s.role === "mastermind" && s.is_alive,
-  );
+  const counts = countStages(snapshot.tasks, buildTaskMap(snapshot.tasks));
+  const total = snapshot.tasks.length;
+  const collisions = snapshot.collisions.length;
+  const mastermind = snapshot.sessions.find((s) => s.role === "mastermind" && s.is_alive);
   const pendingTakeover = snapshot.pending_takeover;
 
-  const getTabBadge = (tab: DesktopTab): { text: string; tone: string } | null => {
-    switch (tab) {
-      case "pulse":
-        return aliveSessionsCount > 0
-          ? { text: `${aliveSessionsCount}`, tone: "live" }
-          : null;
-      case "board":
-        return inProgressCount > 0
-          ? { text: `${inProgressCount}`, tone: "info" }
-          : null;
-      case "radar":
-        return collisionCount > 0
-          ? { text: `${collisionCount}`, tone: "alert" }
-          : null;
-      case "gate":
-        return reviewCount > 0
-          ? { text: `${reviewCount}`, tone: "warn" }
-          : null;
-      case "plan":
-        return totalCount > 0
-          ? { text: `${doneCount}/${totalCount}`, tone: "info" }
-          : null;
-    }
-  };
+  const badges: Partial<Record<DesktopTab, { text: string; tone: string; label: string }>> = {};
+  if (total > 0) {
+    badges.tasks = {
+      text: `${counts.done}/${total}`,
+      tone: "info",
+      label: `${counts.done} of ${total} tasks done`,
+    };
+  }
+  if (collisions > 0) {
+    badges.files = {
+      text: `${collisions}`,
+      tone: "alert",
+      label: `${collisions} possible conflicts`,
+    };
+  }
+  if (counts.review > 0) {
+    badges.review = {
+      text: `${counts.review}`,
+      tone: "warn",
+      label: `${counts.review} waiting for review`,
+    };
+  }
 
   return (
     <aside className="gary-sidebar" aria-label="Workspace navigation">
@@ -77,7 +88,7 @@ export function Sidebar({ activeTab, onSelectTab, snapshot }: SidebarProps) {
         </span>
         <div className="gary-brand-text">
           <span className="gary-brand-title">G.A.R.Y.</span>
-          <span className="gary-brand-subtitle">Watchtower</span>
+          <span className="gary-brand-subtitle">Get Agents Ready for You</span>
         </div>
       </div>
 
@@ -85,7 +96,7 @@ export function Sidebar({ activeTab, onSelectTab, snapshot }: SidebarProps) {
         <ul className="gary-nav-list">
           {NAV_ITEMS.map((item) => {
             const isActive = activeTab === item.id;
-            const badge = getTabBadge(item.id);
+            const badge = badges[item.id];
             return (
               <li key={item.id} className="gary-nav-item">
                 <button
@@ -104,7 +115,8 @@ export function Sidebar({ activeTab, onSelectTab, snapshot }: SidebarProps) {
                   {badge ? (
                     <span
                       className={`gary-badge gary-badge--${badge.tone}`}
-                      aria-label={`${badge.text} ${item.label} items`}
+                      aria-label={badge.label}
+                      title={badge.label}
                     >
                       {badge.text}
                     </span>
@@ -116,79 +128,42 @@ export function Sidebar({ activeTab, onSelectTab, snapshot }: SidebarProps) {
         </ul>
       </nav>
 
-      <div
-        className="gary-sidebar-footer"
-        style={{ display: "flex", flexDirection: "column", gap: 8 }}
-      >
-        {snapshot.blueprint_path ? (
-          <button
-            type="button"
-            className="gary-mastermind-pill"
-            style={{
-              cursor: "pointer",
-              borderColor: "var(--gary-accent-border)",
-              background: "var(--gary-accent-soft)",
-            }}
-            title={`Open ${snapshot.blueprint_path} in Plan view`}
-            onClick={() => onSelectTab("plan")}
-          >
-            <span
-              style={{
-                color: "var(--gary-accent)",
-                display: "inline-flex",
-                flexShrink: 0,
-              }}
-            >
-              <BookOpenIcon />
-            </span>
-            <span className="gary-mastermind-pill-body">
-              <span className="gary-mastermind-pill-title">Blueprint ready</span>
-              <span className="gary-mastermind-pill-sub">
-                {snapshot.blueprint_path}
-              </span>
-            </span>
-          </button>
-        ) : null}
-
+      <div className="gary-sidebar-footer">
         {pendingTakeover ? (
           <button
             type="button"
             className="gary-mastermind-pill gary-mastermind-pill--takeover"
-            onClick={() => onSelectTab("pulse")}
+            onClick={() => onSelectTab("home")}
           >
-            <span
-              style={{
-                color: "var(--gary-warn)",
-                display: "inline-flex",
-                flexShrink: 0,
-              }}
-            >
+            <span className="gary-mastermind-pill__icon">
               <AlertIcon />
             </span>
             <span className="gary-mastermind-pill-body">
-              <span className="gary-mastermind-pill-title">Overtake Pending</span>
+              <span className="gary-mastermind-pill-title">Handover request</span>
               <span className="gary-mastermind-pill-sub">
                 {pendingTakeover.challenger_model || pendingTakeover.challenger_client}
               </span>
             </span>
           </button>
-        ) : liveMastermind ? (
-          <div className="gary-mastermind-pill gary-mastermind-pill--active">
-            <span className="gary-status-dot gary-status-dot--live" aria-hidden="true" />
-            <div className="gary-mastermind-pill-body">
-              <span className="gary-mastermind-pill-title">Mastermind Active</span>
-              <span className="gary-mastermind-pill-sub">
-                {liveMastermind.model ?? liveMastermind.client_name}
-              </span>
-            </div>
-          </div>
         ) : (
-          <div className="gary-mastermind-pill gary-mastermind-pill--offline">
-            <span className="gary-status-dot gary-status-dot--idle" aria-hidden="true" />
+          <div
+            className={`gary-mastermind-pill gary-mastermind-pill--${
+              mastermind ? "active" : "offline"
+            }`}
+            title="The mastermind is the AI session that plans tasks and checks on the other agents."
+          >
+            <span
+              className={`gary-status-dot gary-status-dot--${mastermind ? "live" : "idle"}`}
+              aria-hidden="true"
+            />
             <div className="gary-mastermind-pill-body">
-              <span className="gary-mastermind-pill-title">Mastermind Offline</span>
+              <span className="gary-mastermind-pill-title">
+                {mastermind ? "Mastermind connected" : "No mastermind"}
+              </span>
               <span className="gary-mastermind-pill-sub">
-                Rev #{snapshot.mastermind_doc.revision}
+                {mastermind
+                  ? (mastermind.model ?? mastermind.client_name)
+                  : "Nobody is planning right now"}
               </span>
             </div>
           </div>

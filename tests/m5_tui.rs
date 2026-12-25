@@ -188,7 +188,7 @@ fn test_backend_renders_all_views_at_wide_and_narrow() {
             };
             terminal.draw(|f| ui::draw(f, &app)).unwrap();
 
-            app.modal = Modal::Help;
+            app.modal = Modal::Help { scroll: 0 };
             terminal.draw(|f| ui::draw(f, &app)).unwrap();
 
             // Render empty Pulse snail animation across multiple ticks
@@ -763,7 +763,7 @@ fn watchtower_rebrand_and_pet_ui_removed_from_tui() {
         }
 
         // Help modal has no Gary the Snail Pet section or f/P/H keybindings
-        app.modal = Modal::Help;
+        app.modal = Modal::Help { scroll: 0 };
         let mut help_term = Terminal::new(TestBackend::new(120, 40)).unwrap();
         help_term.draw(|f| ui::draw(f, &app)).unwrap();
         let help_out = buffer_text(&help_term);
