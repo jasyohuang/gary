@@ -4,7 +4,7 @@ resolver = "2"
 
 [package]
 name = "gary-helper"
-version = "2.0.0"
+version = "2.0.1"
 edition = "2024"
 license = "MIT"
 description = "G.A.R.Y. (Get Agents Ready for You): passive side-pane cockpit, CodeGraph, and MCP coordinator for AI coding agents"
