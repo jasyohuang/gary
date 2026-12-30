@@ -134,6 +134,10 @@ pub enum Modal {
     ConfirmTakeover {
         request: TakeoverRequest,
     },
+    ConfirmUnlock {
+        path: String,
+        locks: Vec<LockRecord>,
+    },
     RejectNotes {
         task_id: String,
         input: String,
@@ -1191,6 +1195,21 @@ impl AppState {
                 .map(|r| r.coupling.file_path)
                 .unwrap_or(entry.key)
         };
+        let active = match locks::list_all_active_locks(&self.store.conn) {
+            Ok(active) => active,
+            Err(e) => return self.notify_error(format!("Lock error: {e}")),
+        };
+        let covering: Vec<LockRecord> =
+            locks::covering_locks(&active, &target_path).into_iter().cloned().collect();
+        if !covering.is_empty() {
+            // Your own lock on exactly this entry goes at once; anything else is shown first.
+            if covering.iter().all(|l| l.locked_by == "human" && l.module_path == target_path) {
+                self.confirm_unlock(&target_path, &covering);
+            } else {
+                self.modal = Modal::ConfirmUnlock { path: target_path, locks: covering };
+            }
+            return;
+        }
         match locks::toggle_human_lock(&mut self.store, &target_path, "locked by human in TUI") {
             Ok(locked) => {
                 let _ = self.refresh_snapshot();
@@ -1201,6 +1220,17 @@ impl AppState {
                 });
             }
             Err(e) => self.notify_error(format!("Lock error: {e}")),
+        }
+    }
+
+    pub fn confirm_unlock(&mut self, path: &str, shown: &[LockRecord]) {
+        let ids: Vec<i64> = shown.iter().map(|l| l.lock_id).collect();
+        match locks::release_locks_by_person(&mut self.store, &ids) {
+            Ok(_) => {
+                let _ = self.refresh_snapshot();
+                self.notify_success(format!("Unlocked {path}"));
+            }
+            Err(e) => self.notify_error(format!("Unlock error: {e}")),
         }
     }
 

@@ -26,6 +26,7 @@ pub fn run() {
             commands::reject_task,
             commands::rethink_task,
             commands::toggle_human_lock,
+            commands::release_locks,
             commands::reindex_graph,
             commands::feed_gary,
             commands::pat_gary,

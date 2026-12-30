@@ -3,6 +3,7 @@ import type {
   CollisionAlertDto,
   DesktopSnapshot,
   GraphSliceDto,
+  LockDto,
   RadarNodeDto,
 } from "../types/gary";
 import { plural } from "../lib/tasks";
@@ -11,7 +12,8 @@ import { GraphExplorer } from "./GraphExplorer";
 export interface FilesViewProps {
   snapshot: DesktopSnapshot;
   onFetchGraphSlice: (target: string, depth?: number) => Promise<GraphSliceDto>;
-  onToggleLock: (modulePath: string, reason?: string | null) => Promise<void>;
+  onLock: (modulePath: string, reason: string) => Promise<void>;
+  onReleaseLocks: (lockIds: number[]) => Promise<void>;
   onReindex: () => Promise<void>;
   focusedFilePath?: string | null;
   onClearFocusedFile?: () => void;
@@ -45,10 +47,18 @@ function isDescendantOfCollapsed(
   return false;
 }
 
+/** Every lock that keeps `path` locked: on it, or on a folder it is in. */
+function coveringLocks(path: string, locks: LockDto[]): LockDto[] {
+  return locks.filter(
+    (l) => l.module_path === path || path.startsWith(`${l.module_path}/`),
+  );
+}
+
 export function FilesView({
   snapshot,
   onFetchGraphSlice,
-  onToggleLock,
+  onLock,
+  onReleaseLocks,
   onReindex,
   focusedFilePath,
   onClearFocusedFile,
@@ -64,6 +74,10 @@ export function FilesView({
   const tableRef = useRef<HTMLDivElement | null>(null);
   const [lockReason, setLockReason] = useState("");
   const [togglingLockPath, setTogglingLockPath] = useState<string | null>(null);
+  const [unlockRequest, setUnlockRequest] = useState<{
+    path: string;
+    locks: LockDto[];
+  } | null>(null);
   const [lockError, setLockError] = useState<string | null>(null);
   const [reindexing, setReindexing] = useState(false);
   const [reindexError, setReindexError] = useState<string | null>(null);
@@ -184,21 +198,48 @@ export function FilesView({
     });
   };
 
-  const handleToggleLock = async (node: RadarNodeDto) => {
-    setTogglingLockPath(node.file_path);
+  const changeLock = async (path: string, done: string, change: () => Promise<void>) => {
+    setTogglingLockPath(path);
     setLockError(null);
     try {
-      const reasonToSend = node.lock ? null : lockReason.trim() || "Locked by you in Gary";
-      await onToggleLock(node.file_path, reasonToSend);
-      onNotify?.(
-        node.lock ? `Unlocked ${node.file_path}` : `Locked ${node.file_path}`,
-      );
+      await change();
+      onNotify?.(`${done} ${path}`);
     } catch (err) {
       setLockError(err instanceof Error ? err.message : "Could not change the lock.");
     } finally {
       setTogglingLockPath(null);
     }
   };
+
+  const unlock = (path: string, locks: LockDto[]) =>
+    changeLock(path, "Unlocked", () => onReleaseLocks(locks.map((l) => l.lock_id)));
+
+  const handleToggleLock = (node: RadarNodeDto) => {
+    const path = node.file_path;
+    if (!node.lock) {
+      void changeLock(path, "Locked", () =>
+        onLock(path, lockReason.trim() || "Locked by you in Gary"),
+      );
+      return;
+    }
+    const covering = coveringLocks(path, snapshot.locks);
+    const locks = covering.length > 0 ? covering : [node.lock];
+    // Your own lock on exactly this row goes at once; anything else is shown first.
+    if (locks.every((l) => l.locked_by === "human" && l.module_path === path)) {
+      void unlock(path, locks);
+    } else {
+      setUnlockRequest({ path, locks });
+    }
+  };
+
+  useEffect(() => {
+    if (!unlockRequest) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setUnlockRequest(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [unlockRequest]);
 
   const handleReindex = async () => {
     setReindexing(true);
@@ -551,7 +592,7 @@ export function FilesView({
                             className={`gary-btn gary-btn--xs ${
                               node.lock ? "gary-btn--danger-ghost" : "gary-btn--ghost"
                             }`}
-                            onClick={() => void handleToggleLock(node)}
+                            onClick={() => handleToggleLock(node)}
                             disabled={isToggling}
                             title={
                               node.lock
@@ -609,6 +650,61 @@ export function FilesView({
           />
         </div>
       </div>
+
+      {unlockRequest && (
+        <div
+          className="gary-modal-backdrop"
+          role="presentation"
+          onClick={() => setUnlockRequest(null)}
+        >
+          <div
+            className="gary-modal gary-gate-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="gary-unlock-modal-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="gary-modal__header">
+              <h3 id="gary-unlock-modal-title">Unlock {unlockRequest.path}?</h3>
+            </div>
+            <div className="gary-modal__body">
+              <p>Workers will be able to change these again:</p>
+              <ul className="gary-unlock-list">
+                {unlockRequest.locks.map((l) => (
+                  <li key={l.lock_id}>
+                    <code className="gary-code-inline">{l.module_path}</code>
+                    {l.module_path !== unlockRequest.path && " (the whole folder)"}, locked by{" "}
+                    {l.locked_by === "human" ? "you" : `the ${l.locked_by}`}
+                    {l.task_id && ` for ${l.task_id}`}
+                    <div className="gary-muted">{l.reason}</div>
+                  </li>
+                ))}
+              </ul>
+              <div className="gary-modal__footer">
+                <button
+                  type="button"
+                  className="gary-btn gary-btn--ghost"
+                  autoFocus
+                  onClick={() => setUnlockRequest(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="gary-btn gary-btn--danger"
+                  onClick={() => {
+                    const { path, locks } = unlockRequest;
+                    setUnlockRequest(null);
+                    void unlock(path, locks);
+                  }}
+                >
+                  Unlock
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

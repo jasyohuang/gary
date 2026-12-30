@@ -170,4 +170,58 @@ describe("radar locks", () => {
       ]),
     );
   });
+
+  const lock = (lock_id: number, module_path: string, locked_by: string) => ({
+    lock_id,
+    module_path,
+    owner_session_id: null,
+    task_id: null,
+    locked_by,
+    reason: `reason ${lock_id}`,
+    expires_at: null,
+    created_at: 0,
+  });
+
+  const renderLocked = async (...locks: ReturnType<typeof lock>[]) => {
+    const app = renderApp({
+      get_snapshot: () => makeSnapshot({ locks, radar_nodes: [{ ...node, lock: locks[0] }] }),
+      get_graph_slice: () => Promise.reject("not indexed"),
+      release_locks: () => null,
+    });
+    await screen.findByText(/Connected · Live/);
+    await app.user.keyboard("3");
+    await app.user.click(await screen.findByTitle("Unlock src/lib.rs"));
+    return app;
+  };
+
+  it("unlocks your own lock at once", async () => {
+    const { callsTo } = await renderLocked(lock(7, "src/lib.rs", "human"));
+    await waitFor(() => expect(callsTo("release_locks")).toEqual([{ lock_ids: [7] }]));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("shows a folder's and the mastermind's locks before releasing them", async () => {
+    const { user, callsTo } = await renderLocked(
+      lock(1, "src", "human"),
+      lock(2, "src/lib.rs", "mastermind"),
+      lock(3, "src/lib.rs.bak", "mastermind"),
+    );
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "src (the whole folder), locked by youreason 1",
+      "src/lib.rs, locked by the mastermindreason 2",
+    ]);
+    expect(callsTo("release_locks")).toEqual([]);
+    await user.click(dialog.getByRole("button", { name: "Unlock" }));
+    await waitFor(() => expect(callsTo("release_locks")).toEqual([{ lock_ids: [1, 2] }]));
+    // The old bug: unlocking added a second, human lock.
+    expect(callsTo("toggle_human_lock")).toEqual([]);
+  });
+
+  it("keeps the lock when cancelled", async () => {
+    const { user, callsTo } = await renderLocked(lock(2, "src/lib.rs", "mastermind"));
+    await user.click(await screen.findByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(callsTo("release_locks")).toEqual([]);
+  });
 });

@@ -64,7 +64,7 @@ Tasks are listed by what they need next:
 - `(12)` after a folder is its number of files. `3/5` after a file means 3 files use it and it uses 5.
 - `L` is a lock, `@T001` a task changing the file, `!!` a likely conflict between two tasks (same file, or files that use each other directly), and `!` a weaker one (two steps apart).
 - The details panel draws what uses the selected file and what it uses.
-- `l` locks or unlocks the selected file or folder for everyone (enforced by the git pre-commit hook). `R` re-indexes the code.
+- `l` locks or unlocks the selected file or folder for everyone (enforced by the git pre-commit hook). Unlocking something the Mastermind locked, or that is locked through its folder, first shows those locks and asks. `R` re-indexes the code.
 
 ### `4 Review`
 

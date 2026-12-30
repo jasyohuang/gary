@@ -555,6 +555,52 @@ fn radar_file_tree_expand_collapse_and_rollup() {
     });
 }
 
+/// `l` on something locked by the mastermind or through its folder used to add a human lock.
+#[test]
+fn unlocking_in_files_removes_every_lock_after_asking() {
+    with_data_dir(|_| {
+        let repo = init_temp_repo();
+        std::fs::create_dir_all(repo.path().join("src")).unwrap();
+        std::fs::write(repo.path().join("src/a.rs"), "pub fn a() {}\n").unwrap();
+        for args in [&["add", "-A"][..], &["commit", "-m", "file"]] {
+            assert!(Command::new("git").current_dir(repo.path()).args(args).status().unwrap().success());
+        }
+        let mut store = Store::init(repo.path(), StoreMode::Global).unwrap();
+        index_repo(&mut store, true).unwrap();
+        store
+            .tx(|tx| {
+                for path in ["src", "src/a.rs"] {
+                    gary::core::locks::insert_lock_tx(tx, path, None, None, "mastermind", "frozen", None)?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        let mut app = AppState::new(store).unwrap();
+        app.tab = Tab::Radar;
+        app.selected_radar =
+            app.radar_tree_entries().iter().position(|e| e.key == "src/a.rs").unwrap();
+        app.sync_tracked_selections();
+        let press = |app: &mut AppState, c| {
+            handle_key(app, KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+            gary::core::locks::list_all_active_locks(&app.store.conn).unwrap()
+        };
+
+        assert_eq!(press(&mut app, 'l').len(), 2);
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        terminal.draw(|f| ui::draw(f, &app)).unwrap();
+        let text = buffer_text(&terminal);
+        assert!(text.contains("Unlock src/a.rs?"), "{text}");
+        assert!(text.contains("src (whole folder), locked by mastermind: frozen"), "{text}");
+        assert_eq!(press(&mut app, 'n').len(), 2);
+        press(&mut app, 'l');
+        assert_eq!(press(&mut app, 'y').len(), 0);
+
+        // Your own lock still goes on and off with one key.
+        assert_eq!(press(&mut app, 'l')[0].locked_by, "human");
+        assert_eq!(press(&mut app, 'l').len(), 0);
+    });
+}
+
 fn buffer_text(terminal: &Terminal<TestBackend>) -> String {
     let buf = terminal.backend().buffer();
     let mut text = String::new();

@@ -255,6 +255,37 @@ fn lock_record_from_row(r: &Row<'_>) -> rusqlite::Result<LockRecord> {
     })
 }
 
+/// The locks in `active` that keep `path` locked: those on it and on its parent folders.
+pub fn covering_locks<'a>(active: &'a [LockRecord], path: &str) -> Vec<&'a LockRecord> {
+    active
+        .iter()
+        .filter(|l| module_matches_file(&l.module_path, path))
+        .collect()
+}
+
+/// Release exactly the locks a person was shown, whoever set them. Only for the dashboards,
+/// where a person acts; agents go through [`release_mastermind_locks`], which refuses human
+/// locks. If any of them is no longer active, nothing is released.
+pub fn release_locks_by_person(store: &mut Store, lock_ids: &[i64]) -> anyhow::Result<usize> {
+    if lock_ids.is_empty() {
+        bail!("no locks to release");
+    }
+    store.tx(|tx| {
+        let now = now_ms();
+        for id in lock_ids {
+            let deleted = tx.execute(
+                "DELETE FROM locks
+                 WHERE lock_id = ?1 AND (expires_at IS NULL OR expires_at > ?2)",
+                params![id, now],
+            )?;
+            if deleted == 0 {
+                bail!("the locks changed in the meantime, so nothing was unlocked. Try again");
+            }
+        }
+        Ok(lock_ids.len())
+    })
+}
+
 /// Toggle a human lock on `module_path` (used by TUI `l` shortcut).
 /// Returns `true` if a human lock is now active, `false` if it was removed.
 pub fn toggle_human_lock(store: &mut Store, module_path: &str, reason: &str) -> anyhow::Result<bool> {
@@ -324,6 +355,28 @@ mod tests {
             })
             .unwrap();
         store
+    }
+
+    #[test]
+    fn a_person_releases_exactly_the_locks_they_were_shown() {
+        let mut store = memory_store(&[
+            ("src", "mastermind"),
+            ("src/a.rs", "human"),
+            ("src/ab.rs", "mastermind"),
+        ]);
+        let active = list_all_active_locks(&store.conn).unwrap();
+        let covering: Vec<i64> =
+            covering_locks(&active, "src/a.rs").iter().map(|l| l.lock_id).collect();
+        assert_eq!(covering.len(), 2, "the file's own lock and its folder's");
+
+        // One lock that is already gone: the others stay.
+        release_locks_by_person(&mut store, &[covering[0], 999]).unwrap_err();
+        assert_eq!(list_all_active_locks(&store.conn).unwrap().len(), 3);
+
+        assert_eq!(release_locks_by_person(&mut store, &covering).unwrap(), 2);
+        let left = list_all_active_locks(&store.conn).unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].module_path, "src/ab.rs");
     }
 
     #[test]

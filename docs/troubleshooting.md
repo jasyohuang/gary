@@ -59,7 +59,7 @@ GARY: src/core/tasks.rs is locked by mastermind (Lock shared interfaces during W
    ```
 3. **Decide based on ownership:**
    - **Accidental edit:** Keep the locked file reverted and re-submit (`submit_or_review(action="submit")`).
-   - **Human lock toggled in TUI:** If you intentionally locked a file with `l` in `3 Files` and want to release it, press `l` on that item again to unlock it.
+   - **Human lock toggled in TUI:** If you intentionally locked a file with `l` in `3 Files` and want to release it, press `l` on that item again to unlock it. `l`, and **Unlock** in the Desktop App, also release Mastermind locks and a lock on a parent folder, after showing them.
    - **Locked file is genuinely required for the task:** Do not force the commit. Call `log_checkpoint(task_id="<ID>", outcome="failed", summary="blocked by module lock on <file>", rejected_approach="...")` and ask the Mastermind or user to update locks/task scope.
 
 ---

@@ -175,6 +175,16 @@ pub fn handle_key(app: &mut AppState, key: KeyEvent) {
             }
             return;
         }
+        Modal::ConfirmUnlock { path, locks } => {
+            match key.code {
+                KeyCode::Char('y') | KeyCode::Char('Y') => app.confirm_unlock(&path, &locks),
+                KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc | KeyCode::Enter => {
+                    app.notify_info(format!("{path} stays locked"));
+                }
+                _ => app.modal = Modal::ConfirmUnlock { path, locks },
+            }
+            return;
+        }
         Modal::ConfirmTakeover { request } => {
             match key.code {
                 KeyCode::Char('y') | KeyCode::Char('Y') => {

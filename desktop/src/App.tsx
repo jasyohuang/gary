@@ -114,6 +114,7 @@ export function App() {
     rejectTask,
     rethinkTask,
     toggleHumanLock,
+    releaseLocks,
     reindexGraph,
     updateWorkflowConfig,
     getStarterPrompt,
@@ -788,9 +789,10 @@ export function App() {
                   key={project.repo_root}
                   snapshot={project}
                   onFetchGraphSlice={getGraphSlice}
-                  onToggleLock={async (modulePath, reason) => {
+                  onLock={async (modulePath, reason) => {
                     await toggleHumanLock(modulePath, reason);
                   }}
+                  onReleaseLocks={releaseLocks}
                   onReindex={async () => {
                     await reindexGraph();
                   }}

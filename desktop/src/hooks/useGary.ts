@@ -349,6 +349,7 @@ export interface UseGaryResult {
   rejectTask: (taskId: string, notes: string) => Promise<TaskDto>;
   rethinkTask: (taskId: string, note: string) => Promise<TaskDto>;
   toggleHumanLock: (modulePath: string, reason?: string | null) => Promise<boolean>;
+  releaseLocks: (lockIds: number[]) => Promise<void>;
   reindexGraph: () => Promise<DesktopSnapshot>;
   updateWorkflowConfig: (config: WorkflowConfigDto) => Promise<WorkflowConfigDto>;
   getStarterPrompt: (taskId: string) => Promise<StarterPromptDto>;
@@ -803,6 +804,20 @@ export function useGary(): UseGaryResult {
     [tauriAvailable, runIpc, updateMockSnapshot],
   );
 
+  const releaseLocks = useCallback(
+    async (lockIds: number[]): Promise<void> => {
+      if (!tauriAvailable) {
+        updateMockSnapshot((prev) => ({
+          ...prev,
+          locks: prev.locks.filter((l) => !lockIds.includes(l.lock_id)),
+        }));
+        return;
+      }
+      await runIpc(() => invoke<void>("release_locks", { lock_ids: lockIds }));
+    },
+    [tauriAvailable, runIpc, updateMockSnapshot],
+  );
+
   const reindexGraph = useCallback(async (): Promise<DesktopSnapshot> => {
     if (!tauriAvailable) {
       return updateMockSnapshot((prev) => prev);
@@ -1052,6 +1067,7 @@ export function useGary(): UseGaryResult {
     rejectTask,
     rethinkTask,
     toggleHumanLock,
+    releaseLocks,
     reindexGraph,
     updateWorkflowConfig,
     getStarterPrompt,

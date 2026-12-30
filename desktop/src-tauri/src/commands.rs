@@ -235,6 +235,12 @@ pub(crate) fn toggle_human_lock_impl(
     locks::toggle_human_lock(&mut store, module_path, clean_reason)
 }
 
+pub(crate) fn release_locks_impl(state: &DesktopState, lock_ids: &[i64]) -> anyhow::Result<()> {
+    let mut store = state.open_active_store()?;
+    locks::release_locks_by_person(&mut store, lock_ids)?;
+    Ok(())
+}
+
 pub(crate) fn reindex_graph_impl(state: &DesktopState) -> anyhow::Result<DesktopSnapshot> {
     let mut store = state.open_active_store()?;
     indexer::index_repo(&mut store, false)?;
@@ -608,6 +614,18 @@ pub async fn toggle_human_lock(
     let locked = toggle_human_lock_impl(&state, &module_path, reason).map_err(err_str)?;
     watcher::emit_current_snapshot(&app, &state);
     Ok(locked)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn release_locks(
+    lock_ids: Vec<i64>,
+    state: State<'_, DesktopState>,
+    app: AppHandle,
+) -> Result<(), String> {
+    let released = release_locks_impl(&state, &lock_ids).map_err(err_str);
+    // Also after a failure, so that the window shows the locks as they are now.
+    watcher::emit_current_snapshot(&app, &state);
+    released
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -1122,8 +1140,10 @@ rename to src/new_mod.rs
                 toggle_human_lock_impl(&state, "src/b.rs", Some("manual freeze".to_string()))
                     .expect("lock");
             assert!(locked);
-            let unlocked = toggle_human_lock_impl(&state, "src/b.rs", None).expect("unlock");
-            assert!(!unlocked);
+            let id = locks::list_all_active_locks(&store.conn).unwrap()[0].lock_id;
+            release_locks_impl(&state, &[id]).expect("unlock");
+            assert!(locks::list_all_active_locks(&store.conn).unwrap().is_empty());
+            assert!(release_locks_impl(&state, &[id]).is_err());
 
             // Workflow config update
             let next_cfg = WorkflowConfigDto {

@@ -7,6 +7,7 @@ use ratatui::widgets::{
     Wrap,
 };
 
+use crate::core::locks::LockRecord;
 use crate::core::mastermind::brief_sid;
 use crate::core::sessions::TakeoverRequest;
 use crate::store::registry::RegistryEntry;
@@ -84,7 +85,6 @@ pub fn render_confirm_merge(
     cfg: &TuiConfig,
 ) {
     let pal = cfg.palette();
-    let mut popup = centered_rect(70, 32, area);
     let text = vec![
         Line::from(Span::styled(
             format!("Merge {task_id} ({branch}) into {target}? [y/N]"),
@@ -98,6 +98,17 @@ pub fn render_confirm_merge(
             theme::muted_style_cfg(cfg),
         )),
     ];
+    let popup = grow_to_fit(centered_rect(70, 32, area), area, &text);
+    frame.render_widget(Clear, popup);
+    let block = theme::modal_block("Merge", cfg);
+    frame.render_widget(
+        Paragraph::new(text).block(block).wrap(Wrap { trim: false }),
+        popup,
+    );
+}
+
+/// Make `popup` tall enough for all of `text`, as far as `area` allows.
+fn grow_to_fit(mut popup: Rect, area: Rect, text: &[Line]) -> Rect {
     let inner_width = usize::from(popup.width.saturating_sub(2));
     let rows: usize = text
         .iter()
@@ -108,8 +119,42 @@ pub fn render_confirm_merge(
         popup.height = needed;
         popup.y = area.y + (area.height - needed) / 2;
     }
+    popup
+}
+
+pub fn render_confirm_unlock(
+    frame: &mut Frame,
+    area: Rect,
+    path: &str,
+    locks: &[LockRecord],
+    cfg: &TuiConfig,
+) {
+    let pal = cfg.palette();
+    let mut text = vec![
+        Line::from(Span::styled(
+            format!("Unlock {path}? [y/N]"),
+            Style::default().fg(pal.amber).add_modifier(Modifier::BOLD),
+        )),
+        Line::from(""),
+        Line::from("Workers will be able to change these again:"),
+    ];
+    for lock in locks {
+        let who = if lock.locked_by == "human" { "you" } else { &lock.locked_by };
+        let task = lock.task_id.as_ref().map(|t| format!(" for {t}")).unwrap_or_default();
+        let folder = if lock.module_path == path { "" } else { " (whole folder)" };
+        text.push(Line::from(format!(
+            "- {}{folder}, locked by {who}{task}: {}",
+            lock.module_path, lock.reason
+        )));
+    }
+    text.push(Line::from(""));
+    text.push(Line::from(Span::styled(
+        "Press y to unlock, or Enter / n / Esc to cancel.",
+        theme::muted_style_cfg(cfg),
+    )));
+    let popup = grow_to_fit(centered_rect(70, 32, area), area, &text);
     frame.render_widget(Clear, popup);
-    let block = theme::modal_block("Merge", cfg);
+    let block = theme::modal_block("Unlock", cfg);
     frame.render_widget(
         Paragraph::new(text).block(block).wrap(Wrap { trim: false }),
         popup,

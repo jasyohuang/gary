@@ -3351,6 +3351,19 @@ dialog.gary-modal::backdrop {
   font-weight: 700;
 }
 
+.gary-unlock-list {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 8px;
+}
+
+.gary-unlock-list,
+.gary-modal__header h3 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .gary-modal-subtitle,
 .gary-modal__subtitle {
   margin: 4px 0 0;
