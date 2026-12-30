@@ -109,6 +109,8 @@ impl Fixture {
             vec![TaskInput {
                 task_id: Some("T001".into()),
                 title: "Add feat".into(),
+                spec: "Add one file.".into(),
+                acceptance_criteria: "The file exists.".into(),
                 modules: vec!["src/feat.rs".into()],
                 ..Default::default()
             }],
@@ -558,4 +560,29 @@ fn review_diff_is_not_misled_by_a_tag_named_like_the_base_branch() {
     // Points at the commit before the one the task started from.
     git(fx.root(), &["tag", "main", "other"]);
     assert_only_own_file(&review_diff(fx).0);
+}
+
+#[test]
+fn review_queue_says_what_was_asked_and_where_the_task_started() {
+    let mut fx = Fixture::in_review(&["-b", "develop"]);
+    let sync = tasks::sync_state(&mut fx.store, "mm").unwrap();
+
+    let item = serde_json::to_value(&sync.review_queue[0]).unwrap();
+    assert_eq!(item["spec"], "Add one file.");
+    assert_eq!(item["acceptance_criteria"], "The file exists.");
+    assert_eq!(item["base_branch"], "develop");
+
+    let changed = serde_json::to_value(&sync.tasks_changed[0]).unwrap();
+    assert!(changed.get("spec").is_none(), "only the review queue needs the full text: {changed}");
+}
+
+#[test]
+fn claim_puts_the_long_code_context_last() {
+    let mut fx = Fixture::planned(&["-b", "develop"]);
+    let claim = tasks::claim_task(&mut fx.store, "w1", Some("T001")).unwrap();
+    let text = serde_json::to_string(&claim).unwrap();
+    let context = text.find("\"graph_slices\"").unwrap();
+    for key in ["\"task\"", "\"base_branch\"", "\"attempts\"", "\"locks\""] {
+        assert!(text.find(key).unwrap() < context, "{key} must come before graph_slices");
+    }
 }

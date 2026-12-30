@@ -74,7 +74,7 @@ The `gary` MCP server exposes **exactly 7 tools total**, and only these **5 tool
 4. If `claim_task()` returns an error saying no unblocked ready/orphaned tasks are available (or dependencies are not `done` yet), **stop** and report that to the user.
 
 ### Phase 2: Mandatory Pre-Edit Forensic Review (Token-Lean)
-Before touching any file in `worktree_path`, read every field returned by `claim_task()` — **do NOT scan unrelated directories or read whole sibling files unnecessarily**:
+Before touching any file in `worktree_path`, read items 1 to 4 below in full from the `claim_task()` reply (`graph_slices` comes last and is long: skim it, and skip it for wording-only tasks). If your client cut the reply off before these fields, read the saved output — **do NOT scan unrelated directories or read whole sibling files unnecessarily**:
 1. **`task.spec` & `task.acceptance_criteria`**: Note exact requirements and how completion will be verified.
 2. **`repo_context`** *(when present)*: Follow `conventions`, `architecture_overview`, `risks_and_constraints`, `project_notes`, and `test_command` inherited from Mastermind so your edits match existing repo style on the first try.
 3. **`locks`**: List every active lock. Treat every locked path where `task_id != your_task_id` or `locked_by == "human"` as strictly **read-only**.
@@ -84,7 +84,7 @@ Before touching any file in `worktree_path`, read every field returned by `claim
 ### Phase 3: Implement & Verify Inside `worktree_path`
 1. Use absolute paths under `worktree_path` (or `cd <worktree_path>`) for **every** file read, edit, build, and test command.
 2. Verify `pwd` / file paths belong to `worktree_path` before editing.
-3. **Test first when behavior changes.** Work one behavior at a time: write one test, run it and see it fail for the right reason, write just enough code to pass it, then take the next. Skip this only where a test makes no sense (documentation, renames, styling) or the project has no tests, and say so in your submit notes.
+3. **Test first when behavior changes.** Work one behavior at a time: write one test, run it and see it fail for the right reason, write just enough code to pass it, then take the next. If one cause explains several symptoms, write those tests together, and see each one fail: the first failed check in a test hides the ones after it. Skip this only where a test makes no sense (documentation, renames, styling, wording no test or criterion covers) or the project has no tests, and say so in your submit notes.
    - Test at the place named in `task.spec` or `task.acceptance_criteria`. If none is named, use the public interface closest to what the user sees. Do not stop to ask; name your choice in the submit notes.
    - Check results a caller can see, not private functions or which internal calls were made. A test that breaks when only the inside changes is a bad test.
    - Take expected values from the spec or a worked example, never by repeating the code's own calculation. A stand-in for an outside service may only do what the real one does.
@@ -106,10 +106,11 @@ If tests fail, an approach hits a dead end, or you get stuck:
    - On a conflict, read why each side changed (`git log -p <base_branch> -- <file>`) and keep both changes. Never resolve by discarding the other side. Remove every conflict marker, then `git add -A && git commit --no-edit`.
    - Take locked files exactly as they are on `base_branch` (`git checkout --theirs <file>`); the hook allows that and nothing else.
    - If you cannot keep both changes, run `git merge --abort` and call `log_checkpoint(outcome="failed", ...)` naming the files and the two changes that clash.
-   - Rerun the tests after the merge.
+   - If the merge brought anything in, rerun the tests.
+   - `base_branch` can move while your tests run. Just before you submit, run `git log --oneline HEAD..<base_branch>`; if it lists anything, repeat this step.
 2. Confirm `git status` inside `worktree_path` has no temporary/scratch files, build artifacts, or locked-module edits, and confirm tests pass after your final edit.
 3. Call `submit_or_review(task_id=..., action="submit", session_id="<your-session-id>", notes="<tests run + exact results + which new tests you saw fail first + summary of changes>")`.
-4. Note: `submit` automatically stages (`git add -A`) and commits dirty/untracked changes inside `worktree_path`, triggering the pre-commit module lock hook. If the hook rejects a locked file, revert that locked file (`git reset HEAD <file> && git checkout -- <file>`) and resubmit only if your task still passes without touching it; otherwise call `log_checkpoint(outcome="failed", ...)` explaining why the lock blocks the task.
+4. Note: `submit` stages (`git add -A`) and commits whatever you have not committed yet inside `worktree_path`. The pre-commit module lock hook runs on your own commits too. If it rejects a locked file, revert that file (`git reset HEAD <file> && git checkout -- <file>`; if you created it, delete it after the reset) and commit or submit again only if your task still passes without touching it; otherwise call `log_checkpoint(outcome="failed", ...)` explaining why the lock blocks the task.
 5. Once `submit` succeeds, **your worker session is completed.** Report the completed `task_id`, `branch`, and exact test results so the user can review/merge in `gary tui` Review, the G.A.R.Y. Desktop App, or ask the Mastermind to validate. **Do NOT wait, poll, or loop for `claim_task()`** — stop cleanly unless the user explicitly asks you to claim another task.
 
 ---
@@ -136,7 +137,7 @@ Use this for any task that fixes a bug or a slowdown, and whenever your own chan
 1. **Reproduce:** Get one command that shows exactly the reported problem, and run it. A failing test is best; a small script or a command with fixed input also works. Make it quick and give the same answer every time. For a problem that comes and goes, repeat it in a loop until it fails often enough to study. For a slowdown, measure the time first.
    - No such command yet means no theories and no fixes yet. If you cannot get one, call `log_checkpoint(outcome="abandoned", ...)` with what you tried and what you would need.
 2. **Shrink:** Remove inputs and steps one at a time while the problem still shows, until everything left is needed.
-3. **Explain:** Write down 3 to 5 possible causes, most likely first, each with a prediction you can check ("if X is the cause, changing Y makes it stop"). Leave out causes already ruled out in `attempts`.
+3. **Explain:** Write down 3 to 5 possible causes, most likely first, each with a prediction you can check ("if X is the cause, changing Y makes it stop"). Leave out causes already ruled out in `attempts`. If the task already names the cause, check that one first, and skip this step and step 2 if your failing test confirms it.
 4. **Check:** Test one prediction at a time, changing one thing at a time. Start every temporary log line with the same tag, such as `[DEBUG-T001]`, so you can find them all later. Never print passwords, keys or tokens, and leave them out of `error_log`.
 5. **Fix:** Turn the shrunk case into a test that fails, fix the cause, and see it pass. Then run the command from step 1 again. If no test can reach the real problem, say so in your submit notes: it is worth knowing about the design.
 6. **Clean up:** Remove the tagged log lines and temporary scripts. Put the actual cause in your submit notes, and record causes you ruled out with `log_checkpoint(outcome="checkpoint", rejected_approach="...")`.

@@ -103,13 +103,14 @@ pub struct ClaimResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_branch: Option<String>,
     pub attempts: Vec<AttemptRecord>,
-    pub graph_slices: Vec<GraphSlice>,
     pub locks: Vec<ActiveLockInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo_context: Option<WorkerRepoContext>,
     /// Set when another unmerged task owns some of the same files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overlap_warning: Option<String>,
+    /// By far the longest field, so it stays last: clients may cut off long replies.
+    pub graph_slices: Vec<GraphSlice>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -126,6 +127,18 @@ pub struct SyncTaskBrief {
     pub title: String,
     pub status: String,
     pub assigned_session_id: Option<String>,
+}
+
+/// A task waiting for review, with what the reviewer compares its diff with.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncReviewBrief {
+    #[serde(flatten)]
+    pub task: SyncTaskBrief,
+    pub spec: String,
+    pub acceptance_criteria: String,
+    /// Branch the task started from and merges into. Absent if it was not recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_branch: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -147,7 +160,7 @@ pub struct SyncStateResult {
     pub tasks_changed: Vec<SyncTaskBrief>,
     pub failures: Vec<SyncFailureBrief>,
     pub orphaned: Vec<SyncTaskBrief>,
-    pub review_queue: Vec<SyncTaskBrief>,
+    pub review_queue: Vec<SyncReviewBrief>,
     pub dirty_modules: BTreeMap<String, Vec<String>>,
     pub active_locks: Vec<ActiveLockInfo>,
     pub sessions: Vec<SessionRecord>,
@@ -896,10 +909,10 @@ pub fn claim_task(
         branch,
         base_branch,
         attempts,
-        graph_slices,
         locks,
         repo_context,
         overlap_warning,
+        graph_slices,
     })
 }
 
@@ -1453,9 +1466,14 @@ pub fn sync_state_with_checkpoint(
             tasks_changed.push(sb.clone());
         }
         if t.status == "orphaned" {
-            orphaned.push(sb.clone());
+            orphaned.push(sb);
         } else if t.status == "review" {
-            review_queue.push(sb.clone());
+            review_queue.push(SyncReviewBrief {
+                task: sb,
+                spec: t.spec.clone(),
+                acceptance_criteria: t.acceptance_criteria.clone(),
+                base_branch: store.get_meta(&worktree::base_branch_key(&t.task_id))?,
+            });
         } else if t.status == "in_progress" {
             in_progress_tasks.push(t);
         }

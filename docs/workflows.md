@@ -107,7 +107,7 @@ Two workflow settings (`gary config`) control how finished work is reviewed and 
   - Press **`[`** / **`]`** to jump between diff hunks.
   - Press **`M`** (then `y` to confirm) to run `git merge --no-ff` into the branch the task started from, remove the worktree, release task-owned locks, and mark the task `done`.
   - Press **`X`** to reject with feedback notes, returning the task to `ready` (preserving the worktree).
-- If you also want Mastermind to audit acceptance criteria before you press `M`, tell Mastermind to check—it calls `sync_state()`, reads `git diff HEAD...gary/<task_id>`, and summarizes findings for you.
+- If you also want Mastermind to audit acceptance criteria before you press `M`, tell Mastermind to check—it calls `sync_state()`, reads `git diff <base_branch>...gary/<task_id>`, and summarizes findings for you.
 
 ### Optional: Zero-Token Background Listener (`auto_watch`)
 

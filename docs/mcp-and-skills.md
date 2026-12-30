@@ -227,7 +227,10 @@ Releases locks by the same rules as [`gary unlock`](cli-reference.md#gary-unlock
       "task_id": "T001",
       "title": "Add JWT token validator",
       "status": "review",
-      "assigned_session_id": "6aee80e5-76e0-4977-98c6-454e818e8600"
+      "assigned_session_id": "6aee80e5-76e0-4977-98c6-454e818e8600",
+      "spec": "Implement validate_jwt() in src/auth/jwt.rs.",
+      "acceptance_criteria": "cargo test passes; no edits to src/shared/claims.rs.",
+      "base_branch": "main"
     }
   ],
   "dirty_modules": {},
@@ -409,7 +412,6 @@ Without a `task_id`, `claim_task` skips tasks whose files are being changed by a
   "branch": "gary/T001",
   "base_branch": "main",
   "attempts": [],
-  "graph_slices": [],
   "locks": [
     {
       "lock_id": 1,
@@ -418,7 +420,8 @@ Without a `task_id`, `claim_task` skips tasks whose files are being changed by a
       "task_id": null,
       "reason": "Shared Claims struct frozen during parallel auth work"
     }
-  ]
+  ],
+  "graph_slices": []
 }
 ```
 
@@ -537,7 +540,7 @@ Without a `task_id`, `claim_task` skips tasks whose files are being changed by a
   - Also clarify missing scope/constraints, parallel worker count/LLMs, validation cadence (`human_triggered` default vs background `gary watch` listener), and merge preference (`tui_gate` default vs `mastermind_approve`; only the user changes `merge_policy`).
 - **Phase 2 — CodeGraph Partitioning:** Call `query_graph(target=..., depth=2)`, inspect `coupling` (`fan_in`/`fan_out`), `callers`, `callees`, `imported_by`, and `locks`. Slice work so each task delivers something that works on its own, partition along low-coupling seams, and lock shared types/schemas (`task_id: null`).
 - **Phase 3 — Plan, Lock & Dispatch Active Wave:** Call `plan_tasks(tasks, locks)`. Present the Execution Plan by Wave (`Wave 1 [PARALLEL]` vs `Wave 2 [SERIAL after Wave 1]`). Execute Option A (`human_triggered`: stop and wait without polling `sync_state()`; or `auto_watch`: start `gary watch --json --repo <path>` in background) or Option B (spawn sub-threads up to `max_parallel_workers`, each registering its own worker `session_id` and editing only inside its `worktree_path`).
-- **Phase 4 — Validation & Architectural Gatekeeper:** Call `sync_state()`. Inspect `review_queue` read-only (`git log -n 3 gary/<task_id>`, `git diff HEAD...gary/<task_id>`) in two separate parts: does it do what was asked, and is the code good. Opinions alone are not a reason to reject. Under `tui_gate`, summarize findings for the human to press `M` in `gary tui` Review or merge in the Desktop App (calling `approve` is refused); under `mastermind_approve`, call `submit_or_review(action="approve")`. Reject flawed work via `submit_or_review(action="reject", notes=...)`. Monitor `failures`, `orphaned`, and `dirty_modules`. After each merge, run the test command on the merged result, then present or spawn every task that can now start without waiting for the rest of its wave. When a plan ends, release its shared locks with `sync_state(release_locks=[...])`.
+- **Phase 4 — Validation & Architectural Gatekeeper:** Call `sync_state()`. Inspect `review_queue` read-only (`git log -n 3 gary/<task_id>`, `git diff <base_branch>...gary/<task_id>`) in two separate parts: does it do what was asked, and is the code good. Opinions alone are not a reason to reject. Under `tui_gate`, summarize findings for the human to press `M` in `gary tui` Review or merge in the Desktop App (calling `approve` is refused); under `mastermind_approve`, call `submit_or_review(action="approve")`. Reject flawed work via `submit_or_review(action="reject", notes=...)`. Monitor `failures`, `orphaned`, and `dirty_modules`. After each merge, check that the task is `done`, run the test command on the merged result, then present or spawn every task that can now start without waiting for the rest of its wave. When a plan ends, release its shared locks with `sync_state(release_locks=[...])`.
 
 #### Edge Cases
 - Lease conflict -> stop, report holder client/PID, ask before `force_takeover=true`.
@@ -565,4 +568,4 @@ Without a `task_id`, `claim_task` skips tasks whose files are being changed by a
 - **Phase 2 — Mandatory Pre-Edit Forensic Review:** Before editing, inspect `task.spec`, `task.acceptance_criteria`, `locks`, `attempts` (every `rejected_approach` and `error_log` plus `git status`/`git diff` inside `worktree_path`), and `graph_slices` (calling `query_graph(depth=2)` if more context is needed).
 - **Phase 3 — Implement & Verify Inside `worktree_path`:** Use absolute paths under `worktree_path` (or `cd <worktree_path>`), write a failing test before changing behavior, reproduce a bug before fixing it (Section 5 of the skill), run tests inside `worktree_path`, and optionally record `log_checkpoint(outcome="checkpoint", ...)`.
 - **Phase 4 — Handle Blockers & Failures Cleanly:** Never submit failing code. Call `log_checkpoint` with `outcome="failed"` (continuing to debug) or `outcome="abandoned"` (handing off to another model/worker; resets task to `ready` and preserves worktree), including exact `error_log` and `rejected_approach`.
-- **Phase 5 — Submit & Loop:** Merge `base_branch` into the task branch, resolve conflicts keeping both changes, and rerun the tests. Verify `git status` and passing tests in `worktree_path`, then call `submit_or_review(task_id=..., action="submit", session_id=..., notes=...)`. If the pre-commit hook rejects `GARY: <file> is locked`, unstage & restore `<file>` (`git reset HEAD <file> && git checkout -- <file>`) — never use `--no-verify` — and either resubmit if tests still pass without it or call `log_checkpoint(outcome="failed", ...)` explaining the lock blocker.
+- **Phase 5 — Submit & Loop:** Merge `base_branch` into the task branch, resolve conflicts keeping both changes, and rerun the tests; repeat if `base_branch` moved meanwhile. Verify `git status` and passing tests in `worktree_path`, then call `submit_or_review(task_id=..., action="submit", session_id=..., notes=...)`. If the pre-commit hook rejects `GARY: <file> is locked`, unstage & restore `<file>` (`git reset HEAD <file> && git checkout -- <file>`) — never use `--no-verify` — and either resubmit if tests still pass without it or call `log_checkpoint(outcome="failed", ...)` explaining the lock blocker.

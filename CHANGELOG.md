@@ -14,6 +14,7 @@ After updating, run `gary setup` once so your AI assistants get the updated skil
 
 ### Changed
 - **Work is tested together, not only apart.** Workers bring in the latest merged work and rerun the tests before submitting, and the mastermind tests the combined result after merging. `claim_task` returns the branch to bring in as `base_branch`.
+- **Reviewers and workers get what they need first.** The review list now includes each task's full request and the branch it started from, so a mastermind that takes over can review properly. `claim_task` lists locks and project rules before the long code context, which some AI tools cut off.
 - **Tasks start as soon as they can.** The mastermind no longer waits for a whole wave to merge before handing out a task whose own dependencies are done.
 - **The mastermind plans tasks that each deliver something working** from start to finish, instead of one layer at a time. Changes that touch most of the code are planned as add, move over, remove. Both ideas come from Matt Pocock's [skills](https://github.com/mattpocock/skills), as do the four below.
 - **Workers write the test first** when behavior changes, at a place the mastermind names in the task, and see it fail before writing the code.

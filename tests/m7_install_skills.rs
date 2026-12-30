@@ -145,6 +145,8 @@ fn embedded_skills_have_complete_contracts_and_guardrails() {
         "Project words",
         "two separate parts",
         "where to test",
+        "git diff <base_branch>...gary/<task_id>",
+        "check in `sync_state` that the task is `done`",
         "repo_context",
     ] {
         assert!(
@@ -172,6 +174,7 @@ fn embedded_skills_have_complete_contracts_and_guardrails() {
         "Test first when behavior changes",
         "Follow Section 5",
         "## 5. Fixing Bugs",
+        "git log --oneline HEAD..<base_branch>",
         "NEVER invent or fabricate tasks",
         "NEVER install, download, build, or compile `gary` itself",
         "repo_context",

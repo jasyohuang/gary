@@ -322,7 +322,7 @@ Each worker automatically:
 
 When workers move tasks into `review`:
 - In **`tui_gate` mode (default):** Open `4 Review` in `gary tui`, inspect the highlighted diff (use `[` / `]` to jump diff hunks), and press **`M`** (then `y`) to run `git merge --no-ff` into the branch the task started from, remove the temporary worktree, release task locks, and mark the task `done`—or press **`X`** to reject with feedback.
-- In **`human_triggered` / `mastermind_approve` mode:** Tell the Mastermind `"Check review_queue and validate finished tasks"` (or let `gary watch` wake it in `auto_watch` mode). The Mastermind inspects `git diff HEAD...gary/<task_id>` and approves or rejects.
+- In **`human_triggered` / `mastermind_approve` mode:** Tell the Mastermind `"Check review_queue and validate finished tasks"` (or let `gary watch` wake it in `auto_watch` mode). The Mastermind inspects `git diff <base_branch>...gary/<task_id>` and approves or rejects.
 
 Once Wave 1 tasks merge to `done`, Wave 2 tasks become unblocked. Generate or paste the next Wave's Starter Prompts (or have Mastermind dispatch the next wave) until all tasks are complete.
 
