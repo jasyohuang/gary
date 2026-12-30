@@ -10,6 +10,7 @@ All notable changes to **G.A.R.Y.** (*Get Agents Ready for You*) are documented 
 
 ### Fixed
 - **Running `gary init` again in a terminal keeps your project where it is stored.** It asked again, and picking the other place left you with an empty second copy.
+- **Opening several projects at the same moment is safe.** Two Gary processes could overwrite each other's entry in the project list, and on Windows one of them could stop with "Access is denied".
 
 ## [2.1.0] - 2026-12-30
 
