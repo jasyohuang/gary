@@ -3,6 +3,8 @@ use std::process::ExitCode;
 
 use clap::Args;
 
+use crate::cli::ui::{self, Look};
+use crate::cli::views;
 use crate::provision::{self, CliTarget, SetupOptions};
 use crate::store::StoreMode;
 
@@ -33,7 +35,7 @@ pub fn run(repo: &Path, args: SetupArgs) -> ExitCode {
     match run_inner(repo, args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("error: {e:#}");
+            crate::cli::ui::error(&e);
             ExitCode::from(1)
         }
     }
@@ -58,6 +60,12 @@ fn run_inner(repo: &Path, args: SetupArgs) -> anyhow::Result<()> {
             dry_run: args.dry_run,
         },
     )?;
+
+    if ui::output_is_rich() {
+        let look = Look::from_env();
+        ui::show_report(look, &views::setup(look, &report, args.remove, ui::columns()));
+        return Ok(());
+    }
 
     if report.dry_run {
         println!("Dry run (no files modified):");

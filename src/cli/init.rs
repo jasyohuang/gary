@@ -10,6 +10,7 @@ use ratatui::text::Span;
 use crate::cli::config::{prompt_line, run_interactive_wizard, save_confirmed};
 use crate::cli::confirm;
 use crate::cli::ui::{self, Asker, Choice, Look, Question, Select, Working};
+use crate::cli::views::language_name;
 use crate::core::config::{WorkflowConfig, load_workflow_config};
 use crate::graph::indexer::{index_repo, index_repo_counting};
 use crate::graph::overview;
@@ -65,39 +66,18 @@ fn run_rich(repo: &Path, args: &InitArgs, interactive: bool) -> anyhow::Result<(
     };
 
     let mut store = Store::init(repo, mode)?;
-    let path = |p: &Path| ui::clean(&p.display().to_string());
-    ui::fact(look, "Project", vec![Span::raw(path(&root))]);
+    ui::fact(look, "Project", vec![Span::raw(ui::path(&root))]);
     if existing == Some(mode) {
         ui::fact(look, "Already set up", vec!["your tasks and settings are kept".into()]);
     }
-    ui::fact(look, "Gary's data", vec![Span::raw(path(&store.paths.state_dir))]);
+    ui::fact(look, "Gary's data", vec![Span::raw(ui::path(&store.paths.state_dir))]);
     match worktree::install_hook(&store.paths) {
         Ok(_) => ui::fact(look, "Commit check", vec!["on, protects locked files".into()]),
         Err(e) => ui::attention(look, &format!("The commit check could not be installed: {e:#}")),
     }
 
     if !args.no_index {
-        let count = Arc::new(AtomicUsize::new(0));
-        let working = Working::start(look, "Reading code", count.clone());
-        let stats = index_repo_counting(&mut store, true, &count);
-        drop(working);
-        let stats = stats?;
-        let value = if stats.files_scanned == 0 {
-            vec!["no code Gary can read yet; it looks again as you work".into()]
-        } else {
-            let details = format!(
-                ", {} symbols, {} links in {:.1} s",
-                ui::number(stats.nodes),
-                ui::number(stats.edges),
-                stats.ms as f64 / 1000.0
-            );
-            vec![
-                Span::styled(format!("{} files", ui::number(stats.files_scanned)), ui::accent()),
-                Span::styled(details, ui::dim()),
-            ]
-        };
-        ui::fact(look, "Code index", value);
-        ui::language_bar(look, &languages(&store)?);
+        index_with_progress(look, &mut store, true)?;
     }
 
     let (stored, mut cfg, detected) = settings(&store);
@@ -187,6 +167,34 @@ fn run_plain(repo: &Path, args: &InitArgs, interactive: bool) -> anyhow::Result<
     Ok(())
 }
 
+/// Index the code with a progress line, then show what was found.
+pub fn index_with_progress(look: Look, store: &mut Store, full: bool) -> anyhow::Result<()> {
+    let count = Arc::new(AtomicUsize::new(0));
+    let working = Working::counting_files(look, "Reading code", count.clone());
+    let stats = index_repo_counting(store, full, &count);
+    drop(working);
+    let stats = stats?;
+    let value = if stats.files_scanned == 0 {
+        vec!["no code Gary can read yet; it looks again as you work".into()]
+    } else {
+        let changed =
+            if full { String::new() } else { format!(" ({} changed)", ui::number(stats.files_changed)) };
+        let details = format!(
+            "{changed}, {} symbols, {} links in {:.1} s",
+            ui::number(stats.nodes),
+            ui::number(stats.edges),
+            stats.ms as f64 / 1000.0
+        );
+        vec![
+            Span::styled(format!("{} files", ui::number(stats.files_scanned)), ui::accent()),
+            Span::styled(details, ui::dim()),
+        ]
+    };
+    ui::fact(look, "Code index", value);
+    ui::language_bar(look, &languages(store)?);
+    Ok(())
+}
+
 const NOT_SAVED: &str = "G.A.R.Y. is initialized, but the workflow preferences were not saved \
                          (set them with `gary config --edit`)";
 
@@ -250,20 +258,7 @@ fn languages(store: &Store) -> anyhow::Result<Vec<(String, usize)>> {
     let mut languages = Vec::new();
     for row in rows {
         let (id, files) = row?;
-        let name = match id.as_str() {
-            "rust" => "Rust",
-            "typescript" => "TypeScript",
-            "tsx" => "TSX",
-            "javascript" => "JavaScript",
-            "python" => "Python",
-            "go" => "Go",
-            "java" => "Java",
-            "c" => "C",
-            "cpp" => "C++",
-            "bash" => "Shell",
-            other => other,
-        };
-        languages.push((name.to_string(), files as usize));
+        languages.push((language_name(&id), files as usize));
     }
     Ok(languages)
 }

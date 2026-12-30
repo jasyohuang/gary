@@ -8,7 +8,8 @@ use rusqlite::{Transaction, TransactionBehavior};
 use serde_json::Value;
 
 use crate::cli::confirm::{self, Request, quoted};
-use crate::cli::{ui, wizard};
+use crate::cli::ui::{self, Look};
+use crate::cli::{views, wizard};
 use crate::core::config::{self, WorkflowConfig};
 use crate::store::Store;
 
@@ -51,7 +52,7 @@ pub fn run(repo: &Path, args: ConfigArgs) -> ExitCode {
     match run_inner(repo, args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("error: {e:#}");
+            crate::cli::ui::error(&e);
             ExitCode::from(1)
         }
     }
@@ -111,6 +112,10 @@ fn run_inner(repo: &Path, args: ConfigArgs) -> anyhow::Result<()> {
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&cfg)?);
+    } else if ui::output_is_rich() {
+        let look = Look::from_env();
+        let root = ui::path(&store.paths.root);
+        ui::show_report(look, &views::config(look, &root, &cfg, ui::columns()));
     } else {
         println!("Workflow Configuration ({}):", store.paths.root.display());
         println!("  review_mode:          {}", cfg.review_mode);

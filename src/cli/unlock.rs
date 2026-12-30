@@ -5,6 +5,7 @@ use anyhow::Context;
 use clap::Args;
 
 use crate::cli::confirm::{self, Request, quoted};
+use crate::cli::ui::{self, Look};
 use crate::core::locks::{self, LockRecord, ReleasedLock};
 use crate::store::Store;
 
@@ -19,7 +20,7 @@ pub fn run(repo: &Path, args: UnlockArgs) -> ExitCode {
     match run_inner(repo, args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("error: {e:#}");
+            crate::cli::ui::error(&e);
             ExitCode::from(1)
         }
     }
@@ -28,6 +29,16 @@ pub fn run(repo: &Path, args: UnlockArgs) -> ExitCode {
 fn run_inner(repo: &Path, args: UnlockArgs) -> anyhow::Result<()> {
     let mut store = Store::open(repo)?;
     for lock in unlock(&mut store, &args.path, confirm::confirm)? {
+        if ui::output_is_rich() {
+            let text = format!(
+                "{} ({}): {}",
+                quoted(&lock.module_path),
+                scope(lock.task_id.as_deref()),
+                quoted(&lock.reason)
+            );
+            ui::fact(Look::from_env(), "Lock released", vec![text.into()]);
+            continue;
+        }
         println!(
             "Released mastermind lock on {} ({}): {}",
             quoted(&lock.module_path),

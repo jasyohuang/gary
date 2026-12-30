@@ -7,6 +7,7 @@ use anyhow::Context;
 use clap::Args;
 use tempfile::NamedTempFile;
 
+use crate::cli::ui::{self, Look};
 use crate::provision;
 use crate::store::paths;
 
@@ -39,7 +40,7 @@ pub fn run(args: InstallArgs) -> ExitCode {
     match run_inner(args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("error: {e:#}");
+            crate::cli::ui::error(&e);
             ExitCode::from(1)
         }
     }
@@ -61,9 +62,10 @@ fn run_inner(args: InstallArgs) -> anyhow::Result<()> {
         if dest.exists() {
             fs::remove_file(&dest)
                 .with_context(|| format!("failed to remove {}", dest.display()))?;
-            println!("Removed {}", dest.display());
+            tell("Removed", &ui::path(&dest), &format!("Removed {}", dest.display()));
         } else {
-            println!("Nothing to remove at {}", dest.display());
+            let text = format!("no gary at {}", ui::path(&dest));
+            tell("Nothing to do", &text, &format!("Nothing to remove at {}", dest.display()));
         }
         return Ok(());
     }
@@ -79,30 +81,31 @@ fn run_inner(args: InstallArgs) -> anyhow::Result<()> {
         .context("failed to canonicalize current executable path")?;
 
     if src == dest {
-        println!("gary is already installed at {}", dest.display());
+        let text = format!("already at {}", ui::path(&dest));
+        tell("Installed", &text, &format!("gary is already installed at {}", dest.display()));
     } else {
         atomic_copy_executable(&src, &dest)?;
-        println!("Installed gary -> {}", dest.display());
+        tell("Installed", &ui::path(&dest), &format!("Installed gary -> {}", dest.display()));
     }
 
     let on_path = is_dir_on_path(&canon_dir);
     if on_path {
-        println!("  PATH: {} is already on PATH (run `gary` from anywhere)", canon_dir.display());
+        tell_path(&format!("{} is already on PATH (run `gary` from anywhere)", canon_dir.display()));
     } else {
         #[cfg(not(windows))]
         if args.add_to_path {
             let (rc_path, kind) = detect_shell_rc(&home);
             let changed = ensure_rc_contains_path(&rc_path, &canon_dir, kind)?;
             if changed {
-                println!("  PATH: added {} to {}", canon_dir.display(), rc_path.display());
+                tell_path(&format!("added {} to {}", canon_dir.display(), rc_path.display()));
                 println!("  note: restart your shell or run `source {}` to reload PATH", rc_path.display());
             } else {
-                println!("  PATH: {} already configured in {}", canon_dir.display(), rc_path.display());
+                tell_path(&format!("{} already configured in {}", canon_dir.display(), rc_path.display()));
             }
         } else {
             let (rc_path, kind) = detect_shell_rc(&home);
             let snippet = format_path_snippet(&canon_dir, kind);
-            println!("  PATH: {} is not on PATH yet.", canon_dir.display());
+            tell_path(&format!("{} is not on PATH yet.", canon_dir.display()));
             println!("  Run `gary install --add-to-path` or add this to {}:", rc_path.display());
             println!("    {snippet}");
         }
@@ -111,13 +114,13 @@ fn run_inner(args: InstallArgs) -> anyhow::Result<()> {
         if args.add_to_path {
             let changed = add_dir_to_windows_user_path(&canon_dir)?;
             if changed {
-                println!("  PATH: added {} to your Windows User PATH", canon_dir.display());
+                tell_path(&format!("added {} to your Windows User PATH", canon_dir.display()));
                 println!("  note: open a new PowerShell/Terminal window to pick up the updated PATH");
             } else {
-                println!("  PATH: {} is already in your Windows User PATH", canon_dir.display());
+                tell_path(&format!("{} is already in your Windows User PATH", canon_dir.display()));
             }
         } else {
-            println!("  PATH: {} is not on PATH yet.", canon_dir.display());
+            tell_path(&format!("{} is not on PATH yet.", canon_dir.display()));
             println!("  Run `gary install --add-to-path` or run this in PowerShell:");
             println!(
                 "    [Environment]::SetEnvironmentVariable(\"Path\", \"$env:Path;{}\", \"User\")",
@@ -133,13 +136,33 @@ fn run_inner(args: InstallArgs) -> anyhow::Result<()> {
             .iter()
             .any(|r| paths::canonicalize_clean(&r.exe_path).ok().as_ref() != Some(&dest));
         if stale {
-            println!(
-                "  note: provisioned AI CLI configs point to another binary path; run `gary setup` to update them"
-            );
+            let text = "provisioned AI CLI configs point to another binary path; run `gary setup` to update them";
+            if ui::output_is_rich() {
+                ui::attention(Look::from_env(), text);
+            } else {
+                println!("  note: {text}");
+            }
         }
     }
 
     Ok(())
+}
+
+/// One result line: `label` and `text` in a terminal with colors, `plain` otherwise.
+fn tell(label: &str, text: &str, plain: &str) {
+    if ui::output_is_rich() {
+        ui::fact(Look::from_env(), label, vec![text.to_string().into()]);
+    } else {
+        println!("{plain}");
+    }
+}
+
+fn tell_path(text: &str) {
+    if ui::output_is_rich() && text.ends_with("not on PATH yet.") {
+        ui::attention(Look::from_env(), text);
+    } else {
+        tell("PATH", text, &format!("  PATH: {text}"));
+    }
 }
 
 fn atomic_copy_executable(src: &Path, dest: &Path) -> anyhow::Result<()> {

@@ -3,6 +3,8 @@ use std::process::ExitCode;
 
 use clap::Args;
 
+use crate::cli::ui::{self, Look};
+use crate::cli::views;
 use crate::provision::doctor::{self, CheckStatus};
 
 #[derive(Debug, Args)]
@@ -23,6 +25,9 @@ pub fn run(repo: &Path, args: DoctorArgs) -> ExitCode {
                 return ExitCode::from(1);
             }
         }
+    } else if ui::output_is_rich() {
+        let look = Look::from_env();
+        ui::show_report(look, &views::doctor(look, &report, ui::columns()));
     } else {
         for c in &report.checks {
             let icon = match c.status {

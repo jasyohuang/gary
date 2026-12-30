@@ -654,7 +654,7 @@ pub fn percent(done: usize, total: usize) -> u8 {
         .min(100) as u8
 }
 
-fn single_line_preview(text: &str, max_chars: usize) -> String {
+pub(crate) fn single_line_preview(text: &str, max_chars: usize) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut chars = flat.chars();
     let out: String = chars.by_ref().take(max_chars).collect();

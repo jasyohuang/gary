@@ -541,6 +541,41 @@ fn menus_still_need_a_typed_yes_for_the_merge_policy() {
     }
 }
 
+/// A person sees colors. Scripts and agents, which read a pipe, never do.
+#[test]
+fn reports_have_colors_only_in_a_terminal() {
+    if !pty_available() {
+        return;
+    }
+    let fx = Fixture::new();
+    fx.lock("src/api", None, "mastermind", "evil\x1b[2Jreason");
+    let reports: [(&[&str], &str, &str); 9] = [
+        (&["index"], "Indexed ", "Code index"),
+        (&["plan"], "Overall Progress:", "0 of 0 done"),
+        (&["ask", "tasks"], "No tasks recorded.", "No tasks recorded."),
+        (&["ask", "locks"], "Active Locks:", "locked by mastermind"),
+        (&["ask", "overview"], "Repo Overview:", "0 symbols"),
+        (&["config"], "merge_policy:", "Only me"),
+        (&["doctor"], "sqlite_quick_check", "Database check"),
+        (&["setup", "--dry-run"], "Dry run (no files modified):", "Preview, nothing was changed"),
+        (&["map", "--no-open"], "Grand map of ", "design choices"),
+    ];
+    for (args, plain, rich) in reports {
+        let out = fx.gary(args, "");
+        assert!(out.status.success(), "{args:?}: {}", stderr(&out));
+        assert!(stdout(&out).contains(plain), "{args:?}: {}", stdout(&out));
+        assert!(!stdout(&out).contains("\x1b[0m"), "{args:?}: {:?}", stdout(&out));
+
+        let mut all = vec!["--repo", path_str(fx.repo.path())];
+        all.extend(args);
+        let (code, shown) =
+            fx.on_terminal_type("xterm-256color", env!("CARGO_BIN_EXE_gary"), &all, &[]);
+        assert_eq!(code, 0, "{args:?}: {shown}");
+        assert!(shown.contains("\x1b[") && shown.contains(rich), "{args:?}: {shown}");
+        assert!(!shown.contains("\x1b[2J"), "{args:?} passed on an escape sequence: {shown:?}");
+    }
+}
+
 /// Redirecting only one of stdin and stdout is refused as well.
 #[test]
 fn half_a_terminal_is_not_enough() {

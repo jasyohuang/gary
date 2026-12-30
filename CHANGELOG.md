@@ -6,6 +6,7 @@ All notable changes to **G.A.R.Y.** (*Get Agents Ready for You*) are documented 
 
 ### Changed
 - **`gary init` is easier to read and use.** In a terminal it now has color, a progress line while it reads your code, and a bar showing your project's programming languages. Questions are menus: arrow keys to move, Space to check, Enter to continue, Esc to go back. The AI tools found on your computer are already checked, and the test command and project rules can be edited or cleared in place. `gary config --edit` uses the same menus. Scripts, pipes and AI agents still get the plain text.
+- **The other commands match.** `gary plan`, `ask`, `doctor`, `setup`, `config`, `index`, `map`, `update`, `install`, `unlock`, `watch` and `--help` now use the same colors, symbols and alignment. Plans show progress bars, `gary doctor` ends with a plain verdict, `gary setup` shows one entry per AI tool, and slow steps show that they are still running. `gary rethink` asks with a menu. Prompts made for pasting, `--json`, `--copy` and anything a script reads stay plain.
 
 ### Fixed
 - **Running `gary init` again in a terminal keeps your project where it is stored.** It asked again, and picking the other place left you with an empty second copy.

@@ -3,7 +3,10 @@ use std::process::ExitCode;
 
 use anyhow::bail;
 use clap::Args;
+use ratatui::text::Line;
 
+use crate::cli::ui::{self, Look};
+use crate::cli::views;
 use crate::core::brief::{self, HandoffBrief, TaskRecord};
 use crate::core::mastermind::{self, MastermindDoc, MastermindLogEntry};
 use crate::core::plan;
@@ -51,7 +54,7 @@ pub fn run(repo: &Path, args: AskArgs) -> ExitCode {
     match run_inner(repo, args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("error: {e:#}");
+            crate::cli::ui::error(&e);
             ExitCode::from(1)
         }
     }
@@ -62,9 +65,15 @@ fn run_inner(repo: &Path, args: AskArgs) -> anyhow::Result<()> {
     let _ = ensure_fresh(&mut store, 30_000)?;
     let raw = args.query.join(" ").trim().to_string();
 
+    let look = Look::from_env();
+    let max = ui::columns();
+    // Prompts and briefs are made to be pasted elsewhere, so they stay plain.
+    let mut copyable = false;
+    let mut view = None;
     let (text_out, json_out) = match route_query(&raw) {
         AskRoute::Overview => {
             let ov = overview::build_repo_overview(&store)?;
+            view = Some(views::overview(look, &ov, max));
             (
                 overview::format_repo_overview_text(&ov),
                 serde_json::to_string_pretty(&ov)?,
@@ -100,6 +109,7 @@ fn run_inner(repo: &Path, args: AskArgs) -> anyhow::Result<()> {
         }
         AskRoute::Locks(filter) => {
             let locks = brief::list_active_locks(&store.conn, filter.as_deref())?;
+            view = Some(views::locks(look, &locks, max));
             (
                 format_locks(&locks),
                 serde_json::to_string_pretty(&locks)?,
@@ -107,6 +117,7 @@ fn run_inner(repo: &Path, args: AskArgs) -> anyhow::Result<()> {
         }
         AskRoute::Tasks => {
             let tasks = brief::list_tasks(&store.conn)?;
+            view = Some(views::tasks(look, &tasks, max));
             (
                 format_tasks(&tasks),
                 serde_json::to_string_pretty(&tasks)?,
@@ -116,6 +127,7 @@ fn run_inner(repo: &Path, args: AskArgs) -> anyhow::Result<()> {
             let tasks = brief::list_tasks(&store.conn)?;
             let cfg = crate::core::config::load_workflow_config(&store.conn);
             let waves = brief::compute_execution_waves(&tasks, cfg.max_parallel_workers);
+            view = Some(views::waves(look, &waves, &tasks, max));
             (
                 format_waves(&waves, &tasks),
                 serde_json::to_string_pretty(&waves)?,
@@ -123,6 +135,7 @@ fn run_inner(repo: &Path, args: AskArgs) -> anyhow::Result<()> {
         }
         AskRoute::Plan => {
             let dp = plan::build_development_plan(&store)?;
+            view = Some(views::plan(look, &dp, None, None, max));
             (
                 plan::format_development_plan_text(&dp, None, None),
                 serde_json::to_string_pretty(&dp)?,
@@ -130,6 +143,7 @@ fn run_inner(repo: &Path, args: AskArgs) -> anyhow::Result<()> {
         }
         AskRoute::Prompts => {
             let prompts = brief::build_all_starter_prompts(&store)?;
+            copyable = true;
             (
                 format_prompts(&prompts),
                 serde_json::to_string_pretty(&prompts)?,
@@ -137,10 +151,12 @@ fn run_inner(repo: &Path, args: AskArgs) -> anyhow::Result<()> {
         }
         AskRoute::Prompt(id) => {
             let sp = brief::build_starter_prompt(&store, &id)?;
+            copyable = true;
             (sp.prompt_text.clone(), serde_json::to_string_pretty(&sp)?)
         }
         AskRoute::MastermindTakeover => {
             let tb = mastermind::build_takeover_brief(&store)?;
+            copyable = true;
             (tb.prompt_text.clone(), serde_json::to_string_pretty(&tb)?)
         }
         AskRoute::MastermindLog => {
@@ -167,6 +183,7 @@ fn run_inner(repo: &Path, args: AskArgs) -> anyhow::Result<()> {
         }
         AskRoute::Brief(id) => {
             let hb: HandoffBrief = brief::handoff_brief(&store, &id)?;
+            copyable = true;
             (hb.to_markdown(), serde_json::to_string_pretty(&hb)?)
         }
         AskRoute::Fts(q) => {
@@ -177,11 +194,9 @@ fn run_inner(repo: &Path, args: AskArgs) -> anyhow::Result<()> {
             if let Some(task) = known {
                 let attempts = brief::list_attempts(&store.conn, &task.task_id)?;
                 let val = serde_json::json!({ "task": task, "attempts": attempts });
-                return finish(
-                    &args,
-                    format_single_task(&task, attempts.len()),
-                    serde_json::to_string_pretty(&val)?,
-                );
+                let text = format_single_task(&task, attempts.len());
+                let view = views::painted(&text);
+                return finish(&args, text, serde_json::to_string_pretty(&val)?, Some(view));
             }
             if looks_like_task_id(&q) {
                 bail!("task '{q}' not found (run `gary ask tasks` to list them)");
@@ -194,7 +209,10 @@ fn run_inner(repo: &Path, args: AskArgs) -> anyhow::Result<()> {
         }
     };
 
-    finish(&args, text_out, json_out)
+    if view.is_none() && !copyable {
+        view = Some(views::painted(&text_out));
+    }
+    finish(&args, text_out, json_out, view)
 }
 
 /// `T` followed by digits, the IDs that `plan_tasks` generates.
@@ -203,9 +221,18 @@ fn looks_like_task_id(q: &str) -> bool {
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
-fn finish(args: &AskArgs, text_out: String, json_out: String) -> anyhow::Result<()> {
+/// Print the answer. `view` is how it looks in a terminal with colors, if it has such a form.
+fn finish(
+    args: &AskArgs,
+    text_out: String,
+    json_out: String,
+    view: Option<Vec<Line<'static>>>,
+) -> anyhow::Result<()> {
     let output = if args.json { json_out } else { text_out };
-    println!("{output}");
+    match view.filter(|_| !args.json && ui::output_is_rich()) {
+        Some(lines) => ui::show_report(Look::from_env(), &lines),
+        None => println!("{output}"),
+    }
 
     if args.copy {
         match clipboard::copy(&output) {

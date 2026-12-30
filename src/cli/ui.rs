@@ -5,6 +5,7 @@
 //! [`input_is_rich`] first and fall back to plain lines.
 
 use std::io::{self, IsTerminal, Write};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread::JoinHandle;
@@ -18,6 +19,7 @@ use crossterm::{cursor, execute, terminal};
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 
+use crate::store::paths::gary_home_dir;
 use crate::tui::theme::{ColorMode, TuiConfig};
 
 /// Width of the name column in [`fact`] lines.
@@ -63,6 +65,9 @@ pub fn accent() -> Style {
 pub fn good() -> Style {
     Style::default().fg(Color::Green)
 }
+pub fn bad() -> Style {
+    Style::default().fg(Color::Red)
+}
 pub fn warn() -> Style {
     Style::default().fg(Color::Yellow)
 }
@@ -85,7 +90,7 @@ impl Look {
         }
     }
 
-    fn pick(self, unicode: &'static str, ascii: &'static str) -> &'static str {
+    pub fn pick(self, unicode: &'static str, ascii: &'static str) -> &'static str {
         if self.ascii { ascii } else { unicode }
     }
 
@@ -175,7 +180,7 @@ fn wrap(text: &str, max: usize) -> Vec<String> {
 }
 
 /// `text` wrapped to `max` columns, with `first` before the first line and `rest` before others.
-fn wrapped(
+pub fn wrapped(
     first: Vec<Span<'static>>,
     rest: Vec<Span<'static>>,
     text: &str,
@@ -282,17 +287,78 @@ fn fact_line(mark: Span<'static>, label: &str, value: Vec<Span<'static>>) -> Lin
     Line::from(spans)
 }
 
-/// "✓ Label   value", with values lined up below each other.
+pub fn done_mark(look: Look) -> Span<'static> {
+    Span::styled(look.done(), good())
+}
+
+/// "✓ Label   value" with a long value wrapping below itself.
+pub fn fact_lines(
+    mark: Span<'static>,
+    label: &str,
+    value: &str,
+    style: Style,
+    max: usize,
+) -> Vec<Line<'static>> {
+    let first = fact_line(mark, label, Vec::new()).spans;
+    wrapped(first, vec![" ".repeat(4 + LABEL_WIDTH).into()], &clean(value), style, max)
+}
+
+/// Print "✓ Label   value", with values lined up below each other.
 pub fn fact(look: Look, label: &str, value: Vec<Span<'static>>) {
-    say(look, fact_line(Span::styled(look.done(), good()), label, value));
+    match value.as_slice() {
+        [only] => {
+            show(look, &fact_lines(done_mark(look), label, &only.content, only.style, columns()));
+        }
+        _ => say(look, fact_line(done_mark(look), label, value)),
+    }
+}
+
+/// Print lines that are already laid out.
+pub fn show(look: Look, lines: &[Line<'static>]) {
+    for line in lines {
+        println!("{}", to_ansi(line, look.color));
+    }
+}
+
+/// Print a report with an empty line around it.
+pub fn show_report(look: Look, lines: &[Line<'static>]) {
+    println!();
+    show(look, lines);
+    println!();
+}
+
+/// A path for display, with the home folder as `~`.
+pub fn path(path: &Path) -> String {
+    tilde(&path.display().to_string())
+}
+
+/// Shorten the home folder to `~` wherever a path in `text` starts with it.
+pub fn tilde(text: &str) -> String {
+    let home = gary_home_dir().map(|h| h.display().to_string()).unwrap_or_default();
+    if home.len() < 2 || cfg!(windows) {
+        return text.to_string();
+    }
+    text.replace(&format!("{home}/"), "~/")
+}
+
+/// Print `error: ...` to stderr, the first word in red on a terminal.
+pub fn error(error: &anyhow::Error) {
+    if io::stderr().is_terminal() && terminal_is_capable() {
+        let label = Line::from(Span::styled("error:", bad().bold()));
+        eprintln!("{} {error:#}", to_ansi(&label, Look::from_env().color));
+    } else {
+        eprintln!("error: {error:#}");
+    }
 }
 
 /// A line that needs attention, wrapped rather than cut.
 pub fn attention(look: Look, text: &str) {
+    show(look, &attention_lines(text, columns()));
+}
+
+pub fn attention_lines(text: &str, max: usize) -> Vec<Line<'static>> {
     let first = vec!["  ".into(), Span::styled("! ", warn().bold())];
-    for line in wrapped(first, vec!["    ".into()], &clean(text), warn(), columns()) {
-        say(look, line);
-    }
+    wrapped(first, vec!["    ".into()], &clean(text), warn(), max)
 }
 
 pub fn heading(look: Look, title: &'static str, hint: &'static str) {
@@ -311,12 +377,15 @@ pub fn heading(look: Look, title: &'static str, hint: &'static str) {
 
 /// A bar showing how files divide over programming languages, with its legend.
 pub fn language_bar(look: Look, languages: &[(String, usize)]) {
-    for line in language_lines(look, languages, columns()) {
-        say(look, line);
-    }
+    show(look, &language_lines(look, languages, 4 + LABEL_WIDTH, columns()));
 }
 
-fn language_lines(look: Look, languages: &[(String, usize)], max: usize) -> Vec<Line<'static>> {
+pub fn language_lines(
+    look: Look,
+    languages: &[(String, usize)],
+    indent: usize,
+    max: usize,
+) -> Vec<Line<'static>> {
     const COLORS: [Color; 5] =
         [Color::Cyan, Color::Magenta, Color::Yellow, Color::Green, Color::Blue];
     let total: usize = languages.iter().map(|(_, n)| n).sum();
@@ -330,7 +399,7 @@ fn language_lines(look: Look, languages: &[(String, usize)], max: usize) -> Vec<
         parts[COLORS.len() - 1] = ("Other".to_string(), total - shown);
     }
 
-    let indent = " ".repeat(4 + LABEL_WIDTH);
+    let indent = " ".repeat(indent);
     let room = max.saturating_sub(indent.len());
     let mut lines = Vec::new();
     // Without color the pieces of the bar cannot be told apart.
@@ -408,7 +477,17 @@ pub struct Working {
 
 impl Working {
     /// Shows `label` and how many files `count` has reached.
-    pub fn start(look: Look, label: &'static str, count: Arc<AtomicUsize>) -> Self {
+    pub fn counting_files(look: Look, label: &'static str, count: Arc<AtomicUsize>) -> Self {
+        Self::start(look, label, move || {
+            format!("{} files", number(count.load(Ordering::Relaxed)))
+        })
+    }
+
+    pub fn start(
+        look: Look,
+        label: &'static str,
+        detail: impl Fn() -> String + Send + 'static,
+    ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = stop.clone();
         let thread = std::thread::spawn(move || {
@@ -421,11 +500,10 @@ impl Working {
                     (true, true) => ASCII[tick % ASCII.len()],
                     (true, false) => FRAMES[tick % FRAMES.len()],
                 };
-                let files = format!("{} files", number(count.load(Ordering::Relaxed)));
                 let line = fact_line(
                     Span::styled(frame, accent().bold()),
                     label,
-                    vec![Span::styled(files, dim())],
+                    vec![Span::styled(detail(), dim())],
                 );
                 let text = to_ansi(&fit(line, columns(), look), look.color);
                 let mut out = io::stdout().lock();
@@ -433,7 +511,7 @@ impl Working {
                 let _ = out.flush();
                 drop(out);
                 tick += 1;
-                std::thread::park_timeout(Duration::from_millis(80));
+                std::thread::park_timeout(Duration::from_millis(100));
             }
             print!("\r\x1b[K");
             let _ = io::stdout().flush();
@@ -859,7 +937,7 @@ impl Asker {
                 _ => Step::Stay,
             };
             if step == Step::Finish {
-                let mark = Span::styled(self.look.done(), good());
+                let mark = done_mark(self.look);
                 let line = fact_line(mark, question.label, vec![Span::raw(prompt.answer())]);
                 let lines = self.replace(&shown, &[fit(line, columns(), self.look)])?;
                 self.answered.push(lines);
@@ -1036,7 +1114,7 @@ mod tests {
                     assert!(line.width() <= max, "{} > {max}: {line}", line.width());
                 }
                 if max >= 50 {
-                    for line in language_lines(look, &languages, max) {
+                    for line in language_lines(look, &languages, 20, max) {
                         assert!(line.to_string().trim_end().chars().count() <= max, "{line}");
                     }
                 }
@@ -1047,19 +1125,19 @@ mod tests {
     #[test]
     fn language_bar_adds_up() {
         let one = [("Rust".to_string(), 7)];
-        let lines = texts(&language_lines(LOOK, &one, 79));
+        let lines = texts(&language_lines(LOOK, &one, 20, 79));
         assert_eq!(lines[0].matches('━').count(), 44);
         assert!(lines[1].contains("● Rust 100%"));
-        assert!(language_lines(LOOK, &[], 79).is_empty());
+        assert!(language_lines(LOOK, &[], 20, 79).is_empty());
 
         let many: Vec<(String, usize)> =
             [500, 3, 2, 2, 1, 1, 1].iter().enumerate().map(|(i, n)| (format!("L{i}"), *n)).collect();
-        let lines = texts(&language_lines(LOOK, &many, 79));
+        let lines = texts(&language_lines(LOOK, &many, 20, 79));
         assert_eq!(lines[0].matches('━').count(), 44);
         let legend = lines[1..].join("");
         assert!(legend.contains("Other <1%") && !legend.contains("L4"), "{legend}");
         // Without color there is no bar, only the legend.
-        assert_eq!(language_lines(Look { color: false, ..LOOK }, &one, 79).len(), 1);
+        assert_eq!(language_lines(Look { color: false, ..LOOK }, &one, 20, 79).len(), 1);
     }
 
     #[test]

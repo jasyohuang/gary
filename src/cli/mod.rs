@@ -15,12 +15,14 @@ pub mod tui;
 pub mod ui;
 pub mod unlock;
 pub mod update;
+pub mod views;
 pub mod watch;
 pub mod wizard;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use clap::builder::styling::{AnsiColor, Styles};
 use clap::{CommandFactory, Parser, Subcommand};
 
 use crate::logging::{self, LogMode};
@@ -31,6 +33,19 @@ pub const SNAIL_BANNER: &str = r#"    .----.   @   @
    | | '\ \ \_/ )   G.A.R.Y. - Get Agents Ready for You
  ,-\ `-.' /.'  /    ("Gary the Helper")
 '---`----'----'"#;
+
+/// [`SNAIL_BANNER`] with colors, which clap removes when the output cannot show them.
+const COLOR_BANNER: &str = "\x1b[32m    .----.   @   @
+   / .-\"-.`.  \\v/
+   | | '\\ \\ \\_/ )\x1b[0m   \x1b[1;36mG.A.R.Y.\x1b[0m - Get Agents Ready for You\x1b[32m
+ ,-\\ `-.' /.'  /\x1b[0m    (\"Gary the Helper\")\x1b[32m
+'---`----'----'\x1b[0m";
+
+const HELP_STYLES: Styles = Styles::styled()
+    .header(AnsiColor::Cyan.on_default().bold())
+    .usage(AnsiColor::Cyan.on_default().bold())
+    .literal(AnsiColor::Green.on_default().bold())
+    .placeholder(AnsiColor::Yellow.on_default());
 
 pub const ENV_HELP: &str = "\
 Environment overrides (primarily for testing and custom installations):
@@ -45,7 +60,8 @@ Environment overrides (primarily for testing and custom installations):
     name = "gary",
     version,
     about = "G.A.R.Y. (Get Agents Ready for You) - passive agent cockpit, CodeGraph, and MCP coordinator",
-    before_help = SNAIL_BANNER,
+    before_help = COLOR_BANNER,
+    styles = HELP_STYLES,
     after_long_help = ENV_HELP
 )]
 pub struct Cli {
@@ -148,7 +164,7 @@ pub fn run() -> ExitCode {
         Command::Init(a) => match init::run(&cli.repo, a) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
-                eprintln!("error: {e:#}");
+                ui::error(&e);
                 ExitCode::from(1)
             }
         },

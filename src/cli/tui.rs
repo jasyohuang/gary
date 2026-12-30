@@ -35,7 +35,7 @@ pub fn run(repo: &Path, args: TuiArgs) -> ExitCode {
     match crate::tui::run_tui_with_config(repo, cfg) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("error: {e:#}");
+            crate::cli::ui::error(&e);
             ExitCode::from(1)
         }
     }

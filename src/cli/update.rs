@@ -4,6 +4,7 @@ use anyhow::Context;
 use clap::Args;
 use serde::Serialize;
 
+use crate::cli::ui::{self, Look};
 use crate::core::update::{
     UpdateConfig, UpdateOptions, check_for_update, perform_cli_update,
 };
@@ -57,7 +58,7 @@ pub fn run(args: UpdateArgs) -> ExitCode {
     match run_inner(args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("error: {e:#}");
+            crate::cli::ui::error(&e);
             ExitCode::from(1)
         }
     }
@@ -77,10 +78,40 @@ fn run_inner(args: UpdateArgs) -> anyhow::Result<()> {
         }
     }
 
+    let look = (!args.json && ui::output_is_rich()).then(Look::from_env);
+    let working = |label| {
+        look.map(|look| ui::Working::start(look, label, || "from GitHub Releases".to_string()))
+    };
+
     if args.check {
-        let check = rt.block_on(check_for_update(&config, args.version.as_deref()))?;
+        let check = {
+            let _working = working("Checking");
+            rt.block_on(check_for_update(&config, args.version.as_deref()))?
+        };
         if args.json {
             println!("{}", serde_json::to_string_pretty(&check)?);
+            return Ok(());
+        }
+        if let Some(look) = look {
+            println!();
+            ui::fact(look, "Installed", vec![format!("v{}", check.current_version).into()]);
+            let latest = format!("v{} ({})", check.latest_version, check.latest_tag);
+            ui::fact(look, "Latest release", vec![latest.into()]);
+            ui::fact(look, "Release page", vec![check.release_url.into()]);
+            for (label, asset) in
+                [("CLI file", check.cli_asset_name), ("Desktop file", check.desktop_asset_name)]
+            {
+                if let Some(asset) = asset {
+                    ui::fact(look, label, vec![asset.into()]);
+                }
+            }
+            println!();
+            if check.update_available {
+                ui::steps(look, "Update available", &[("gary update", "Installs the new version.")]);
+            } else {
+                ui::fact(look, "Up to date", vec!["you have the newest version".into()]);
+            }
+            println!();
             return Ok(());
         }
         println!("Current version : v{}", check.current_version);
@@ -113,7 +144,10 @@ fn run_inner(args: UpdateArgs) -> anyhow::Result<()> {
         target_path: None,
     };
 
-    let outcome = rt.block_on(perform_cli_update(&config, &opts))?;
+    let outcome = {
+        let _working = working("Updating");
+        rt.block_on(perform_cli_update(&config, &opts))?
+    };
     if outcome.already_up_to_date {
         if args.json {
             let payload = UpdateApplyJson {
@@ -129,6 +163,12 @@ fn run_inner(args: UpdateArgs) -> anyhow::Result<()> {
                 release_url: outcome.release_url,
             };
             println!("{}", serde_json::to_string_pretty(&payload)?);
+        } else if let Some(look) = look {
+            let text = format!(
+                "you have v{}, the latest is v{}",
+                outcome.previous_version, outcome.new_version
+            );
+            ui::fact(look, "Up to date", vec![text.into()]);
         } else {
             println!(
                 "gary v{} is already up to date (latest: v{}).",
@@ -141,6 +181,9 @@ fn run_inner(args: UpdateArgs) -> anyhow::Result<()> {
     let mut skills_refreshed = false;
     let mut setup_warning: Option<String> = None;
     if !args.no_setup {
+        let _working = look.map(|look| {
+            ui::Working::start(look, "Updating skills", || "for your AI tools".to_string())
+        });
         match Command::new(&outcome.installed_path).arg("setup").output() {
             Ok(out) if out.status.success() => {
                 skills_refreshed = true;
@@ -173,6 +216,30 @@ fn run_inner(args: UpdateArgs) -> anyhow::Result<()> {
             release_url: outcome.release_url,
         };
         println!("{}", serde_json::to_string_pretty(&payload)?);
+        return Ok(());
+    }
+
+    if let Some(look) = look {
+        println!();
+        let versions = format!("v{} to v{}", outcome.previous_version, outcome.new_version);
+        ui::fact(look, "Updated", vec![versions.into()]);
+        ui::fact(look, "Installed at", vec![ui::path(&outcome.installed_path).into()]);
+        if outcome.sha256_verified {
+            ui::fact(look, "Checksum", vec!["SHA-256 verified".into()]);
+        } else {
+            ui::attention(look, "The checksum was not verified (--skip-verify).");
+        }
+        if args.no_setup {
+            ui::attention(look, "Skills were not updated (--no-setup). Run `gary setup` to do it.");
+        } else if skills_refreshed {
+            ui::fact(look, "Skills", vec!["updated for your AI tools".into()]);
+        } else if let Some(warning) = setup_warning {
+            ui::attention(look, &format!("Skills were not updated: {warning}"));
+        }
+        ui::fact(look, "Release page", vec![outcome.release_url.into()]);
+        println!();
+        ui::attention(look, "Restart your AI tools so they use the new version.");
+        println!();
         return Ok(());
     }
 

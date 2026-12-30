@@ -3,6 +3,8 @@ use std::process::ExitCode;
 
 use clap::Args;
 
+use crate::cli::ui::{self, Look};
+use crate::cli::views;
 use crate::core::plan;
 use crate::store::Store;
 use crate::util::clipboard;
@@ -34,7 +36,7 @@ pub fn run(repo: &Path, args: PlanArgs) -> ExitCode {
     match run_inner(repo, args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("error: {e:#}");
+            crate::cli::ui::error(&e);
             ExitCode::from(1)
         }
     }
@@ -45,13 +47,20 @@ fn run_inner(repo: &Path, args: PlanArgs) -> anyhow::Result<()> {
     let full = plan::build_development_plan_for(&store, args.plan.as_deref())?;
 
     let output = if args.json {
-        let filtered = plan::filter_plan(full, args.wave, args.status.as_deref());
+        let filtered = plan::filter_plan(full.clone(), args.wave, args.status.as_deref());
         serde_json::to_string_pretty(&filtered)?
     } else {
         plan::format_development_plan_text(&full, args.wave, args.status.as_deref())
     };
 
-    println!("{output}");
+    if !args.json && ui::output_is_rich() {
+        let look = Look::from_env();
+        let lines =
+            views::plan(look, &full, args.wave, args.status.as_deref(), ui::columns());
+        ui::show_report(look, &lines);
+    } else {
+        println!("{output}");
+    }
 
     if args.copy {
         match clipboard::copy(&output) {

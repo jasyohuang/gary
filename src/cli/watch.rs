@@ -7,6 +7,8 @@ use anyhow::bail;
 use clap::Args;
 use serde::Serialize;
 
+use crate::cli::ui::{self, Look};
+use crate::cli::views;
 use crate::core::brief;
 use crate::core::liveness;
 use crate::store::Store;
@@ -53,7 +55,7 @@ pub fn run(repo: &Path, args: WatchArgs) -> ExitCode {
         Ok(Some(code)) => code,
         Ok(None) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("error: {e:#}");
+            crate::cli::ui::error(&e);
             ExitCode::from(1)
         }
     }
@@ -92,6 +94,13 @@ fn run_inner(repo: &Path, args: WatchArgs) -> anyhow::Result<Option<ExitCode>> {
     let interval = Duration::from_millis(args.interval_ms.max(100));
     let start = Instant::now();
     let mut last_sweep = Instant::now();
+
+    let look = (!args.json && ui::output_is_rich()).then(Look::from_env);
+    let mut working = look.map(|look| {
+        let events: Vec<&str> = watched.iter().map(String::as_str).collect();
+        let text = format!("{} (Ctrl-C to stop)", events.join(", "));
+        ui::Working::start(look, "Waiting for", move || text.clone())
+    });
 
     loop {
         if last_sweep.elapsed() >= Duration::from_secs(2) {
@@ -193,6 +202,12 @@ fn run_inner(repo: &Path, args: WatchArgs) -> anyhow::Result<Option<ExitCode>> {
                     recent_failures,
                 };
                 println!("{}", serde_json::to_string_pretty(&report)?);
+            } else if let Some(look) = look {
+                working.take();
+                let max = ui::columns();
+                for ev in &triggered {
+                    ui::show(look, &views::event(look, &ev.kind, &ev.task_id, &ev.title, &ev.detail, max));
+                }
             } else {
                 for ev in &triggered {
                     println!(
@@ -210,6 +225,7 @@ fn run_inner(repo: &Path, args: WatchArgs) -> anyhow::Result<Option<ExitCode>> {
         if let Some(secs) = args.timeout
             && start.elapsed() >= Duration::from_secs(secs)
         {
+            working.take();
             if args.json {
                 let report = WatchReport {
                     events: Vec::new(),

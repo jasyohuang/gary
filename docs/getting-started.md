@@ -184,7 +184,7 @@ cd /path/to/your/repo
 gary init
 ```
 
-In a terminal, `gary init` shows its progress in color and asks its questions as menus: move with the arrow keys, check boxes with Space, continue with Enter, and go back with Esc. Pressing Enter all the way through keeps what is shown. To change the look, see [Color, symbols and plain output](cli-reference.md#gary-init).
+In a terminal, `gary init` shows its progress in color and asks its questions as menus: move with the arrow keys, check boxes with Space, continue with Enter, and go back with Esc. Pressing Enter all the way through keeps what is shown. To change the look, see [Color, symbols and plain output](cli-reference.md#color-symbols-and-plain-output).
 
 ### Storage Mode: Global vs. Local
 

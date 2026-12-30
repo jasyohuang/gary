@@ -5,6 +5,7 @@ use std::process::{Command, ExitCode, Stdio};
 use anyhow::Context;
 use clap::Args;
 
+use crate::cli::ui::{self, Look};
 use crate::core::map::{self, MAP_PATH};
 use crate::graph::ensure_fresh;
 use crate::store::Store;
@@ -37,7 +38,7 @@ pub fn run(repo: &Path, args: MapArgs) -> ExitCode {
     match run_inner(repo, args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("error: {e:#}");
+            crate::cli::ui::error(&e);
             ExitCode::from(1)
         }
     }
@@ -70,6 +71,36 @@ fn run_inner(repo: &Path, args: MapArgs) -> anyhow::Result<()> {
     std::fs::write(&out, map::render_html(&map)?)
         .with_context(|| format!("failed to save {}", out.display()))?;
 
+    let open = !args.no_open && std::io::stdout().is_terminal();
+    if ui::output_is_rich() {
+        let look = Look::from_env();
+        println!();
+        let counts = format!(
+            "{} parts, {} features, {} design choices",
+            map.parts.len(),
+            map.features.len(),
+            map.decisions.len()
+        );
+        ui::fact(look, "Grand map", vec![ui::clean(&map.project_name).into()]);
+        ui::fact(look, "Shows", vec![counts.into()]);
+        ui::fact(look, "Saved to", vec![ui::path(&out).into()]);
+        for note in &map.notes {
+            ui::attention(look, note);
+        }
+        if !map.written {
+            println!();
+            ui::steps(look, "This is a rough draft made from the code", &[
+                ("gary map --prompt --copy", "Copies a prompt that asks for a map in plain words."),
+                ("Paste it into your AI tool", "It writes docs/GRAND_MAP.md, then run `gary map` again."),
+            ]);
+        }
+        println!();
+        if open && open_in_browser(&out).is_err() {
+            ui::attention(look, "Could not open a browser. Open the saved file yourself.");
+        }
+        return Ok(());
+    }
+
     println!(
         "Grand map of {}: {} parts, {} features, {} design choices",
         map.project_name,
@@ -92,7 +123,7 @@ fn run_inner(repo: &Path, args: MapArgs) -> anyhow::Result<()> {
     }
 
     // Agents and scripts run this too, and they have no use for a browser window.
-    if !args.no_open && std::io::stdout().is_terminal() && open_in_browser(&out).is_err() {
+    if open && open_in_browser(&out).is_err() {
         println!("\nCould not open a browser. Open the saved file yourself.");
     }
     Ok(())
