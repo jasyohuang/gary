@@ -530,8 +530,10 @@ impl AppState {
                     .map(PathBuf::from)
                     .unwrap_or_else(|| self.store.paths.worktrees_dir.join(&t.task_id));
                 let branch = t.branch_name.as_deref().unwrap_or("HEAD");
-                let changed =
-                    worktree::changed_files(&wt, &self.store.paths.root, branch).unwrap_or_default();
+                let recorded = self.store.get_meta(&worktree::base_branch_key(&t.task_id))?;
+                let root = &self.store.paths.root;
+                let changed = worktree::changed_files(&wt, root, branch, recorded.as_deref())
+                    .unwrap_or_default();
                 dirty_by_task.insert(t.task_id.clone(), changed);
             }
         }
@@ -890,9 +892,12 @@ impl AppState {
             .get(&task_id)
             .is_none_or(|c| c.sha != sha);
         if needs_refresh {
-            let text = worktree::diff_text(&wt_path, &self.store.paths.root, &branch)
+            let recorded =
+                self.store.get_meta(&worktree::base_branch_key(&task_id)).unwrap_or_default();
+            let recorded = recorded.as_deref();
+            let text = worktree::diff_text(&wt_path, &self.store.paths.root, &branch, recorded)
                 .or_else(|_| {
-                    let base = worktree::merge_base(&self.store.paths.root, &branch)?;
+                    let base = worktree::merge_base(&self.store.paths.root, &branch, recorded)?;
                     git::git_stdout_exact(&self.store.paths.root, &["diff", &format!("{base}..{branch}")])
                 })
                 .unwrap_or_default();

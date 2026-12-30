@@ -9,6 +9,8 @@ After updating, run `gary setup` once so your AI assistants get the updated skil
 ### Fixed
 - **Unlock now unlocks.** In Files, in the Desktop App and `gary tui`, unlocking a file that the mastermind had locked, or that was locked through its folder, added a second lock and still said "Unlocked". It now shows every lock that applies and releases them once you confirm. Your own lock on exactly that file still goes with one click.
 - **Workers can resolve merge conflicts.** They were asked to, but their rules forbade it. A worker may now merge the branch its task started from, and only that one. The lock check allows approved changes to locked files in that merge when they are taken over unchanged.
+- **Reviews show exactly the task's own changes,** whatever branch you have checked out. Before, with another branch checked out, a review could list other people's commits or come up empty. Gary now compares with the branch the task started from. For older tasks where it does not know that branch, it still uses the one you have checked out.
+- **Gary says where work really merges.** The docs and the setup wizard said "into main"; it is the branch the task started from.
 
 ### Changed
 - **Work is tested together, not only apart.** Workers bring in the latest merged work and rerun the tests before submitting, and the mastermind tests the combined result after merging. `claim_task` returns the branch to bring in as `base_branch`.

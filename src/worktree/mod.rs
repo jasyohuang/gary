@@ -124,8 +124,17 @@ fn list_registered_worktrees(root: &Path) -> anyhow::Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
-/// Compute the merge-base commit between the main repo's `HEAD` and `branch`.
-pub fn merge_base(root: &Path, branch: &str) -> anyhow::Result<String> {
+/// Compute the commit that a task's changes are compared with: the merge-base of `branch` and
+/// the `recorded` base branch. Without a record, or if that branch no longer exists, the
+/// `HEAD` of the main checkout takes its place.
+pub fn merge_base(root: &Path, branch: &str, recorded: Option<&str>) -> anyhow::Result<String> {
+    if let Some(name) = recorded
+        // The full ref, because a tag can have the same name as the branch.
+        && let Ok(mb) = git(root, &["merge-base", &format!("refs/heads/{name}"), branch])
+        && !mb.trim().is_empty()
+    {
+        return Ok(mb.trim().to_string());
+    }
     if let Ok(mb) = git(root, &["merge-base", "HEAD", branch])
         && !mb.trim().is_empty()
     {
@@ -188,14 +197,19 @@ pub fn staged_own_files(wt: &Path, conn: &Connection, task_id: &str) -> anyhow::
 }
 
 /// Return the deduplicated, sorted list of changed files in `wt` (committed on the
-/// branch since merge-base, staged/unstaged, and untracked). Names are exact, and a rename
+/// branch since [`merge_base`], staged/unstaged, and untracked). Names are exact, and a rename
 /// is listed as both its old and new path.
-pub fn changed_files(wt: &Path, root: &Path, branch: &str) -> anyhow::Result<Vec<String>> {
+pub fn changed_files(
+    wt: &Path,
+    root: &Path,
+    branch: &str,
+    recorded: Option<&str>,
+) -> anyhow::Result<Vec<String>> {
     if !wt.exists() {
         return Ok(Vec::new());
     }
     let mut files = BTreeSet::new();
-    let base = merge_base(root, branch)?;
+    let base = merge_base(root, branch, recorded)?;
 
     let range = format!("{base}..HEAD");
     if let Ok(committed) = git_records_z(wt, &["diff", "--name-only", "--no-renames", "-z", &range]) {
@@ -219,21 +233,31 @@ pub fn changed_files(wt: &Path, root: &Path, branch: &str) -> anyhow::Result<Vec
     Ok(files.into_iter().collect())
 }
 
-/// Extract full diff text of `wt` against its merge-base with `HEAD`.
-pub fn diff_text(wt: &Path, root: &Path, branch: &str) -> anyhow::Result<String> {
+/// Extract full diff text of `wt` against its [`merge_base`].
+pub fn diff_text(
+    wt: &Path,
+    root: &Path,
+    branch: &str,
+    recorded: Option<&str>,
+) -> anyhow::Result<String> {
     if !wt.exists() {
         return Ok(String::new());
     }
-    let base = merge_base(root, branch)?;
+    let base = merge_base(root, branch, recorded)?;
     git_stdout_exact(wt, &["diff", &base])
 }
 
-/// Extract `git diff --stat` of `wt` against its merge-base with `HEAD`.
-pub fn diff_stat(wt: &Path, root: &Path, branch: &str) -> anyhow::Result<String> {
+/// Extract `git diff --stat` of `wt` against its [`merge_base`].
+pub fn diff_stat(
+    wt: &Path,
+    root: &Path,
+    branch: &str,
+    recorded: Option<&str>,
+) -> anyhow::Result<String> {
     if !wt.exists() {
         return Ok(String::new());
     }
-    let base = merge_base(root, branch)?;
+    let base = merge_base(root, branch, recorded)?;
     git(wt, &["diff", "--stat", &base])
 }
 

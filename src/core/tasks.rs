@@ -956,7 +956,7 @@ pub fn log_checkpoint(
         bail!("task '{task_id}' is not assigned to session '{session_id}'");
     }
 
-    let diff_summary = best_effort_diff_stat(&store.paths.root, &task);
+    let diff_summary = best_effort_diff_stat(store, &task);
     let sess = sessions::get_session(&store.conn, session_id)?;
     let model = sess.and_then(|s| s.model);
     let now = now_ms();
@@ -1036,8 +1036,9 @@ pub fn submit(
     // in the wrong folder, so catch it before someone reviews an empty diff.
     let has_notes = notes.is_some_and(|n| !n.trim().is_empty());
     let branch = task.branch_name.as_deref().unwrap_or("HEAD");
+    let recorded = store.get_meta(&worktree::base_branch_key(task_id))?;
     if !has_notes
-        && worktree::changed_files(&wt_path, &store.paths.root, branch)
+        && worktree::changed_files(&wt_path, &store.paths.root, branch, recorded.as_deref())
             .is_ok_and(|files| files.is_empty())
     {
         bail!(
@@ -1046,7 +1047,7 @@ pub fn submit(
         );
     }
 
-    let diff_summary = best_effort_diff_stat(&store.paths.root, &task);
+    let diff_summary = best_effort_diff_stat(store, &task);
     let sess = sessions::get_session(&store.conn, session_id)?;
     let model = sess.and_then(|s| s.model);
     let summary = notes.unwrap_or("submitted for review");
@@ -1170,7 +1171,7 @@ pub fn reject(
         bail!("task '{task_id}' is '{}', expected 'review'", task.status);
     }
 
-    let diff_summary = best_effort_diff_stat(&store.paths.root, &task);
+    let diff_summary = best_effort_diff_stat(store, &task);
     let model = actor_session_id
         .and_then(|sid| sessions::get_session(&store.conn, sid).ok().flatten())
         .and_then(|s| s.model);
@@ -1288,8 +1289,11 @@ pub fn rethink(
         .clone()
         .unwrap_or_else(|| format!("gary/{}", task.task_id));
 
-    let raw_diff = worktree::diff_text(&wt_path, &store.paths.root, &branch).unwrap_or_default();
-    let diff_stat_str = worktree::diff_stat(&wt_path, &store.paths.root, &branch).ok();
+    let recorded = store.get_meta(&worktree::base_branch_key(&task.task_id))?;
+    let recorded = recorded.as_deref();
+    let raw_diff =
+        worktree::diff_text(&wt_path, &store.paths.root, &branch, recorded).unwrap_or_default();
+    let diff_stat_str = worktree::diff_stat(&wt_path, &store.paths.root, &branch, recorded).ok();
     let diff_summary = diff_stat_str.filter(|s| !s.trim().is_empty());
 
     let rejected_approach = {
@@ -1495,7 +1499,10 @@ pub fn sync_state_with_checkpoint(
             .branch_name
             .as_deref()
             .unwrap_or("HEAD");
-        let mut files = worktree::changed_files(&wt, &store.paths.root, branch).unwrap_or_default();
+        let recorded = store.get_meta(&worktree::base_branch_key(&t.task_id))?;
+        let mut files =
+            worktree::changed_files(&wt, &store.paths.root, branch, recorded.as_deref())
+                .unwrap_or_default();
         if files.len() > 30 {
             files.truncate(30);
         }
@@ -1590,10 +1597,11 @@ pub fn sync_state_with_checkpoint(
     })
 }
 
-fn best_effort_diff_stat(root: &std::path::Path, task: &TaskRecord) -> Option<String> {
+fn best_effort_diff_stat(store: &Store, task: &TaskRecord) -> Option<String> {
     let wt = task.worktree_path.as_deref()?;
     let branch = task.branch_name.as_deref()?;
-    worktree::diff_stat(std::path::Path::new(wt), root, branch)
+    let recorded = store.get_meta(&worktree::base_branch_key(&task.task_id)).ok()?;
+    worktree::diff_stat(std::path::Path::new(wt), &store.paths.root, branch, recorded.as_deref())
         .ok()
         .filter(|s| !s.trim().is_empty())
 }

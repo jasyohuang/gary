@@ -334,7 +334,9 @@ pub fn build_snapshot_from_store(store: &Store) -> anyhow::Result<DesktopSnapsho
                 .map(PathBuf::from)
                 .unwrap_or_else(|| store.paths.worktrees_dir.join(&t.task_id));
             let branch = t.branch_name.as_deref().unwrap_or("HEAD");
-            let changed: Vec<String> = worktree::changed_files(&wt, &store.paths.root, branch)
+            let recorded = store.get_meta(&worktree::base_branch_key(&t.task_id))?;
+            let root = &store.paths.root;
+            let changed: Vec<String> = worktree::changed_files(&wt, root, branch, recorded.as_deref())
                 .unwrap_or_default()
                 .into_iter()
                 .map(|p| p.replace('\\', "/"))
@@ -782,7 +784,9 @@ pub fn fast_repo_fingerprint(repo_path: &Path) -> anyhow::Result<String> {
                     .map(PathBuf::from)
                     .unwrap_or_else(|| store.paths.worktrees_dir.join(&t.task_id));
                 let branch = t.branch_name.as_deref().unwrap_or("HEAD");
-                let changed = worktree::changed_files(&wt, &store.paths.root, branch)
+                let recorded = store.get_meta(&worktree::base_branch_key(&t.task_id))?;
+                let root = &store.paths.root;
+                let changed = worktree::changed_files(&wt, root, branch, recorded.as_deref())
                     .unwrap_or_default();
                 let activity = liveness::recent_worktree_activity_ms(&wt).unwrap_or(0);
                 sig.push_str(&format!(

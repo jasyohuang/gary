@@ -95,6 +95,7 @@ fn write(dir: &Path, file: &str, content: &str) {
 struct Fixture {
     root: PathBuf,
     wt: PathBuf,
+    base: Option<String>,
     _repo: TempDir,
     _env: IsolatedEnv,
 }
@@ -159,6 +160,7 @@ impl Fixture {
         Self {
             root: store.paths.root.clone(),
             wt: PathBuf::from(claimed.worktree_path),
+            base: claimed.base_branch,
             _repo: repo,
             _env: env,
         }
@@ -189,7 +191,7 @@ impl Fixture {
     }
 
     fn changed(&self) -> Vec<String> {
-        worktree::changed_files(&self.wt, &self.root, "gary/T001").unwrap()
+        worktree::changed_files(&self.wt, &self.root, "gary/T001", self.base.as_deref()).unwrap()
     }
 }
 

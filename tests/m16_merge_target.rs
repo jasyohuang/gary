@@ -460,3 +460,102 @@ fn merge_prompt_fits_the_smallest_supported_terminal() {
     let fx = Fixture::in_review(&["release/1.4"]);
     assert_prompt(&merge_prompt(fx, ui::MIN_WIDTH, ui::MIN_HEIGHT), "release/1.4");
 }
+
+/// Commit a file on `main` that `other` lacks, then claim T001 from `main`.
+fn claimed_after_a_commit_on_main() -> Fixture {
+    let mut fx = Fixture::planned(&["main"]);
+    std::fs::write(fx.root().join("src/main_only.rs"), "pub fn main_only() {}\n").unwrap();
+    git(fx.root(), &["add", "-A"]);
+    git(fx.root(), &["commit", "-m", "main work"]);
+    fx.claim();
+    fx
+}
+
+/// The diff that Review shows for the only task in review.
+fn review_diff(fx: Fixture) -> (String, Fixture) {
+    let Fixture { store, repo, _env } = fx;
+    let mut app = AppState::new_with_config(store, TuiConfig::default()).unwrap();
+    app.tab = Tab::Gate;
+    app.ensure_selected_gate_diff();
+    let lines = &app.diff_cache.get("T001").expect("diff of T001").lines;
+    let text = lines.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n");
+    (text, Fixture { store: app.store, repo, _env })
+}
+
+fn assert_only_own_file(diff: &str) {
+    assert!(diff.contains("src/feat.rs"), "the task's own file is missing: {diff:?}");
+    assert!(!diff.contains("main_only"), "lists a commit the task did not make: {diff}");
+}
+
+fn last_diff_summary(fx: &Fixture, outcome: &str) -> String {
+    let attempts = brief::list_attempts(&fx.store.conn, "T001").unwrap();
+    let attempt = attempts.iter().rfind(|a| a.outcome == outcome).expect(outcome);
+    attempt.diff_summary.clone().unwrap_or_default()
+}
+
+#[test]
+fn review_diff_leaves_out_commits_of_the_base_branch() {
+    let mut fx = claimed_after_a_commit_on_main();
+    fx.submit();
+    fx.checkout(&["other"]);
+    assert_only_own_file(&review_diff(fx).0);
+}
+
+#[test]
+fn saved_diff_summaries_leave_out_commits_of_the_base_branch() {
+    let mut fx = claimed_after_a_commit_on_main();
+    fx.checkout(&["other"]);
+    fx.submit();
+    assert_only_own_file(&last_diff_summary(&fx, "submitted"));
+    tasks::reject(&mut fx.store, None, "T001", "no").unwrap();
+    assert_only_own_file(&last_diff_summary(&fx, "rejected"));
+    tasks::rethink(&mut fx.store, Some("T001"), "again").unwrap();
+    assert_only_own_file(&last_diff_summary(&fx, "abandoned"));
+}
+
+#[test]
+fn commits_of_the_base_branch_do_not_count_as_work_in_progress() {
+    let mut fx = claimed_after_a_commit_on_main();
+    fx.checkout(&["other"]);
+    let state = tasks::sync_state(&mut fx.store, "mm").unwrap();
+    assert_eq!(state.dirty_modules["T001"], Vec::<String>::new());
+    let err = tasks::submit(&mut fx.store, "w1", "T001", None).unwrap_err().to_string();
+    assert!(err.contains("has no changes"), "err={err}");
+}
+
+#[test]
+fn review_diff_keeps_work_already_merged_into_the_checked_out_branch() {
+    let mut fx = claimed_after_a_commit_on_main();
+    fx.submit();
+    fx.checkout(&["other"]);
+    git(fx.root(), &["merge", "--no-ff", "--no-edit", "gary/T001"]);
+    assert_only_own_file(&review_diff(fx).0);
+}
+
+#[test]
+fn review_diff_without_a_usable_record_compares_with_the_checked_out_head() {
+    for branch_deleted in [false, true] {
+        let mut fx = claimed_after_a_commit_on_main();
+        fx.submit();
+        fx.checkout(&["other"]);
+        if branch_deleted {
+            git(fx.root(), &["branch", "-D", "main"]);
+            assert_eq!(fx.record().as_deref(), Some("main"));
+        } else {
+            fx.store.conn.execute("DELETE FROM meta WHERE key = ?1", [RECORD_KEY]).unwrap();
+        }
+        let (diff, _fx) = review_diff(fx);
+        assert!(diff.contains("src/feat.rs"), "branch_deleted={branch_deleted}: {diff:?}");
+        assert!(diff.contains("src/main_only.rs"), "branch_deleted={branch_deleted}: {diff}");
+    }
+}
+
+#[test]
+fn review_diff_is_not_misled_by_a_tag_named_like_the_base_branch() {
+    let mut fx = claimed_after_a_commit_on_main();
+    fx.submit();
+    fx.checkout(&["other"]);
+    // Points at the commit before the one the task started from.
+    git(fx.root(), &["tag", "main", "other"]);
+    assert_only_own_file(&review_diff(fx).0);
+}

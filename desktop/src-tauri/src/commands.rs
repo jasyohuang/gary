@@ -133,16 +133,19 @@ pub(crate) fn build_task_diff_from_store(
     let base_branch =
         tasks::merge_target(store, task_id).unwrap_or_else(|_| "HEAD".to_string());
 
-    let raw_diff = worktree::diff_text(&wt_path, &store.paths.root, &branch)
+    let recorded = store.get_meta(&worktree::base_branch_key(task_id))?;
+    let recorded = recorded.as_deref();
+
+    let raw_diff = worktree::diff_text(&wt_path, &store.paths.root, &branch, recorded)
         .or_else(|_| {
-            let base = worktree::merge_base(&store.paths.root, &branch)?;
+            let base = worktree::merge_base(&store.paths.root, &branch, recorded)?;
             git::git_stdout_exact(&store.paths.root, &["diff", &format!("{base}..{branch}")])
         })
         .unwrap_or_default();
 
-    let diff_summary = worktree::diff_stat(&wt_path, &store.paths.root, &branch)
+    let diff_summary = worktree::diff_stat(&wt_path, &store.paths.root, &branch, recorded)
         .or_else(|_| {
-            let base = worktree::merge_base(&store.paths.root, &branch)?;
+            let base = worktree::merge_base(&store.paths.root, &branch, recorded)?;
             git::git(
                 &store.paths.root,
                 &["diff", "--stat", &format!("{base}..{branch}")],
@@ -155,7 +158,7 @@ pub(crate) fn build_task_diff_from_store(
     let insertions: usize = files.iter().map(|f| f.additions).sum();
     let deletions: usize = files.iter().map(|f| f.deletions).sum();
 
-    let mut changed = worktree::changed_files(&wt_path, &store.paths.root, &branch)
+    let mut changed = worktree::changed_files(&wt_path, &store.paths.root, &branch, recorded)
         .unwrap_or_default()
         .into_iter()
         .map(|p| p.replace('\\', "/"))
@@ -1292,6 +1295,62 @@ rename to src/new_mod.rs
             assert_eq!(approved.status, "done");
             let main_lib = std::fs::read_to_string(repo.path().join("src/lib.rs")).unwrap();
             assert!(main_lib.contains("v2"));
+        });
+    }
+
+    #[test]
+    fn task_diff_leaves_out_commits_of_the_base_branch() {
+        with_isolated_data_dir(|_| {
+            let repo = init_temp_git_repo();
+            let root = repo.path();
+            let mut store = Store::init(root, StoreMode::Local).expect("init store");
+            let state = DesktopState::with_repo(Some(store.paths.root.clone()));
+            git::git(root, &["branch", "elsewhere"]).unwrap();
+            std::fs::write(root.join("src/base_only.rs"), "pub fn base_only() {}\n").unwrap();
+            git::git(root, &["add", "src/base_only.rs"]).unwrap();
+            git::git(root, &["commit", "-m", "work on the base branch"]).unwrap();
+
+            let pid = std::process::id();
+            let start = liveness::current_proc_start_time(pid);
+            sessions::create_session(&mut store, "mm-1", "test", "1.0", pid, 1, start).unwrap();
+            sessions::register(&mut store, "mm-1", Role::Mastermind, "opus", false).unwrap();
+            sessions::create_session(&mut store, "w-1", "test", "1.0", pid, 1, start).unwrap();
+            sessions::register(&mut store, "w-1", Role::Worker, "sonnet", false).unwrap();
+            tasks::plan_tasks(
+                &mut store,
+                "mm-1",
+                vec![TaskInput {
+                    task_id: Some("T001".to_string()),
+                    title: "Add feat".to_string(),
+                    modules: vec!["src/feat.rs".to_string()],
+                    ..Default::default()
+                }],
+                vec![],
+            )
+            .unwrap();
+            assert!(toggle_human_lock_impl(&state, "src/base_only.rs", None).unwrap());
+
+            let claim = tasks::claim_task(&mut store, "w-1", Some("T001")).unwrap();
+            let feat = Path::new(&claim.worktree_path).join("src/feat.rs");
+            std::fs::write(feat, "pub fn feat() {}\n").unwrap();
+            git::git(root, &["checkout", "elsewhere"]).unwrap();
+
+            let snapshot = get_snapshot_impl(&state).expect("get_snapshot");
+            let touched: Vec<&str> = snapshot
+                .radar_nodes
+                .iter()
+                .filter(|n| !n.is_dir && !n.touching_tasks.is_empty())
+                .map(|n| n.file_path.as_str())
+                .collect();
+            assert_eq!(touched, ["src/feat.rs"]);
+
+            tasks::submit(&mut store, "w-1", "T001", Some("done")).unwrap();
+            let diff = get_task_diff_impl(&state, "T001").expect("get_task_diff");
+            let files: Vec<&str> = diff.files.iter().map(|f| f.path.as_str()).collect();
+            assert_eq!(files, ["src/feat.rs"]);
+            assert!(diff.diff_summary.contains("src/feat.rs"), "{}", diff.diff_summary);
+            assert!(!diff.diff_summary.contains("base_only"), "{}", diff.diff_summary);
+            assert_eq!(diff.lock_violations, Vec::<String>::new());
         });
     }
 
