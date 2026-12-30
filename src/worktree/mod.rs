@@ -5,6 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
+use rusqlite::{Connection, OptionalExtension};
 use tempfile::NamedTempFile;
 
 use crate::store::{ProjectPaths, Store, paths};
@@ -153,6 +154,37 @@ fn git_records_z(dir: &Path, args: &[&str]) -> anyhow::Result<Vec<String>> {
 /// so that moving a file away from a lock is visible.
 pub fn staged_files(wt: &Path) -> anyhow::Result<Vec<String>> {
     git_records_z(wt, &["diff", "--cached", "--name-only", "--no-renames", "-z"])
+}
+
+/// The staged files in `wt` that are the task's own changes. While `task_id` is merging in
+/// the branch it started from, files taken over unchanged from that branch are left out:
+/// they were approved there already, so a lock on them must not block the merge.
+/// A merge of any other branch gets no such exception.
+pub fn staged_own_files(wt: &Path, conn: &Connection, task_id: &str) -> anyhow::Result<Vec<String>> {
+    let staged = staged_files(wt)?;
+    let merging = git_raw(wt, &["rev-parse", "--quiet", "--verify", "MERGE_HEAD^{commit}"])?;
+    if !merging.status.success() {
+        return Ok(staged);
+    }
+    let base: Option<String> = conn
+        .query_row("SELECT value FROM meta WHERE key = ?1", [base_branch_key(task_id)], |r| r.get(0))
+        .optional()?;
+    let Some(base) = base else {
+        return Ok(staged);
+    };
+    let base_ref = format!("refs/heads/{base}");
+    let from_base = git_raw(wt, &["merge-base", "--is-ancestor", "MERGE_HEAD", &base_ref])?;
+    if !from_base.status.success() {
+        return Ok(staged);
+    }
+    let merge_base = git(wt, &["merge-base", "HEAD", "MERGE_HEAD"])?;
+    let names = ["diff", "--name-only", "--no-renames", "-z"];
+    let theirs = git_records_z(wt, &[&names[..], &[&merge_base, "MERGE_HEAD"]].concat())?;
+    // A file the other side changed counts when the result is not theirs, even if it is not
+    // staged: keeping the task's old copy would silently undo an approved change.
+    let candidates: BTreeSet<String> = staged.into_iter().chain(theirs).collect();
+    let differs = git_records_z(wt, &[&names[..], &["--cached", "MERGE_HEAD"]].concat())?;
+    Ok(differs.into_iter().filter(|f| candidates.contains(f)).collect())
 }
 
 /// Return the deduplicated, sorted list of changed files in `wt` (committed on the

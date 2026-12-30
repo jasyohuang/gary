@@ -148,6 +148,10 @@ impl Fixture {
         .unwrap();
         let claimed = tasks::claim_task(&mut store, "w1", Some("T001")).unwrap();
         assert_eq!(claimed.branch, "gary/T001");
+        assert_eq!(
+            claimed.base_branch.as_deref(),
+            Some(git(repo.path(), &["symbolic-ref", "--short", "HEAD"]).as_str())
+        );
         // claim_task installs current_exe() (this test binary), so point the hook back at gary.
         worktree::install_hook_with_bin(&store.paths, Path::new(env!("CARGO_BIN_EXE_gary")))
             .expect("install hook");
@@ -360,4 +364,57 @@ fn changed_files_keeps_arrows_quotes_newlines_and_trailing_spaces() {
     assert_eq!(f.changed(), sorted(&names), "staged");
     f.assert_commits();
     assert_eq!(f.changed(), sorted(&names), "committed");
+}
+
+/// Both sides change `src/a.rs`, and the main branch also changes the locked file, as an
+/// approved task may once its lock allows it. Returns the name of the main branch.
+fn diverge(f: &Fixture) -> String {
+    write(&f.wt, "src/a.rs", "// from the task\n");
+    git(&f.wt, &["add", "-A"]);
+    f.assert_commits();
+    write(&f.root, "src/a.rs", "// from main\n");
+    write(&f.root, "src/shared.rs", "// approved change\n");
+    git(&f.root, &["commit", "-am", "approved work"]);
+    git(&f.root, &["symbolic-ref", "--short", "HEAD"])
+}
+
+fn start_conflicting_merge(f: &Fixture, branch: &str) {
+    assert!(!git_output(&f.wt, &["merge", "--no-edit", branch]).status.success());
+    write(&f.wt, "src/a.rs", "// both\n");
+    git(&f.wt, &["add", "-A"]);
+}
+
+#[test]
+fn bringing_in_approved_changes_to_a_locked_file_is_allowed() {
+    let f = Fixture::new(&["src/shared.rs", "src/a.rs"], &["src/shared.rs"]);
+    let main = diverge(&f);
+    start_conflicting_merge(&f, &main);
+    f.assert_commits();
+    // Only the task's own change is left for review.
+    assert_eq!(f.changed(), ["src/a.rs"]);
+}
+
+#[test]
+fn a_merge_cannot_change_or_undo_a_locked_file() {
+    let f = Fixture::new(&["src/shared.rs", "src/a.rs"], &["src/shared.rs"]);
+    let main = diverge(&f);
+
+    start_conflicting_merge(&f, &main);
+    write(&f.wt, "src/shared.rs", "// sneaked in\n");
+    git(&f.wt, &["add", "-A"]);
+    f.assert_blocked("src/shared.rs");
+
+    start_conflicting_merge(&f, &main);
+    git(&f.wt, &["checkout", "HEAD", "--", "src/shared.rs"]);
+    f.assert_blocked("src/shared.rs");
+}
+
+#[test]
+fn merging_another_branch_does_not_get_around_locks() {
+    let f = Fixture::new(&["src/shared.rs", "src/a.rs"], &["src/shared.rs"]);
+    let main = diverge(&f);
+    git(&f.root, &["branch", "side"]);
+    git(&f.root, &["reset", "--hard", &format!("{main}~1")]);
+    start_conflicting_merge(&f, "side");
+    f.assert_blocked("src/shared.rs");
 }

@@ -45,6 +45,14 @@ Two tasks in one wave can still list the same file, or a folder and a file insid
 - `claim_task()` without a `task_id` skips a task while one that shares its files is in progress or in review. If only such tasks are left, it says so.
 - `claim_task(task_id=...)` still works, and returns an `overlap_warning`.
 
+Waves show the order, but nothing waits for a whole wave: a task can be claimed as soon as the tasks in its own `depends_on` are merged.
+
+### Bringing work back together
+
+- Before submitting, a worker merges the branch its task started from (`base_branch` in the `claim_task` response) into its task branch, resolves conflicts there and reruns the tests.
+- The pre-commit hook lets that merge carry approved changes to locked files, as long as the worker takes them unchanged. Changing or undoing them is still blocked, and so is merging any other branch that touches locked files with conflicts to resolve.
+- After a merge, the Mastermind runs the test command on the combined result before handing out more work.
+
 In `gary tui` `2 Tasks`, tasks display wave and parallelism badges directly: `W1∥` for parallel tasks and `W2→` for serial dependencies. Downstream tasks cannot be claimed (`claim_task` rejects with `"blocked by unfinished dependency"`) until all upstream `depends_on` tasks are merged and marked `done`.
 
 ---
@@ -121,7 +129,7 @@ How `gary watch` works:
 - Exits immediately with exit code `0` as soon as a matching state transition or failure/abandoned/rejected attempt arrives, printing either human-readable lines or a structured `--json` `WatchReport` (`events`, `review_queue`, `orphaned`, `recent_failures`).
 - Supports `--timeout <SECS>` (exits with code `2` and empty JSON arrays on timeout).
 
-Pair `auto_watch` with `--merge-policy mastermind_approve` (`gary config --merge-policy mastermind_approve`) when you want Mastermind to both validate and merge approved branches via `submit_or_review(action="approve")` (or fall back to rejecting conflicting branches so a worker rebases inside its worktree).
+Pair `auto_watch` with `--merge-policy mastermind_approve` (`gary config --merge-policy mastermind_approve`) when you want Mastermind to both validate and merge approved branches via `submit_or_review(action="approve")` (or fall back to rejecting conflicting branches so a worker resolves them inside its worktree).
 
 Run that command yourself in a terminal: it asks you to type `yes`, and fails when an agent or script runs it without a terminal. This is a guardrail, not a security boundary: an agent that can drive a terminal or edit the database can still get around it.
 

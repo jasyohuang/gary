@@ -384,6 +384,8 @@ Every field is optional; omitted/`null` fields preserve previously stored values
 
 Without a `task_id`, `claim_task` skips tasks whose files are being changed by a task in progress or in review. Claiming such a task by ID works, and adds an `overlap_warning` to the response.
 
+`base_branch` is the branch the task started from and merges into. It is left out for tasks created before Gary recorded it.
+
 #### Example Response (`ClaimResult`)
 
 ```json
@@ -405,6 +407,7 @@ Without a `task_id`, `claim_task` skips tasks whose files are being changed by a
   },
   "worktree_path": "/Users/dev/Library/Application Support/gary/projects/6be5fdd4226005f2/worktrees/T001",
   "branch": "gary/T001",
+  "base_branch": "main",
   "attempts": [],
   "graph_slices": [],
   "locks": [
@@ -532,15 +535,15 @@ Without a `task_id`, `claim_task` skips tasks whose files are being changed by a
   - **Option A — Individual Starter Prompts:** Output ready-to-copy Starter Prompts (`starter_prompts[*].prompt_text`) so the user can launch separate LLM coder sessions (Claude Code, Codex, OpenCode, Antigravity, etc.).
   - **Option B — Create sub-threads / subagents directly:** Spawn isolated worker sub-threads/subagents directly for the active wave, passing each its exact Starter Prompt.
   - Also clarify missing scope/constraints, parallel worker count/LLMs, validation cadence (`human_triggered` default vs background `gary watch` listener), and merge preference (`tui_gate` default vs `mastermind_approve`; only the user changes `merge_policy`).
-- **Phase 2 — CodeGraph Partitioning:** Call `query_graph(target=..., depth=2)`, inspect `coupling` (`fan_in`/`fan_out`), `callers`, `callees`, `imported_by`, and `locks`. Partition along low-coupling seams and lock shared types/schemas (`task_id: null`).
+- **Phase 2 — CodeGraph Partitioning:** Call `query_graph(target=..., depth=2)`, inspect `coupling` (`fan_in`/`fan_out`), `callers`, `callees`, `imported_by`, and `locks`. Slice work so each task delivers something that works on its own, partition along low-coupling seams, and lock shared types/schemas (`task_id: null`).
 - **Phase 3 — Plan, Lock & Dispatch Active Wave:** Call `plan_tasks(tasks, locks)`. Present the Execution Plan by Wave (`Wave 1 [PARALLEL]` vs `Wave 2 [SERIAL after Wave 1]`). Execute Option A (`human_triggered`: stop and wait without polling `sync_state()`; or `auto_watch`: start `gary watch --json --repo <path>` in background) or Option B (spawn sub-threads up to `max_parallel_workers`, each registering its own worker `session_id` and editing only inside its `worktree_path`).
-- **Phase 4 — Validation & Architectural Gatekeeper:** Call `sync_state()`. Inspect `review_queue` read-only (`git log -n 3 gary/<task_id>`, `git diff HEAD...gary/<task_id>`). Under `tui_gate`, summarize findings for the human to press `M` in `gary tui` Review or merge in the Desktop App (calling `approve` is refused); under `mastermind_approve`, call `submit_or_review(action="approve")`. Reject flawed work via `submit_or_review(action="reject", notes=...)`. Monitor `failures`, `orphaned`, and `dirty_modules`. When a wave finishes merging, present or spawn the next wave. When a plan ends, release its shared locks with `sync_state(release_locks=[...])`.
+- **Phase 4 — Validation & Architectural Gatekeeper:** Call `sync_state()`. Inspect `review_queue` read-only (`git log -n 3 gary/<task_id>`, `git diff HEAD...gary/<task_id>`). Under `tui_gate`, summarize findings for the human to press `M` in `gary tui` Review or merge in the Desktop App (calling `approve` is refused); under `mastermind_approve`, call `submit_or_review(action="approve")`. Reject flawed work via `submit_or_review(action="reject", notes=...)`. Monitor `failures`, `orphaned`, and `dirty_modules`. After each merge, run the test command on the merged result, then present or spawn every task that can now start without waiting for the rest of its wave. When a plan ends, release its shared locks with `sync_state(release_locks=[...])`.
 
 #### Edge Cases
 - Lease conflict -> stop, report holder client/PID, ask before `force_takeover=true`.
 - `approve` refused by `merge_policy` -> ask the user to merge in Review; do not change the policy.
 - `approve` refused because another branch or a detached `HEAD` is checked out -> ask the user to check out the branch the task started from; do not switch branches or reject the task.
-- Merge conflict on `approve` -> do not resolve in the main repository; `reject` so a worker fixes it in the preserved worktree.
+- Merge conflict on `approve` -> do not resolve in the main repository; `reject` so a worker merges the base branch into its task branch in the preserved worktree.
 - Task reaches `blocked` (3 rejections) -> inspect all 3 `rejected_approach` entries and split/clarify via `plan_tasks` or ask user.
 
 ---
@@ -550,7 +553,7 @@ Without a `task_id`, `claim_task` skips tasks whose files are being changed by a
 #### Hard Prohibitions (All 8)
 1. **NEVER edit files outside your assigned `worktree_path`.**
 2. **NEVER modify locked files** unless the lock explicitly carries your `task_id` (and `locked_by` is not `"human"`).
-3. **NEVER bypass git hooks** (e.g., `git commit --no-verify`).
+3. **NEVER bypass git hooks** (e.g., `git commit --no-verify`). The only `git merge` allowed is bringing `base_branch` into the task branch.
 4. **NEVER call Mastermind-only tools** (`plan_tasks`, `sync_state`, `submit_or_review(action="approve"|"reject")`).
 5. **NEVER invent or fabricate tasks** if `claim_task()` reports no unblocked `ready` or `orphaned` tasks.
 6. **NEVER claim tests pass unless you actually ran them inside `worktree_path` after your final edit and observed them pass.**
@@ -562,4 +565,4 @@ Without a `task_id`, `claim_task` skips tasks whose files are being changed by a
 - **Phase 2 — Mandatory Pre-Edit Forensic Review:** Before editing, inspect `task.spec`, `task.acceptance_criteria`, `locks`, `attempts` (every `rejected_approach` and `error_log` plus `git status`/`git diff` inside `worktree_path`), and `graph_slices` (calling `query_graph(depth=2)` if more context is needed).
 - **Phase 3 — Implement & Verify Inside `worktree_path`:** Use absolute paths under `worktree_path` (or `cd <worktree_path>`), run tests inside `worktree_path`, and optionally record `log_checkpoint(outcome="checkpoint", ...)`.
 - **Phase 4 — Handle Blockers & Failures Cleanly:** Never submit failing code. Call `log_checkpoint` with `outcome="failed"` (continuing to debug) or `outcome="abandoned"` (handing off to another model/worker; resets task to `ready` and preserves worktree), including exact `error_log` and `rejected_approach`.
-- **Phase 5 — Submit & Loop:** Verify `git status` and passing tests in `worktree_path`, then call `submit_or_review(task_id=..., action="submit", session_id=..., notes=...)`. If the pre-commit hook rejects `GARY: <file> is locked`, unstage & restore `<file>` (`git reset HEAD <file> && git checkout -- <file>`) — never use `--no-verify` — and either resubmit if tests still pass without it or call `log_checkpoint(outcome="failed", ...)` explaining the lock blocker.
+- **Phase 5 — Submit & Loop:** Merge `base_branch` into the task branch, resolve conflicts keeping both changes, and rerun the tests. Verify `git status` and passing tests in `worktree_path`, then call `submit_or_review(task_id=..., action="submit", session_id=..., notes=...)`. If the pre-commit hook rejects `GARY: <file> is locked`, unstage & restore `<file>` (`git reset HEAD <file> && git checkout -- <file>`) — never use `--no-verify` — and either resubmit if tests still pass without it or call `log_checkpoint(outcome="failed", ...)` explaining the lock blocker.

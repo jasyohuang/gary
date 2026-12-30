@@ -99,6 +99,9 @@ pub struct ClaimResult {
     pub task: TaskRecord,
     pub worktree_path: String,
     pub branch: String,
+    /// Branch the task started from and merges into. Absent if it was not recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_branch: Option<String>,
     pub attempts: Vec<AttemptRecord>,
     pub graph_slices: Vec<GraphSlice>,
     pub locks: Vec<ActiveLockInfo>,
@@ -868,6 +871,7 @@ pub fn claim_task(
         })
     });
 
+    let base_branch = store.get_meta(&worktree::base_branch_key(&task.task_id))?;
     let attempts = brief::list_attempts(&store.conn, &task.task_id)?;
     let locks = brief::list_active_locks(&store.conn, None)?;
     let mut graph_slices = Vec::new();
@@ -890,6 +894,7 @@ pub fn claim_task(
         task,
         worktree_path: wt_path.to_string_lossy().into_owned(),
         branch,
+        base_branch,
         attempts,
         graph_slices,
         locks,

@@ -44,7 +44,7 @@ fn run_pre_commit(repo: &Path) -> anyhow::Result<bool> {
         Err(_) => return Ok(true),
     };
 
-    let staged = worktree::staged_files(repo)?;
+    let staged = worktree::staged_own_files(repo, &store.conn, task_id)?;
     if staged.is_empty() {
         return Ok(true);
     }
