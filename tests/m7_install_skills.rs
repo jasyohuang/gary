@@ -102,6 +102,8 @@ fn embedded_skills_have_complete_contracts_and_guardrails() {
         "Individual Starter Prompts",
         "overview",
         "Brownfield Mode",
+        "Rejected ideas",
+        "Project words",
     ] {
         assert!(
             BRAINSTORM_SKILL_MD.contains(required),
@@ -139,6 +141,10 @@ fn embedded_skills_have_complete_contracts_and_guardrails() {
         "overview",
         "complexity",
         "recommended_model",
+        "Rejected ideas",
+        "Project words",
+        "two separate parts",
+        "where to test",
         "repo_context",
     ] {
         assert!(
@@ -163,6 +169,9 @@ fn embedded_skills_have_complete_contracts_and_guardrails() {
         "\"failed\"",
         "\"abandoned\"",
         "NEVER bypass git hooks",
+        "Test first when behavior changes",
+        "Follow Section 5",
+        "## 5. Fixing Bugs",
         "NEVER invent or fabricate tasks",
         "NEVER install, download, build, or compile `gary` itself",
         "repo_context",

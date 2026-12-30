@@ -84,9 +84,14 @@ Before touching any file in `worktree_path`, read every field returned by `claim
 ### Phase 3: Implement & Verify Inside `worktree_path`
 1. Use absolute paths under `worktree_path` (or `cd <worktree_path>`) for **every** file read, edit, build, and test command.
 2. Verify `pwd` / file paths belong to `worktree_path` before editing.
-3. Implement minimal, clean changes matching `task.spec` and `task.acceptance_criteria`.
-4. Run the relevant build/lint/test suite **inside `worktree_path`**.
-5. For long tasks or major milestones, call `log_checkpoint(task_id=..., outcome="checkpoint", summary="...")` so progress is durable.
+3. **Test first when behavior changes.** Work one behavior at a time: write one test, run it and see it fail for the right reason, write just enough code to pass it, then take the next. Skip this only where a test makes no sense (documentation, renames, styling) or the project has no tests, and say so in your submit notes.
+   - Test at the place named in `task.spec` or `task.acceptance_criteria`. If none is named, use the public interface closest to what the user sees. Do not stop to ask; name your choice in the submit notes.
+   - Check results a caller can see, not private functions or which internal calls were made. A test that breaks when only the inside changes is a bad test.
+   - Take expected values from the spec or a worked example, never by repeating the code's own calculation. A stand-in for an outside service may only do what the real one does.
+4. **For a bug, reproduce it before you explain it.** Follow Section 5.
+5. Implement minimal, clean changes matching `task.spec` and `task.acceptance_criteria`.
+6. Run the relevant build/lint/test suite **inside `worktree_path`**.
+7. For long tasks or major milestones, call `log_checkpoint(task_id=..., outcome="checkpoint", summary="...")` so progress is durable.
 
 ### Phase 4: Handle Blockers & Failures Cleanly
 If tests fail, an approach hits a dead end, or you get stuck:
@@ -103,7 +108,7 @@ If tests fail, an approach hits a dead end, or you get stuck:
    - If you cannot keep both changes, run `git merge --abort` and call `log_checkpoint(outcome="failed", ...)` naming the files and the two changes that clash.
    - Rerun the tests after the merge.
 2. Confirm `git status` inside `worktree_path` has no temporary/scratch files, build artifacts, or locked-module edits, and confirm tests pass after your final edit.
-3. Call `submit_or_review(task_id=..., action="submit", session_id="<your-session-id>", notes="<tests run + exact results + summary of changes>")`.
+3. Call `submit_or_review(task_id=..., action="submit", session_id="<your-session-id>", notes="<tests run + exact results + which new tests you saw fail first + summary of changes>")`.
 4. Note: `submit` automatically stages (`git add -A`) and commits dirty/untracked changes inside `worktree_path`, triggering the pre-commit module lock hook. If the hook rejects a locked file, revert that locked file (`git reset HEAD <file> && git checkout -- <file>`) and resubmit only if your task still passes without touching it; otherwise call `log_checkpoint(outcome="failed", ...)` explaining why the lock blocks the task.
 5. Once `submit` succeeds, **your worker session is completed.** Report the completed `task_id`, `branch`, and exact test results so the user can review/merge in `gary tui` Review, the G.A.R.Y. Desktop App, or ask the Mastermind to validate. **Do NOT wait, poll, or loop for `claim_task()`** — stop cleanly unless the user explicitly asks you to claim another task.
 
@@ -121,3 +126,17 @@ If tests fail, an approach hits a dead end, or you get stuck:
 | `claim_task()` says no tasks available | Your worker session is complete — do **not** wait or poll. Stop immediately and report the empty/blocked queue to the user. |
 | Pre-commit hook rejects `GARY: <file> is locked` | Never use `--no-verify`. Unstage & restore `<file>`. If `<file>` change is required to satisfy the spec, call `log_checkpoint(task_id, outcome="failed", summary="blocked by module lock on <file>", rejected_approach=...)` and ask the Mastermind/user. |
 | Task was previously `orphaned` or `rethink`-ed | Inspect `git status` and `git stash list` in `worktree_path` plus `attempts` before writing new code. |
+
+---
+
+## 5. Fixing Bugs
+
+Use this for any task that fixes a bug or a slowdown, and whenever your own change breaks something you cannot explain at once.
+
+1. **Reproduce:** Get one command that shows exactly the reported problem, and run it. A failing test is best; a small script or a command with fixed input also works. Make it quick and give the same answer every time. For a problem that comes and goes, repeat it in a loop until it fails often enough to study. For a slowdown, measure the time first.
+   - No such command yet means no theories and no fixes yet. If you cannot get one, call `log_checkpoint(outcome="abandoned", ...)` with what you tried and what you would need.
+2. **Shrink:** Remove inputs and steps one at a time while the problem still shows, until everything left is needed.
+3. **Explain:** Write down 3 to 5 possible causes, most likely first, each with a prediction you can check ("if X is the cause, changing Y makes it stop"). Leave out causes already ruled out in `attempts`.
+4. **Check:** Test one prediction at a time, changing one thing at a time. Start every temporary log line with the same tag, such as `[DEBUG-T001]`, so you can find them all later. Never print passwords, keys or tokens, and leave them out of `error_log`.
+5. **Fix:** Turn the shrunk case into a test that fails, fix the cause, and see it pass. Then run the command from step 1 again. If no test can reach the real problem, say so in your submit notes: it is worth knowing about the design.
+6. **Clean up:** Remove the tagged log lines and temporary scripts. Put the actual cause in your submit notes, and record causes you ruled out with `log_checkpoint(outcome="checkpoint", rejected_approach="...")`.

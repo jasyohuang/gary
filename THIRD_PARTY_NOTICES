@@ -35,10 +35,9 @@ SOFTWARE.
 Agent Skill Inspiration
 ================================================================================
 
-Planning ideas in the gary-mastermind skill (slicing work into tasks that each
-work from start to finish, staging wide changes, starting tasks as soon as
-their own dependencies are done) and the "merge the shared branch before
-submitting" step in the gary-worker skill were adapted from:
+Parts of the gary-brainstorm, gary-mastermind and gary-worker skills (question
+rounds, project words and rejected ideas; planning and two-part review; merging
+before submitting, test-first work and bug diagnosis) were adapted from:
 
   - mattpocock/skills
 

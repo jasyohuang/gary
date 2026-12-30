@@ -13,7 +13,11 @@ After updating, run `gary setup` once so your AI assistants get the updated skil
 ### Changed
 - **Work is tested together, not only apart.** Workers bring in the latest merged work and rerun the tests before submitting, and the mastermind tests the combined result after merging. `claim_task` returns the branch to bring in as `base_branch`.
 - **Tasks start as soon as they can.** The mastermind no longer waits for a whole wave to merge before handing out a task whose own dependencies are done.
-- **The mastermind plans tasks that each deliver something working** from start to finish, instead of one layer at a time. Changes that touch most of the code are planned as add, move over, remove. Both ideas come from Matt Pocock's [skills](https://github.com/mattpocock/skills).
+- **The mastermind plans tasks that each deliver something working** from start to finish, instead of one layer at a time. Changes that touch most of the code are planned as add, move over, remove. Both ideas come from Matt Pocock's [skills](https://github.com/mattpocock/skills), as do the four below.
+- **Workers write the test first** when behavior changes, at a place the mastermind names in the task, and see it fail before writing the code.
+- **Workers reproduce a bug before fixing it,** then check one possible cause at a time and leave a test behind.
+- **Reviews have two separate parts:** whether the work does what was asked, and whether the code is good. Matters of taste are listed but do not send a task back.
+- **`gary-brainstorm` asks better questions:** only what can be decided now, each with a recommended answer. The blueprint now also keeps the project's words and the ideas you rejected, with the reason.
 
 ## [2.0.1] - 2026-12-26
 
