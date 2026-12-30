@@ -233,7 +233,10 @@ fn changes_that_do_not_loosen_the_policy_need_no_terminal() {
     };
 
     let init = ["init", "--local", "--no-index", "--interactive"];
-    ok(&init, "Codex\n5\n2\n1\n\nnotes\n");
+    let out = ok(&init, "Codex\n5\n2\n1\n\nnotes\n");
+    let shown = stdout(&out);
+    let question = shown.lines().find(|line| line.contains("4. ")).unwrap_or_default();
+    assert!(question.ends_with("into the branch each task started from?"), "{shown}");
     let cfg = fx.config();
     assert_eq!(cfg.preferred_llms, ["Codex"]);
     assert_eq!((cfg.max_parallel_workers, cfg.merge_policy.as_str()), (5, "tui_gate"));

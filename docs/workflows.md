@@ -105,7 +105,7 @@ Two workflow settings (`gary config`) control how finished work is reviewed and 
 - After outputting Starter Prompts for a wave, the Mastermind **stops and waits**—it never polls `sync_state()` in a loop, so zero tokens are wasted waiting for workers.
 - When workers submit (`status = 'review'`), you inspect their diffs in `gary tui` `4 Review`:
   - Press **`[`** / **`]`** to jump between diff hunks.
-  - Press **`M`** (then `y` to confirm) to run `git merge --no-ff` into `main`, remove the worktree, release task-owned locks, and mark the task `done`.
+  - Press **`M`** (then `y` to confirm) to run `git merge --no-ff` into the branch the task started from, remove the worktree, release task-owned locks, and mark the task `done`.
   - Press **`X`** to reject with feedback notes, returning the task to `ready` (preserving the worktree).
 - If you also want Mastermind to audit acceptance criteria before you press `M`, tell Mastermind to check—it calls `sync_state()`, reads `git diff HEAD...gary/<task_id>`, and summarizes findings for you.
 
