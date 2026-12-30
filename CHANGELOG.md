@@ -4,6 +4,10 @@ All notable changes to **G.A.R.Y.** (*Get Agents Ready for You*) are documented 
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-30
+
+Fixes the Unlock button and what reviews show, and gives the AI assistants better ways to plan, test and review.
+
 After updating, run `gary setup` once so your AI assistants get the updated skills.
 
 ### Fixed
