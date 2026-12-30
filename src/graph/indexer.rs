@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use ignore::WalkBuilder;
@@ -50,6 +51,15 @@ struct ParsedFile {
 
 /// Incrementally index (or with `full = true`, rebuild) the repository's CodeGraph.
 pub fn index_repo(store: &mut Store, full: bool) -> anyhow::Result<IndexStats> {
+    index_repo_counting(store, full, &AtomicUsize::new(0))
+}
+
+/// [`index_repo`] that keeps the number of files read so far in `progress`.
+pub fn index_repo_counting(
+    store: &mut Store,
+    full: bool,
+    progress: &AtomicUsize,
+) -> anyhow::Result<IndexStats> {
     let t0 = Instant::now();
     let compiled = languages::compile_all()?;
 
@@ -112,6 +122,7 @@ pub fn index_repo(store: &mut Store, full: bool) -> anyhow::Result<IndexStats> {
         };
 
         files_scanned += 1;
+        progress.store(files_scanned, Ordering::Relaxed);
         seen_paths.insert(rel_path.clone());
 
         let file_hash = blake3::hash(&bytes).to_hex().to_string();

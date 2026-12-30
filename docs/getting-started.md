@@ -184,9 +184,11 @@ cd /path/to/your/repo
 gary init
 ```
 
+In a terminal, `gary init` shows its progress in color and asks its questions as menus: move with the arrow keys, check boxes with Space, continue with Enter, and go back with Esc. Pressing Enter all the way through keeps what is shown. To change the look, see [Color, symbols and plain output](cli-reference.md#gary-init).
+
 ### Storage Mode: Global vs. Local
 
-When run interactively, `gary init` first asks where to store `state.db` and isolated worker worktrees:
+When run interactively in a new project, `gary init` first asks where to store `state.db` and isolated worker worktrees:
 
 - **Global mode (default / `--global`):** Stores state under your OS app data directory (`~/Library/Application Support/gary/projects/<16-char-blake3>/` on macOS, `~/.local/share/gary/projects/<16-char-blake3>/` on Linux). Your repository's `git status` stays **100% clean**.
 - **Local mode (`--local`):** Stores state inside `./.gary/` and automatically appends `/.gary/` to `.gitignore`. Useful when you want repository-local state or want to inspect `./.gary/` directly alongside the repo.
@@ -197,14 +199,14 @@ When run interactively, `gary init` first asks where to store `state.db` and iso
 
 In an interactive terminal (or with `--interactive`), `gary init` runs the 6-question **Workflow Wizard** (pass `--yes` / `-y` to accept defaults non-interactively):
 
-1. **Preferred LLM coders** (comma-separated, e.g., `Claude Code, Codex, OpenCode`)
+1. **Preferred LLM coders** (e.g., Claude Code, Codex, OpenCode). In a terminal this is a checklist, with the tools found on your computer already checked the first time.
 2. **Max parallel worker sessions** (`1` = strictly serial, default `2`)
 3. **Validation cadence (`review_mode`)**:
-   - `[1] human_triggered` *(default)* — Mastermind checks submissions only when you ask.
-   - `[2] auto_watch` — Mastermind runs `gary watch` in the background to wake automatically on worker submissions, failures, or orphans.
+   - `human_triggered` *(default)* — Mastermind checks submissions only when you ask.
+   - `auto_watch` — Mastermind runs `gary watch` in the background to wake automatically on worker submissions, failures, or orphans.
 4. **Merge policy (`merge_policy`)**:
-   - `[1] tui_gate` *(default)* — You inspect diffs and press `M` in `gary tui` Review to merge.
-   - `[2] mastermind_approve` — Mastermind verifies and merges branches via MCP `submit_or_review(action="approve")`. The wizard asks you to type `yes` in a terminal before it saves this choice; otherwise it saves none of your answers.
+   - `tui_gate` *(default)* — You inspect diffs and press `M` in `gary tui` Review to merge.
+   - `mastermind_approve` — Mastermind verifies and merges branches via MCP `submit_or_review(action="approve")`. The wizard asks you to type `yes` in a terminal before it saves this choice; otherwise it saves none of your answers.
 5. **Default test command** (optional, e.g., `cargo test` or `pytest`) — included in generated worker Starter Prompts.
 6. **Project rules / notes** (optional) — extra conventions surfaced to Mastermind and Workers.
 

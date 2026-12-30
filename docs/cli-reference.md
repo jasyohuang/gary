@@ -51,7 +51,9 @@ Initialize G.A.R.Y. state (`state.db`), install the git pre-commit lock hook, bu
 | `--yes` | `-y` | `bool` | `false` | `--interactive` | Skip interactive storage-mode and workflow onboarding prompts. |
 | `--interactive` | — | `bool` | `false` | `--yes` | Force interactive storage-mode and workflow onboarding prompts even when stdin is not a TTY. |
 
-**Interactive detection:** `interactive = args.interactive || (stdin.is_terminal() && !args.yes)`. When neither `--local` nor `--global` is passed and `interactive` is `true`, `gary init` prompts `[1] Global app data` vs `[2] Local ./.gary/`.
+**Interactive detection:** `interactive = args.interactive || (stdin.is_terminal() && !args.yes)`. When neither `--local` nor `--global` is passed and `interactive` is `true`, `gary init` asks where to store its data. In the menus described below, a project that is already set up keeps its storage mode and is not asked again; pass `--local` or `--global` to choose another.
+
+**Color, symbols and plain output:** When stdin and stdout are terminals, questions are menus: arrow keys move, Space checks, Enter continues, Esc goes back, and Ctrl-C cancels. `gary config --edit` uses the same menus. `NO_COLOR=1` or `GARY_NO_COLOR=1` turns color off, `GARY_ASCII=1` uses only ASCII symbols, and `GARY_REDUCED_MOTION=1` stops the animation. With `TERM=dumb`, or `TERM` unset on macOS and Linux, and whenever input or output is redirected, you get plain lines and numbered questions instead.
 
 **Merge policy:** Choosing `mastermind_approve` in the wizard asks for [confirmation by a person](#confirmation-by-a-person), including with `--interactive` and piped input. If it is not confirmed, `gary init` exits `1` and saves none of the workflow preferences, including the auto-detected test command. The state directory, hook, and index it already created stay in place.
 
@@ -328,10 +330,10 @@ Internal git hook entrypoint (`#[command(hide = true)]`), invoked by `.git/hooks
 | `GARY_DATA_DIR` | Store / Logging / Provision | Overrides the central G.A.R.Y. data directory (holds `registry.json`, `projects/<repo_hash>/`, `logs/`, and `provisioned.json`). Ignored if unset or empty; otherwise falls back to OS app data via `directories::ProjectDirs::from("", "", "gary")`. |
 | `GARY_HOME_DIR` | `setup` / `install` / `doctor` | Overrides the user home directory used when resolving global AI CLI config/skill paths, default `~/.local/bin`, and shell RC files. Ignored if unset or empty; otherwise falls back to `directories::BaseDirs`. |
 | `GARY_LOG` | Logging (`tracing`) | `EnvFilter` directive (defaults to `warn`). Modes: `Cli` logs to `stderr`; `Tui` logs only to `<logs_dir>/tui.log`; `Mcp` always logs to `<logs_dir>/mcp.log` and adds `stderr` logging **only** when `GARY_LOG` is set (never writes to `stdout`). |
-| `NO_COLOR` | `tui` | Any non-empty value sets `ColorMode::Mono`, disabling colors. |
-| `GARY_NO_COLOR` | `tui` | G.A.R.Y.-specific alias for `NO_COLOR`; any non-empty value sets `ColorMode::Mono`. |
-| `GARY_ASCII` | `tui` | `"1"`, `"true"`, or `"yes"` (trimmed) forces plain ASCII borders and symbols. ASCII mode is also enabled automatically if the first non-empty var of `LC_ALL`, `LC_CTYPE`, `LANG` does not contain `"utf-8"` or `"utf8"`. |
-| `GARY_REDUCED_MOTION` | `tui` | `"1"`, `"true"`, or `"yes"` (trimmed) disables idle animations and spinners. |
+| `NO_COLOR` | `tui`, `init`, `config --edit` | Any non-empty value sets `ColorMode::Mono`, disabling colors. |
+| `GARY_NO_COLOR` | `tui`, `init`, `config --edit` | G.A.R.Y.-specific alias for `NO_COLOR`; any non-empty value sets `ColorMode::Mono`. |
+| `GARY_ASCII` | `tui`, `init`, `config --edit` | `"1"`, `"true"`, or `"yes"` (trimmed) forces plain ASCII borders and symbols. ASCII mode is also enabled automatically if the first non-empty var of `LC_ALL`, `LC_CTYPE`, `LANG` does not contain `"utf-8"` or `"utf8"`. |
+| `GARY_REDUCED_MOTION` | `tui`, `init`, `config --edit` | `"1"`, `"true"`, or `"yes"` (trimmed) disables idle animations and spinners. |
 | `COLORTERM` / `TERM` | `tui` | Used when neither `NO_COLOR` nor `GARY_NO_COLOR` is set: `TERM=dumb` -> `Mono`; `COLORTERM` containing `truecolor` or `24bit` -> `TrueColor`; otherwise `Ansi16`. |
 | `SHELL` | `install` | Selects the shell profile for `--add-to-path`: `zsh` -> `.zshrc`, `bash` -> `.bashrc`, `fish` -> `.config/fish/config.fish`, anything else -> `.profile`. |
 | `PATH` | `setup` / `install` / `doctor` | Inspected to detect installed CLI binaries (`claude`, `agy`/`antigravity`, `opencode`, `codex`) and whether `--dir` is already on `PATH`. |

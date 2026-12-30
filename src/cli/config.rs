@@ -8,6 +8,7 @@ use rusqlite::{Transaction, TransactionBehavior};
 use serde_json::Value;
 
 use crate::cli::confirm::{self, Request, quoted};
+use crate::cli::{ui, wizard};
 use crate::core::config::{self, WorkflowConfig};
 use crate::store::Store;
 
@@ -192,7 +193,18 @@ fn shown(value: &Value) -> String {
 }
 
 /// Interactive workflow onboarding questionnaire shared by `gary init` and `gary config --edit`.
-pub fn run_interactive_wizard(mut cfg: WorkflowConfig) -> anyhow::Result<WorkflowConfig> {
+///
+/// In a terminal the questions are answered with the arrow keys. Otherwise, such as with piped
+/// answers, they are plain numbered questions with one line of input each.
+pub fn run_interactive_wizard(cfg: WorkflowConfig) -> anyhow::Result<WorkflowConfig> {
+    if ui::input_is_rich() {
+        wizard::run(cfg)
+    } else {
+        run_plain_wizard(cfg)
+    }
+}
+
+fn run_plain_wizard(mut cfg: WorkflowConfig) -> anyhow::Result<WorkflowConfig> {
     println!();
     println!("  _@_o  Let's configure how G.A.R.Y. coordinates your AI coders!");
     println!();

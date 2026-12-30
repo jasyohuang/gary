@@ -58,7 +58,9 @@ impl Fixture {
     fn command(&self, program: &str) -> Command {
         let mut cmd = Command::new(program);
         cmd.env("GARY_HOME_DIR", self.state.path().join("home"))
-            .env("GARY_DATA_DIR", self.state.path().join("data"));
+            .env("GARY_DATA_DIR", self.state.path().join("data"))
+            // Plain questions on a pseudo-terminal, whatever terminal runs the tests.
+            .env("TERM", "dumb");
         cmd
     }
 
@@ -318,8 +320,23 @@ fn pty_available() -> bool {
 impl Fixture {
     /// Run a program on a pseudo-terminal. Returns its exit code and what the terminal showed.
     fn on_terminal(&self, program: &str, args: &[&str], steps: &[(&str, &str)]) -> (i32, String) {
+        self.on_terminal_type("dumb", program, args, steps)
+    }
+
+    fn on_terminal_type(
+        &self,
+        term: &str,
+        program: &str,
+        args: &[&str],
+        steps: &[(&str, &str)],
+    ) -> (i32, String) {
         let out = self
             .command("python3")
+            .env("TERM", term)
+            .env("LC_ALL", "C.UTF-8")
+            .env_remove("NO_COLOR")
+            .env_remove("GARY_NO_COLOR")
+            .env_remove("GARY_ASCII")
             .args(["-I", "-c", PTY_DRIVER])
             .arg(serde_json::to_string(steps).unwrap())
             .arg(program)
@@ -423,6 +440,105 @@ fn terminal_init_wizard_confirms_the_policy() {
     let (code, shown) = fx.gary_on_terminal(&args, &steps("yes\n"));
     assert_eq!(code, 0, "{shown}");
     assert_eq!(fx.config().merge_policy, "mastermind_approve");
+}
+
+const DOWN: &str = "\x1b[B";
+const ENTER: &str = "\r";
+
+impl Fixture {
+    /// Run `gary` on a pseudo-terminal that can show colors and move the cursor.
+    fn gary_on_color_terminal(&self, args: &[&str], steps: &[(&str, &str)]) -> (i32, String) {
+        let mut all = vec!["--repo", path_str(self.repo.path())];
+        all.extend(args);
+        let (code, shown) =
+            self.on_terminal_type("xterm-256color", env!("CARGO_BIN_EXE_gary"), &all, steps);
+        assert!(shown.contains("\x1b[36m"), "no color: {shown}");
+        assert_eq!(
+            shown.matches("\x1b[?25l").count(),
+            shown.matches("\x1b[?25h").count(),
+            "the cursor is still hidden: {shown:?}"
+        );
+        (code, shown)
+    }
+}
+
+#[test]
+fn menus_set_up_a_project_and_keep_where_it_is_stored() {
+    if !pty_available() {
+        return;
+    }
+    let fx = Fixture::uninitialized();
+    std::fs::write(fx.repo.path().join("main.rs"), "fn main() {}\n").unwrap();
+
+    // Ctrl-C at the first question leaves nothing behind.
+    let init = ["init"];
+    let (code, shown) =
+        fx.gary_on_color_terminal(&init, &[("Enter choose", "\x03")]);
+    assert_eq!(code, 1, "{shown}");
+    assert!(shown.contains("nothing was set up"), "{shown}");
+    assert!(!fx.repo.path().join(".gary").exists());
+    assert!(!fx.state.path().join("data").join("projects").exists());
+
+    let down_enter = format!("{DOWN}{ENTER}");
+    let (code, shown) = fx.gary_on_color_terminal(
+        &init,
+        &[
+            ("Enter choose", &down_enter), // inside the project
+            ("(1 of 6)", ENTER),
+            ("(2 of 6)", "\x1b[C\x1b[C\r"),
+            ("(3 of 6)", &down_enter),
+            ("(4 of 6)", "\x1b"), // back to 3
+            ("(3 of 6)", ENTER),
+            ("(4 of 6)", ENTER),
+            ("(5 of 6)", "\x15make check\r"),
+            ("(6 of 6)", "be kind\r"),
+        ],
+    );
+    assert_eq!(code, 0, "{shown}");
+    assert!(shown.contains("Next steps") && shown.contains("Rust 100%"), "{shown}");
+    let cfg = fx.config(); // Reads the database inside the project.
+    assert_eq!((cfg.max_parallel_workers, cfg.review_mode.as_str()), (4, "auto_watch"));
+    assert_eq!((cfg.merge_policy.as_str(), cfg.test_command.as_str()), ("tui_gate", "make check"));
+    assert_eq!(cfg.project_notes, "be kind");
+
+    // Running it again does not ask where to store data, and Ctrl-C keeps the settings.
+    let (code, shown) =
+        fx.gary_on_color_terminal(&init, &[("(1 of 6)", ENTER), ("(2 of 6)", "9\x03")]);
+    assert_eq!(code, 1, "{shown}");
+    assert!(shown.contains("Already set up"), "{shown}");
+    assert!(shown.contains("the workflow preferences were not saved"), "{shown}");
+    assert_eq!(fx.config(), cfg);
+}
+
+#[test]
+fn menus_still_need_a_typed_yes_for_the_merge_policy() {
+    if !pty_available() {
+        return;
+    }
+    let fx = Fixture::new();
+    let before = fx.raw_config();
+    let pick_mastermind = format!("{DOWN}{ENTER}");
+    for (answer, exit, policy) in
+        [("y\n", 1, "tui_gate"), ("yes\n", 0, "mastermind_approve")]
+    {
+        let (code, shown) = fx.gary_on_color_terminal(
+            &["config", "--edit"],
+            &[
+                ("(1 of 6)", ENTER),
+                ("(2 of 6)", ENTER),
+                ("(3 of 6)", ENTER),
+                ("(4 of 6)", &pick_mastermind),
+                ("(5 of 6)", ENTER),
+                ("(6 of 6)", ENTER),
+                (QUESTION, answer),
+            ],
+        );
+        assert_eq!(code, exit, "{answer:?}: {shown}");
+        assert_eq!(fx.config().merge_policy, policy);
+        if exit == 1 {
+            assert_eq!(fx.raw_config(), before);
+        }
+    }
 }
 
 /// Redirecting only one of stdin and stdout is refused as well.

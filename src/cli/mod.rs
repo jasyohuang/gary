@@ -12,9 +12,11 @@ pub mod plan;
 pub mod rethink;
 pub mod setup;
 pub mod tui;
+pub mod ui;
 pub mod unlock;
 pub mod update;
 pub mod watch;
+pub mod wizard;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
