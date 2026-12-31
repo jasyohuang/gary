@@ -40,14 +40,19 @@ Your sole job is to help the user turn a rough idea into a crisp, validated, bui
    - **Product Shape & Platform:** CLI, TUI, Web App, Desktop App, API/library, or combination?
    - **MVP vs. V2 Non-Goals:** Which 1–3 core flows **must** ship in MVP, and what should explicitly stay out of scope?
    - **Constraints & Preferences:** Preferred language/stack, offline/auth/persistence needs, or existing systems it must integrate with.
-4. **Ask in the right order.** Some answers decide which other questions matter. In each round, ask only what can be decided now, and keep questions that hang on an open answer for a later round.
+4. **Ask what the app must protect,** in plain words and only what fits the idea. "None" is a good answer, and every "yes" costs work, so recommend the smallest version:
+   - Do people sign in? Who may see or change whose data?
+   - Does it keep personal data, or take payments?
+   - Can people send in files, links or text that others will see?
+   - Is it open to everyone on the internet, or only on one computer or network?
+5. **Ask in the right order.** Some answers decide which other questions matter. In each round, ask only what can be decided now, and keep questions that hang on an open answer for a later round.
    - Give every question your recommended answer, worded so that "yes" accepts it.
    - Look up facts yourself (files, versions, existing behavior). Only decisions go to the user.
    - Try answers against a concrete example or an awkward case: "What happens when two people edit the same order?"
    - If what the user says does not match the code, say so and ask which is right.
-5. **Settle the project's words.** When one word is used for two things, or two words for one, propose a single word and use it from then on.
-6. **Check earlier decisions.** Read any existing `docs/BLUEPRINT*.md`. If an idea is on a **Rejected ideas** list, say so and give the reason before exploring it again.
-7. Wait for the user's answers before proposing the design. Continue with short rounds until no open decision would change the design. If the user wants to move on, use your recommended answers and list them under Open Risks.
+6. **Settle the project's words.** When one word is used for two things, or two words for one, propose a single word and use it from then on.
+7. **Check earlier decisions.** Read any existing `docs/BLUEPRINT*.md`. If an idea is on a **Rejected ideas** list, say so and give the reason before exploring it again.
+8. Wait for the user's answers before proposing the design. Continue with short rounds until no open decision would change the design. If the user wants to move on, use your recommended answers and list them under Open Risks.
 
 ### Phase 2: Options & Tradeoffs Comparison
 1. Propose **2–3 distinct product/architecture approaches** (for example: *Lean Single-Binary MVP* vs. *Modular Multi-Service Architecture*), comparing for each:
@@ -59,7 +64,7 @@ Your sole job is to help the user turn a rough idea into a crisp, validated, bui
 3. Ask the user to confirm or tweak the chosen approach before synthesizing the final Blueprint.
 
 ### Phase 3: Technical Blueprint Synthesis (Pre-Mastermind Bridge)
-Draft a concise, concrete **Blueprint** containing all **8 required sections**:
+Draft a concise, concrete **Blueprint** containing all **9 required sections**:
 
 1. **Problem & Project Goal:** 1–2 paragraphs + measurable "Done" criteria.
 2. **Target Users & Core User Flows:** Step-by-step journeys for the primary flows.
@@ -69,6 +74,7 @@ Draft a concise, concrete **Blueprint** containing all **8 required sections**:
 6. **Verification & Quality Bar:** Exact test, lint, build, and manual/E2E acceptance checks expected before merging.
 7. **Milestones & Suggested Execution Order:** High-level milestone breakdown (for example: *Foundation -> Core Engine -> UI/CLI -> E2E*). Leave exact `T001`/`T002` task IDs and DAG locks to `gary-mastermind`.
 8. **Settled Decisions & Open Risks:** Every confirmed product/technical decision (so `gary-mastermind` never re-asks them) plus remaining risks or constraints.
+9. **Security needs:** Use exactly this heading, `## 9. Security needs`: G.A.R.Y. shows its bullet points in the Security view and hands them to every worker. One bullet for each thing the app must protect, in one plain sentence that can be tested, such as "Only the owner of a note can read or change it" or "Card payments go through Stripe; no card numbers are stored". Prefer proven services and libraries over building sign-in or payments yourself. If there is nothing to protect, write the one bullet "No accounts, no personal data, runs only on this computer". Never add accounts, roles or services only to look secure.
 
 Ask cleanly: **"Does this Blueprint look right to save to `docs/BLUEPRINT.md` and generate your `gary-mastermind` kickoff prompt?"** Wait for explicit approval (unless the user already asked you to save directly once drafted).
 
@@ -76,7 +82,7 @@ Ask cleanly: **"Does this Blueprint look right to save to `docs/BLUEPRINT.md` an
 Once approved (unless the user explicitly requested chat-only output):
 
 1. **Save the approved Blueprint to disk (`docs/BLUEPRINT.md`):**
-   - If `docs/BLUEPRINT.md` does not exist yet, write the approved 8-section Blueprint cleanly to `docs/BLUEPRINT.md`.
+   - If `docs/BLUEPRINT.md` does not exist yet, write the approved 9-section Blueprint cleanly to `docs/BLUEPRINT.md`.
    - If `docs/BLUEPRINT.md` already exists, ask whether to overwrite/update it or save as `docs/BLUEPRINT-<feature-slug>.md`.
    - Confirm the saved relative file path.
 2. **Print a ready-to-paste `gary-mastermind` Kickoff Prompt** inside a fenced markdown block containing:
@@ -101,6 +107,7 @@ Read `docs/BLUEPRINT.md` first — it contains our approved product scope, tech 
 - **Goal:** <1-2 sentence goal>
 - **Stack & Boundaries:** <chosen stack + key modules>
 - **Shared Lock Candidates:** <files/interfaces to freeze before parallel work>
+- **Security needs:** <what the app must protect, or "nothing">
 - **Verification Command(s):** `<exact test/lint command>`
 
 Please:

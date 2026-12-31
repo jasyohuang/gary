@@ -292,7 +292,7 @@ fn multi_model_routing_slim_prompt_worker_repo_context_and_v4_to_v5_migration() 
             let mut conn = Connection::open(&db_path).unwrap();
             migrate(&mut conn).expect("migrate v4 -> v5");
             let ver: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-            assert_eq!(ver, 5);
+            assert_eq!(ver, 6);
             let meta_cnt: i64 = conn
                 .query_row("SELECT COUNT(*) FROM meta WHERE key = 'last_index_ms'", [], |r| r.get(0))
                 .unwrap();

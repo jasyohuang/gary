@@ -54,7 +54,7 @@ pub fn render(frame: &mut Frame, size: Rect, scroll: u16, cfg: &TuiConfig) -> u1
 
     let lines: Vec<Line> = [
         heading("Moving around", pal.mint),
-        key("1 - 5 / Tab", "Switch views (Home, Tasks, Files, Review, Plan)"),
+        key("1 - 6 / Tab", "Switch views (Home, Tasks, Files, Review, Plan, Security)"),
         key("Up/Dn / j/k", "Move selection (or scroll the details panel)"),
         key("g/G / Home/End", "Jump to the top or bottom"),
         key("Ctrl+U / Ctrl+D", "Scroll half-page up / down"),
@@ -74,6 +74,7 @@ pub fn render(frame: &mut Frame, size: Rect, scroll: u16, cfg: &TuiConfig) -> u1
         key("Space / h", "In Files: open or close a folder / go to its parent"),
         key("[ / ]", "In Review: previous / next change"),
         key("M / X", "In Review: merge (y confirms) / send back with notes"),
+        key("c / e", "In Security: check now / ignore a finding, or stop ignoring it"),
         key("p", "Switch project"),
         vec![Line::from("")],
         heading("Options when starting gary tui", pal.mint),

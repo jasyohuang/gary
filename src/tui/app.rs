@@ -22,6 +22,8 @@ use crate::graph;
 use crate::graph::query::{
     GraphSlice, ModuleCouplingRow, file_neighbors, module_coupling_table, query_graph,
 };
+use crate::security::overview::{self, SecurityOverview};
+use crate::security::{Finding, gate, store as findings};
 use crate::store::Store;
 use crate::store::paths::{ProjectPaths, gary_data_dir};
 use crate::store::registry::{self, RegistryEntry};
@@ -38,10 +40,12 @@ pub enum Tab {
     Radar,
     Gate,
     Plan,
+    Security,
 }
 
 impl Tab {
-    pub const ALL: &'static [Tab] = &[Tab::Pulse, Tab::Board, Tab::Radar, Tab::Gate, Tab::Plan];
+    pub const ALL: &'static [Tab] = 
+        &[Tab::Pulse, Tab::Board, Tab::Radar, Tab::Gate, Tab::Plan, Tab::Security];
 
     pub fn title(&self) -> &'static str {
         match self {
@@ -50,6 +54,7 @@ impl Tab {
             Tab::Radar => "3 Files",
             Tab::Gate => "4 Review",
             Tab::Plan => "5 Plan",
+            Tab::Security => "6 Security",
         }
     }
 
@@ -59,17 +64,19 @@ impl Tab {
             Tab::Board => Tab::Radar,
             Tab::Radar => Tab::Gate,
             Tab::Gate => Tab::Plan,
-            Tab::Plan => Tab::Pulse,
+            Tab::Plan => Tab::Security,
+            Tab::Security => Tab::Pulse,
         }
     }
 
     pub fn prev(self) -> Self {
         match self {
-            Tab::Pulse => Tab::Plan,
+            Tab::Pulse => Tab::Security,
             Tab::Board => Tab::Pulse,
             Tab::Radar => Tab::Board,
             Tab::Gate => Tab::Radar,
             Tab::Plan => Tab::Gate,
+            Tab::Security => Tab::Plan,
         }
     }
 }
@@ -142,6 +149,17 @@ pub enum Modal {
         task_id: String,
         input: String,
     },
+    /// Merge although these serious security problems are open, with a reason.
+    MergeAnyway {
+        task_id: String,
+        finding_ids: Vec<String>,
+        input: String,
+    },
+    IgnoreFinding {
+        finding_id: String,
+        title: String,
+        input: String,
+    },
     Messages {
         scroll: u16,
     },
@@ -173,6 +191,8 @@ pub enum PaletteAction {
     TabRadar,
     TabGate,
     TabPlan,
+    TabSecurity,
+    CheckSecurity,
     ToggleInspector,
     TogglePause,
     ToggleMouse,
@@ -207,6 +227,8 @@ pub const PALETTE_ITEMS: &[PaletteItem] = &[
     PaletteItem { label: "Go to Files (locks, conflicts, dependencies)", shortcut: "3", action: PaletteAction::TabRadar },
     PaletteItem { label: "Go to Review (check and merge)", shortcut: "4", action: PaletteAction::TabGate },
     PaletteItem { label: "Go to Plan (order of work and progress)", shortcut: "5", action: PaletteAction::TabPlan },
+    PaletteItem { label: "Go to Security (problems and what was checked)", shortcut: "6", action: PaletteAction::TabSecurity },
+    PaletteItem { label: "Check the project for security problems", shortcut: "c", action: PaletteAction::CheckSecurity },
     PaletteItem { label: "Toggle inspector drawer", shortcut: "i", action: PaletteAction::ToggleInspector },
     PaletteItem { label: "Pause / resume live polling", shortcut: "z", action: PaletteAction::TogglePause },
     PaletteItem { label: "Open session message log", shortcut: "L", action: PaletteAction::ShowMessages },
@@ -259,6 +281,9 @@ pub struct TuiSnapshot {
     pub pending_takeover: Option<TakeoverRequest>,
     pub plans: Vec<PlanRecord>,
     pub active_plan_id: Option<String>,
+    pub security: Option<SecurityOverview>,
+    /// Open security problems of tasks that are not merged yet.
+    pub task_security: HashMap<String, Vec<Finding>>,
 }
 
 pub struct AppState {
@@ -279,6 +304,7 @@ pub struct AppState {
     pub selected_radar: usize,
     pub selected_gate: usize,
     pub selected_plan: usize,
+    pub selected_security: usize,
     pub selected_plan_filter: Option<String>,
     pub collapsed_radar_dirs: HashSet<String>,
     tracked_pulse_id: Option<String>,
@@ -286,6 +312,7 @@ pub struct AppState {
     tracked_radar_path: Option<String>,
     tracked_gate_id: Option<String>,
     tracked_plan_id: Option<String>,
+    tracked_finding_id: Option<String>,
     pub modal: Modal,
     /// How far the help window can scroll at its current size, set when it is drawn.
     pub help_max_scroll: Cell<u16>,
@@ -327,6 +354,7 @@ impl AppState {
             selected_radar: 0,
             selected_gate: 0,
             selected_plan: 0,
+            selected_security: 0,
             selected_plan_filter: None,
             collapsed_radar_dirs: HashSet::new(),
             tracked_pulse_id: None,
@@ -334,6 +362,7 @@ impl AppState {
             tracked_radar_path: None,
             tracked_gate_id: None,
             tracked_plan_id: None,
+            tracked_finding_id: None,
             modal: Modal::None,
             help_max_scroll: Cell::new(0),
             snoozed_takeover_id: None,
@@ -743,6 +772,31 @@ impl AppState {
             .collect()
     }
 
+    /// What the Security view lists: open problems, then the ignored ones.
+    pub fn filtered_findings(&self) -> Vec<&Finding> {
+        let q = self.filter_text.trim().to_ascii_lowercase();
+        let all = self.snapshot.security.iter().flat_map(|s| &s.findings);
+        let mut found: Vec<&Finding> = all
+            .filter(|f| {
+                q.is_empty()
+                    || f.title.to_ascii_lowercase().contains(&q)
+                    || f.file_path.to_ascii_lowercase().contains(&q)
+                    || f.finding_id.starts_with(&q)
+            })
+            .collect();
+        found.sort_by_key(|f| f.ignored_reason.is_some());
+        found
+    }
+
+    /// Serious problems that stop merging `task_id`.
+    pub fn blocking_findings(&self, task_id: &str) -> Vec<&Finding> {
+        if !gate::is_strict(&self.store) {
+            return Vec::new();
+        }
+        let all = self.snapshot.task_security.get(task_id).into_iter().flatten();
+        all.filter(|f| f.is_blocking()).collect()
+    }
+
     /// Resolved plan ID currently focused in the Plan view (`None` means All Plans).
     pub fn effective_plan_id(&self) -> Option<&str> {
         match self.selected_plan_filter.as_deref() {
@@ -860,6 +914,8 @@ impl AppState {
                 .ordered_plan_tasks()
                 .get(self.selected_plan)
                 .map(|t| t.task_id.clone()),
+            // A finding stays when its task is over, so nothing may be done to that task here.
+            Tab::Security => None,
         }
     }
 
@@ -913,6 +969,7 @@ impl AppState {
             Tab::Radar => self.radar_tree_entries().len(),
             Tab::Gate => self.filtered_gate_tasks().len(),
             Tab::Plan => self.ordered_plan_tasks().len(),
+            Tab::Security => self.filtered_findings().len(),
         }
     }
 
@@ -923,6 +980,7 @@ impl AppState {
             Tab::Radar => &mut self.selected_radar,
             Tab::Gate => &mut self.selected_gate,
             Tab::Plan => &mut self.selected_plan,
+            Tab::Security => &mut self.selected_security,
         }
     }
 
@@ -1051,6 +1109,8 @@ impl AppState {
             .ordered_plan_tasks()
             .get(self.selected_plan)
             .map(|t| t.task_id.clone());
+        self.tracked_finding_id =
+            self.filtered_findings().get(self.selected_security).map(|f| f.finding_id.clone());
     }
 
     pub fn clamp_selections(&mut self) {
@@ -1093,6 +1153,11 @@ impl AppState {
             .collect();
         self.selected_plan =
             reconcile_selection(&pl_ids, self.selected_plan, &mut self.tracked_plan_id);
+
+        let f_ids: Vec<String> =
+            self.filtered_findings().iter().map(|f| f.finding_id.clone()).collect();
+        self.selected_security =
+            reconcile_selection(&f_ids, self.selected_security, &mut self.tracked_finding_id);
     }
 
     pub fn switch_project(&mut self, entry: &RegistryEntry) -> anyhow::Result<()> {
@@ -1106,6 +1171,7 @@ impl AppState {
         self.selected_radar = 0;
         self.selected_gate = 0;
         self.selected_plan = 0;
+        self.selected_security = 0;
         self.collapsed_radar_dirs.clear();
         self.recompute_collisions()?;
         self.refresh_snapshot()?;
@@ -1264,6 +1330,11 @@ impl AppState {
                 self.tab = Tab::Plan;
                 self.inspector_focused = false;
             }
+            PaletteAction::TabSecurity => {
+                self.tab = Tab::Security;
+                self.inspector_focused = false;
+            }
+            PaletteAction::CheckSecurity => self.check_security(),
             PaletteAction::ToggleInspector => {
                 self.show_inspector = !self.show_inspector;
                 if !self.show_inspector {
@@ -1330,16 +1401,7 @@ impl AppState {
                 Err(e) => self.set_toast(format!("Index error: {e}")),
             },
             PaletteAction::MergeReview => {
-                if let Some(t) = self.filtered_gate_tasks().get(self.selected_gate).cloned() {
-                    let branch = t
-                        .branch_name
-                        .clone()
-                        .unwrap_or_else(|| format!("gary/{}", t.task_id));
-                    self.modal = Modal::ConfirmMerge {
-                        task_id: t.task_id.clone(),
-                        branch,
-                    };
-                } else {
+                if !self.ask_merge() {
                     self.set_toast("No task waiting for review");
                 }
             }
@@ -1378,15 +1440,90 @@ impl AppState {
         tasks::merge_target(&self.store, task_id).unwrap_or_else(|_| "HEAD".to_string())
     }
 
+    /// Open the question that fits the selected task in Review. `false` if there is none.
+    pub fn ask_merge(&mut self) -> bool {
+        let Some(t) = self.filtered_gate_tasks().get(self.selected_gate).copied().cloned() else {
+            return false;
+        };
+        let task_id = t.task_id;
+        let finding_ids: Vec<String> =
+            self.blocking_findings(&task_id).iter().map(|f| f.finding_id.clone()).collect();
+        self.modal = if finding_ids.is_empty() {
+            let branch = t.branch_name.unwrap_or_else(|| format!("gary/{task_id}"));
+            Modal::ConfirmMerge { task_id, branch }
+        } else {
+            Modal::MergeAnyway { task_id, finding_ids, input: String::new() }
+        };
+        true
+    }
+
+    pub fn check_security(&mut self) {
+        match overview::run_check(&mut self.store) {
+            Ok(()) => {
+                let _ = self.refresh_snapshot();
+                let open = self.snapshot.security.as_ref().map_or(0, |s| s.open());
+                self.notify_success(match open {
+                    0 => "Security check done: no open problems".to_string(),
+                    1 => "Security check done: 1 open problem".to_string(),
+                    n => format!("Security check done: {n} open problems"),
+                });
+            }
+            Err(e) => self.notify_error(format!("Security check failed: {e}")),
+        }
+    }
+
+    /// Ask for the reason to ignore the selected finding, or stop ignoring it.
+    pub fn toggle_ignored_finding(&mut self) {
+        let Some(f) = self.filtered_findings().get(self.selected_security).copied().cloned() else {
+            self.set_toast("No finding selected");
+            return;
+        };
+        if f.ignored_reason.is_none() {
+            self.modal =
+                Modal::IgnoreFinding { finding_id: f.finding_id, title: f.title, input: String::new() };
+            return;
+        }
+        match findings::stop_ignoring(&mut self.store, &f.finding_id) {
+            Ok(_) => {
+                let _ = self.refresh_snapshot();
+                self.notify_info("The finding counts again");
+            }
+            Err(e) => self.notify_error(format!("Failed: {e}")),
+        }
+    }
+
+    pub fn confirm_ignore_finding(&mut self, finding_id: &str, reason: &str) {
+        match findings::ignore_by_person(&mut self.store, finding_id, reason) {
+            Ok(_) => {
+                let _ = self.refresh_snapshot();
+                self.notify_success("Finding ignored. It stays listed with your reason");
+            }
+            Err(e) => self.notify_error(format!("Nothing was ignored: {e}")),
+        }
+    }
+
     pub fn confirm_merge(&mut self, task_id: &str) {
+        self.merge(task_id, None);
+    }
+
+    pub fn confirm_merge_anyway(&mut self, task_id: &str, finding_ids: &[String], reason: &str) {
+        self.merge(task_id, Some(&gate::Override { reason, finding_ids }));
+    }
+
+    fn merge(&mut self, task_id: &str, accepted: Option<&gate::Override>) {
         let target = self.merge_target(task_id);
-        match tasks::approve(&mut self.store, None, task_id, Some("approved in the terminal dashboard")) {
+        let note = Some("approved in the terminal dashboard");
+        match tasks::approve_with_override(&mut self.store, None, task_id, note, accepted) {
             Ok(_) => {
                 let _ = self.recompute_collisions();
                 let _ = self.refresh_snapshot();
                 self.notify_success(format!("Merged {task_id} into {target}"));
             }
-            Err(e) => self.notify_error(format!("Merge failed: {e}")),
+            Err(e) => {
+                // The check before merging may have found problems that are not shown yet.
+                let _ = self.refresh_snapshot();
+                self.notify_error(format!("Merge failed: {e}"));
+            }
         }
     }
 
@@ -1824,6 +1961,15 @@ pub fn load_snapshot(
         }
     }
 
+    let security = Some(overview::load(&conn, &store.paths.root));
+    let mut task_security = HashMap::new();
+    for t in tasks.iter().filter(|t| t.status != "done") {
+        let found = findings::task_findings(&conn, &t.task_id).unwrap_or_default();
+        if !found.is_empty() {
+            task_security.insert(t.task_id.clone(), found);
+        }
+    }
+
     Ok(TuiSnapshot {
         sessions,
         tasks,
@@ -1847,5 +1993,7 @@ pub fn load_snapshot(
         pending_takeover,
         plans,
         active_plan_id,
+        security,
+        task_security,
     })
 }

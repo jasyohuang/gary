@@ -115,7 +115,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
         ));
     }
 
-    let tab_line = if area.width < 64 {
+    let tab_line = if area.width < 72 {
         let active_idx = Tab::ALL.iter().position(|t| *t == app.tab).unwrap_or(0) + 1;
         Line::from(vec![
             Span::raw(" "),

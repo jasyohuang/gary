@@ -143,7 +143,7 @@ fn embedded_skills_have_complete_contracts_and_guardrails() {
         "recommended_model",
         "Rejected ideas",
         "Project words",
-        "two separate parts",
+        "three separate parts",
         "where to test",
         "git diff <base_branch>...gary/<task_id>",
         "check in `sync_state` that the task is `done`",

@@ -16,6 +16,9 @@ use crate::graph::overview::RepoOverview;
 use crate::graph::query::ActiveLockInfo;
 use crate::provision::doctor::{CheckStatus, DoctorReport};
 use crate::provision::{CliTarget, SetupReport};
+use crate::security::Finding;
+use crate::security::overview::SecurityOverview;
+use crate::security::rules::Severity;
 
 type Lines = Vec<Line<'static>>;
 
@@ -522,11 +525,17 @@ pub fn config(look: Look, root: &str, cfg: &WorkflowConfig, max: usize) -> Lines
         "tui_gate" => "Only me".to_string(),
         other => other.to_string(),
     };
+    let security = match cfg.security_policy.as_str() {
+        "block" => "Stop leaked keys and serious problems".to_string(),
+        "warn" => "Only warn".to_string(),
+        other => other.to_string(),
+    };
     for (label, text) in [
         ("AI tools", or(cfg.preferred_llms.join(", "), "Any")),
         ("Workers", cfg.max_parallel_workers.to_string()),
         ("Review", review),
         ("Merging", merging),
+        ("Security", security),
         ("Test command", or(cfg.test_command.clone(), "none")),
         ("Project rules", or(cfg.project_notes.clone(), "none")),
     ] {
@@ -546,6 +555,101 @@ fn tool_name(id: &str) -> String {
         Ok(target) => target.display_name().to_string(),
         Err(_) => id.to_string(),
     }
+}
+
+/// One finding: what it is, where, and how to fix it.
+fn finding(look: Look, f: &Finding, max: usize) -> Lines {
+    let (mark, style) = match (f.ignored_reason.is_some(), f.severity) {
+        (true, _) => (look.pick("·", "-"), ui::dim()),
+        (_, Severity::MustFix) => (look.pick("✗", "x"), ui::bad()),
+        (_, Severity::ShouldFix) => ("!", ui::warn()),
+    };
+    let first = vec!["  ".into(), Span::styled(mark, style.bold()), " ".into()];
+    let indent = || vec![Span::raw("    ")];
+    let mut lines = wrapped(first, indent(), &clean(&f.title), ui::bold(), max);
+    let mut detail = |text: &str, style| lines.extend(wrapped(indent(), indent(), &clean(text), style, max));
+    detail(&f.place(), ui::accent());
+    if !f.snippet.is_empty() {
+        detail(&f.snippet, ui::plain());
+    }
+    match &f.ignored_reason {
+        Some(reason) => detail(&format!("Ignored: {reason}"), ui::dim()),
+        None => {
+            detail(&f.why, ui::dim());
+            if !f.fix.is_empty() {
+                detail(&format!("Fix: {}", f.fix), ui::plain());
+            }
+        }
+    }
+    let task = f.task_id.as_ref().map(|t| format!(", from task {t}")).unwrap_or_default();
+    detail(&format!("ID {}{task}", f.finding_id), ui::dim());
+    lines.push(Line::default());
+    lines
+}
+
+fn findings(look: Look, all: &[Finding], max: usize) -> Lines {
+    let mut lines = Vec::new();
+    let groups: [(&str, fn(&Finding) -> bool); 4] = [
+        ("Must fix", |f| f.is_blocking()),
+        ("Should fix", |f| f.severity == Severity::ShouldFix && f.ignored_reason.is_none() && !f.from_before),
+        ("There before Gary's first check", |f| {
+            f.severity == Severity::ShouldFix && f.ignored_reason.is_none() && f.from_before
+        }),
+        ("Ignored", |f| f.ignored_reason.is_some()),
+    ];
+    for (name, belongs) in groups {
+        let some: Vec<&Finding> = all.iter().filter(|f| belongs(f)).collect();
+        if some.is_empty() {
+            continue;
+        }
+        lines.extend([title(&format!("{name} ({})", some.len())), Line::default()]);
+        some.iter().for_each(|f| lines.extend(finding(look, f, max)));
+    }
+    lines
+}
+
+pub fn task_security(look: Look, id: &str, all: &[Finding], max: usize) -> Lines {
+    if all.is_empty() {
+        let text = format!("The security check found nothing in what {id} committed.");
+        return note(&text, max);
+    }
+    let mut lines = findings(look, all, max);
+    lines.pop();
+    lines
+}
+
+pub fn security(look: Look, seen: &SecurityOverview, max: usize) -> Lines {
+    let mut lines = findings(look, &seen.findings, max);
+    if seen.open() == 0 {
+        let text = "No open problems in what Gary can check.";
+        lines.splice(0..0, [Line::from(vec!["  ".into(), Span::styled(text, ui::good().bold())]), Line::default()]);
+    }
+    lines.extend([title("What was checked"), Line::default()]);
+    for c in &seen.checks {
+        let (mark, style) = match c.state.as_str() {
+            "ok" => (ui::done_mark(look), ui::dim()),
+            "partial" => (Span::styled("!", ui::warn().bold()), ui::plain()),
+            _ => (Span::styled(look.pick("○", "o"), ui::dim()), ui::dim()),
+        };
+        let first = vec!["  ".into(), mark, " ".into(), Span::styled(format!("{:<25}", c.title), ui::bold())];
+        lines.extend(wrapped(first, vec![" ".repeat(29).into()], &clean(&c.detail), style, max));
+    }
+    if !seen.needs.is_empty() {
+        lines.extend([Line::default(), title("What this app must protect"), Line::default()]);
+        for need in &seen.needs {
+            let first = vec!["  ".into(), Span::styled(look.pick("›", ">"), ui::accent()), " ".into()];
+            lines.extend(wrapped(first, vec!["    ".into()], &clean(need), ui::plain(), max));
+        }
+    }
+    if seen.fixed_count > 0 {
+        lines.push(Line::default());
+        lines.extend(note(&format!("{} fixed so far.", seen.fixed_count), max));
+    }
+    if seen.open() > 0 {
+        lines.push(Line::default());
+        lines.extend(note("False alarm? `gary security ignore <ID> --reason \"...\"`", max));
+    }
+    lines
 }
 
 pub fn doctor(look: Look, report: &DoctorReport, max: usize) -> Lines {

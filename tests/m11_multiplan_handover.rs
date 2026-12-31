@@ -380,7 +380,7 @@ fn migration_v3_to_v4_backfills_legacy_plan_and_completed_workers() {
 
     gary::store::schema::migrate(&mut conn).unwrap();
     let ver: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-    assert_eq!(ver, 5);
+    assert_eq!(ver, 6);
 
     let (pid, title, status): (String, String, String) = conn
         .query_row("SELECT plan_id, title, status FROM plans WHERE plan_id = 'P001'", [], |r| {

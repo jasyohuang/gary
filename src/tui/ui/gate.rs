@@ -108,6 +108,18 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState) {
                     Span::raw(attempt.summary.trim().replace('\n', " ")),
                 ]));
             }
+            for f in app.snapshot.task_security.get(&t.task_id).into_iter().flatten() {
+                if f.ignored_reason.is_none() {
+                    let color = if f.is_blocking() { pal.red } else { pal.amber };
+                    lines.push(Line::from(vec![
+                        Span::styled(
+                            format!("{}: ", f.severity.label()),
+                            Style::default().fg(color).add_modifier(Modifier::BOLD),
+                        ),
+                        Span::raw(format!("{} in {}", f.title, f.place())),
+                    ]));
+                }
+            }
             lines.push(Line::from(""));
             if let Some(cached) = app.diff_cache.get(&t.task_id) {
                 if cached.lines.is_empty() {

@@ -269,6 +269,38 @@ pub fn render_reject_notes(
     }
 }
 
+/// Ask for a reason. `text` says what it is for, its first line highlighted.
+pub fn render_reason(
+    frame: &mut Frame,
+    area: Rect,
+    title: &str,
+    text: &[String],
+    input: &str,
+    action: &str,
+    cfg: &TuiConfig,
+) {
+    let pal = cfg.palette();
+    let bold = Style::default().fg(pal.red).add_modifier(Modifier::BOLD);
+    let cursor = if cfg.ascii { "_" } else { "▏" };
+    let mut lines: Vec<Line> = Vec::new();
+    for (i, line) in text.iter().enumerate() {
+        lines.push(Line::from(Span::styled(line.clone(), if i == 0 { bold } else { Style::default() })));
+    }
+    lines.extend([
+        Line::from(""),
+        Line::from(vec![Span::styled("> ", Style::default().fg(pal.cyan)), Span::raw(format!("{input}{cursor}"))]),
+        Line::from(""),
+        Line::from(Span::styled(
+            format!("Press Enter to {action}, Esc to cancel."),
+            theme::muted_style_cfg(cfg),
+        )),
+    ]);
+    let popup = grow_to_fit(centered_rect(72, 34, area), area, &lines);
+    frame.render_widget(Clear, popup);
+    let block = theme::modal_block(title, cfg);
+    frame.render_widget(Paragraph::new(lines).block(block).wrap(Wrap { trim: false }), popup);
+}
+
 pub fn render_project_switcher(
     frame: &mut Frame,
     area: Rect,

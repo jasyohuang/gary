@@ -9,6 +9,7 @@ pub mod palette;
 pub mod plan;
 pub mod pulse;
 pub mod radar;
+pub mod security;
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
@@ -51,6 +52,7 @@ pub fn draw(frame: &mut Frame, app: &AppState) {
         Tab::Radar => radar::render(frame, chunks[1], app),
         Tab::Gate => gate::render(frame, chunks[1], app),
         Tab::Plan => plan::render(frame, chunks[1], app),
+        Tab::Security => security::render(frame, chunks[1], app),
     }
 
     footer::render(frame, chunks[2], app);
@@ -78,6 +80,21 @@ pub fn draw(frame: &mut Frame, app: &AppState) {
         }
         Modal::RejectNotes { task_id, input } => {
             modal::render_reject_notes(frame, size, task_id, input, &app.config);
+        }
+        Modal::MergeAnyway { task_id, finding_ids, input } => {
+            let found = app.blocking_findings(task_id);
+            let shown = found.iter().filter(|f| finding_ids.contains(&f.finding_id));
+            let mut text = vec![format!("{task_id} has serious security problems:")];
+            text.extend(shown.map(|f| format!("- {} in {}", f.title, f.place())));
+            text.push("Press Esc, then X to send it back. To merge anyway, say why:".to_string());
+            modal::render_reason(frame, size, "Merge anyway", &text, input, "merge", &app.config);
+        }
+        Modal::IgnoreFinding { title, input, .. } => {
+            let text = [
+                format!("Ignore \"{title}\"?"),
+                "It stays listed with your reason, and no longer stops merging. Why is it safe?".to_string(),
+            ];
+            modal::render_reason(frame, size, "Ignore finding", &text, input, "ignore", &app.config);
         }
         Modal::Messages { scroll } => {
             modal::render_message_log(frame, size, &app.message_log, *scroll, &app.config);

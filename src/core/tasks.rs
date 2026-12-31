@@ -16,6 +16,7 @@ use crate::core::plan::{self, PlanRecord};
 use crate::core::sessions::{self, Role, SessionRecord, TakeoverRequest};
 use crate::graph::overview::{self, RepoOverview};
 use crate::graph::query::{ActiveLockInfo, GraphSlice, query_graph_capped};
+use crate::security::{self, gate, guidance, store as findings};
 use crate::store::Store;
 use crate::util::now_ms;
 use crate::worktree;
@@ -109,6 +110,15 @@ pub struct ClaimResult {
     /// Set when another unmerged task owns some of the same files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overlap_warning: Option<String>,
+    /// Security rules that fit this task.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub security_rules: Vec<String>,
+    /// What the blueprint says the app must protect.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub security_needs: Vec<String>,
+    /// Problems that earlier work on this task left open.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub security_findings: Vec<String>,
     /// By far the longest field, so it stays last: clients may cut off long replies.
     pub graph_slices: Vec<GraphSlice>,
 }
@@ -139,6 +149,12 @@ pub struct SyncReviewBrief {
     /// Branch the task started from and merges into. Absent if it was not recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_branch: Option<String>,
+    /// What the automatic security check found in this task's changes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub security_findings: Vec<String>,
+    /// Whether an AI already recorded its security review of this submission.
+    #[serde(default)]
+    pub security_reviewed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -903,6 +919,10 @@ pub fn claim_task(
     };
     let repo_context = if ctx.is_empty() { None } else { Some(ctx) };
 
+    let security_rules = guidance::rules_for(&task);
+    let security_needs = guidance::needs(&store.paths.root);
+    let security_findings = finding_lines(&store.conn, &task.task_id)?;
+
     Ok(ClaimResult {
         task,
         worktree_path: wt_path.to_string_lossy().into_owned(),
@@ -912,8 +932,17 @@ pub fn claim_task(
         locks,
         repo_context,
         overlap_warning,
+        security_rules,
+        security_needs,
+        security_findings,
         graph_slices,
     })
+}
+
+/// The open findings of a task, one line each. Those a person ignored are left out.
+fn finding_lines(conn: &Connection, task_id: &str) -> anyhow::Result<Vec<String>> {
+    let open = findings::task_findings(conn, task_id)?;
+    Ok(open.iter().filter(|f| f.ignored_reason.is_none()).map(|f| f.for_agent()).collect())
 }
 
 /// Undo a claim whose worktree could not be created.
@@ -1060,6 +1089,10 @@ pub fn submit(
         );
     }
 
+    // Before the task leaves the worker, so that the one who wrote a problem also fixes it.
+    let own_branch = task.branch_name.clone().unwrap_or_else(|| format!("gary/{task_id}"));
+    gate::before_submit(store, task_id, &own_branch)?;
+
     let diff_summary = best_effort_diff_stat(store, &task);
     let sess = sessions::get_session(&store.conn, session_id)?;
     let model = sess.and_then(|s| s.model);
@@ -1101,6 +1134,25 @@ pub fn merge_target(store: &Store, task_id: &str) -> anyhow::Result<String> {
     Ok(current.unwrap_or_else(|| "detached HEAD".to_string()))
 }
 
+/// Record what the mastermind found when it reviewed a submission for security (`Mastermind`
+/// only). Serious findings stop the merge like those of the automatic check.
+pub fn record_security_review(
+    store: &mut Store,
+    session_id: &str,
+    task_id: &str,
+    summary: &str,
+    found: &[findings::AiFinding],
+) -> anyhow::Result<Vec<security::Finding>> {
+    let session =
+        sessions::require_role(&store.conn, session_id, Role::Mastermind, "submit_or_review(security_review)")?;
+    let task = brief::get_task(&store.conn, task_id)?
+        .ok_or_else(|| anyhow::anyhow!("task '{task_id}' not found"))?;
+    if task.status != "review" {
+        bail!("task '{task_id}' is '{}', expected 'review'", task.status);
+    }
+    findings::save_ai_review(store, task_id, session.model.as_deref(), summary, found)
+}
+
 /// Approve a `review` task and merge it into the branch it started from (`Mastermind` or
 /// human `None`). Refuses if another branch is checked out in the main checkout.
 /// A mastermind session may approve only when `merge_policy` is `mastermind_approve`.
@@ -1109,6 +1161,18 @@ pub fn approve(
     actor_session_id: Option<&str>,
     task_id: &str,
     notes: Option<&str>,
+) -> anyhow::Result<TaskRecord> {
+    approve_with_override(store, actor_session_id, task_id, notes, None)
+}
+
+/// [`approve`], for a person who decided to merge although serious security problems are open.
+/// A mastermind session can never use `accepted`.
+pub fn approve_with_override(
+    store: &mut Store,
+    actor_session_id: Option<&str>,
+    task_id: &str,
+    notes: Option<&str>,
+    accepted: Option<&gate::Override>,
 ) -> anyhow::Result<TaskRecord> {
     if let Some(sid) = actor_session_id {
         sessions::require_role(&store.conn, sid, Role::Mastermind, "submit_or_review(approve)")?;
@@ -1138,12 +1202,15 @@ pub fn approve(
         .map(PathBuf::from)
         .unwrap_or_else(|| store.paths.worktrees_dir.join(task_id));
 
+    let override_reason =
+        gate::before_merge(store, task_id, &branch, actor_session_id.is_none(), accepted)?;
+
     let recorded = store.get_meta(&worktree::base_branch_key(task_id))?;
     worktree::merge_task_branch(&store.paths, &branch, recorded.as_deref())?;
     worktree::remove_worktree(&store.paths, &wt_path)?;
 
     let now = now_ms();
-    store.tx(|tx| {
+    let merged = store.tx(|tx| {
         tx.execute(
             "UPDATE tasks
              SET status = 'done', assigned_session_id = NULL, updated_at = ?1
@@ -1163,8 +1230,14 @@ pub fn approve(
                 params![format!("review_note:{task_id}"), n.trim()],
             )?;
         }
+        findings::after_merge_tx(tx, task_id, override_reason.as_deref())?;
         get_task_tx(tx, task_id)?.ok_or_else(|| anyhow::anyhow!("task '{task_id}' vanished"))
-    })
+    })?;
+    // The merge is done, so a check that fails must not look like a failed merge.
+    if let Err(e) = security::overview::run_quick_check(store) {
+        tracing::warn!("security check after merging {task_id} failed: {e:#}");
+    }
+    Ok(merged)
 }
 
 /// Reject a `review` task (`Mastermind` or human `None`). After 3 rejections,
@@ -1473,6 +1546,8 @@ pub fn sync_state_with_checkpoint(
                 spec: t.spec.clone(),
                 acceptance_criteria: t.acceptance_criteria.clone(),
                 base_branch: store.get_meta(&worktree::base_branch_key(&t.task_id))?,
+                security_findings: finding_lines(&store.conn, &t.task_id)?,
+                security_reviewed: findings::is_reviewed(&store.conn, &t.task_id)?,
             });
         } else if t.status == "in_progress" {
             in_progress_tasks.push(t);

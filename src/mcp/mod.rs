@@ -22,6 +22,7 @@ use crate::core::mastermind::MastermindDocPatch;
 use crate::core::sessions::{self, RegisterOutcome, Role, TakeoverRequest};
 use crate::core::tasks::{self, LockInput, PlanSpec, TaskInput};
 use crate::graph;
+use crate::security::store::AiFinding;
 use crate::store::Store;
 use crate::store::paths::{self, ProjectPaths, StoreMode};
 
@@ -220,11 +221,25 @@ pub struct LogCheckpointParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct SecurityFindingInput {
+    /// The problem in a few plain words, e.g. "Any signed-in user can read other users' orders"
+    pub title: String,
+    /// "must_fix" (someone could steal, change or destroy data; blocks the merge) or "should_fix"
+    pub severity: String,
+    pub file_path: String,
+    pub line: Option<i64>,
+    /// How it can be misused, and how to fix it
+    pub detail: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct SubmitOrReviewParams {
     pub task_id: String,
-    /// Worker: "submit"; Mastermind: "approve" or "reject"
+    /// Worker: "submit"; Mastermind: "security_review", "approve" or "reject"
     pub action: String,
     pub notes: Option<String>,
+    /// For "security_review": the security problems you found in the task's changes. An empty list means you looked and found none.
+    pub security_findings: Option<Vec<SecurityFindingInput>>,
     /// Session ID returned by register_session
     pub session_id: Option<String>,
 }
@@ -757,7 +772,7 @@ impl GaryServer {
         .await
     }
 
-    #[tool(description = "Role-split gate: workers call action='submit'; mastermind calls action='approve' (only when merge_policy is mastermind_approve; otherwise a human approves in the Gate) or 'reject'.")]
+    #[tool(description = "Role-split gate: workers call action='submit'; mastermind calls action='security_review' (record the security_findings of its review), 'approve' (only when merge_policy is mastermind_approve; otherwise a human approves in the Gate) or 'reject'.")]
     async fn submit_or_review(
         &self,
         Parameters(p): Parameters<SubmitOrReviewParams>,
@@ -767,11 +782,34 @@ impl GaryServer {
             "submit" => SessionHint::Worker {
                 task_id: Some(p.task_id.clone()),
             },
-            "approve" | "reject" => SessionHint::Mastermind,
+            "security_review" | "approve" | "reject" => SessionHint::Mastermind,
             _ => SessionHint::Any,
         };
         self.run_with_session(p.session_id, None, hint, move |store, sid| {
-            match action_norm.as_str() {
+            if action_norm == "security_review" {
+                let found: Vec<AiFinding> = p
+                    .security_findings
+                    .ok_or_else(|| anyhow::anyhow!("pass security_findings; an empty list means you looked and found none"))?
+                    .into_iter()
+                    .map(|f| AiFinding {
+                        title: f.title,
+                        severity: f.severity,
+                        file_path: f.file_path,
+                        line: f.line,
+                        detail: f.detail,
+                    })
+                    .collect();
+                let notes = p.notes.as_deref().unwrap_or("");
+                let open = tasks::record_security_review(store, sid, &p.task_id, notes, &found)?;
+                let blocks = open.iter().any(|f| f.is_blocking());
+                return Ok(serde_json::json!({
+                    "task_id": p.task_id,
+                    "recorded": found.len(),
+                    "blocks_merge": blocks && crate::security::gate::is_strict(store),
+                    "open_findings": open.iter().map(|f| f.for_agent()).collect::<Vec<_>>(),
+                }));
+            }
+            let task = match action_norm.as_str() {
                 "submit" => tasks::submit(store, sid, &p.task_id, p.notes.as_deref()),
                 "approve" => tasks::approve(store, Some(sid), &p.task_id, p.notes.as_deref()),
                 "reject" => tasks::reject(
@@ -781,9 +819,10 @@ impl GaryServer {
                     p.notes.as_deref().unwrap_or("rejected by mastermind"),
                 ),
                 other => anyhow::bail!(
-                    "invalid action '{other}': expected 'submit' (worker) or 'approve'/'reject' (mastermind)"
+                    "invalid action '{other}': expected 'submit' (worker) or 'security_review'/'approve'/'reject' (mastermind)"
                 ),
-            }
+            }?;
+            Ok(serde_json::to_value(task)?)
         })
         .await
     }
@@ -798,7 +837,7 @@ impl ServerHandler for GaryServer {
                 "G.A.R.Y. Air-Traffic Control MCP server. First call register_session(role, model, repo_path?) \
                  and save the returned session_id — pass session_id on subsequent tool calls so multiple conversations \
                  sharing one MCP server stay isolated. Mastermind uses query_graph, plan_tasks, sync_state, \
-                 submit_or_review(approve|reject). Workers use claim_task, query_graph, log_checkpoint, submit_or_review(submit).",
+                 submit_or_review(security_review|approve|reject). Workers use claim_task, query_graph, log_checkpoint, submit_or_review(submit).",
             )
     }
 

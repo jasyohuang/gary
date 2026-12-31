@@ -4,6 +4,7 @@ use std::process::ExitCode;
 use clap::{Args, Subcommand};
 
 use crate::core::locks;
+use crate::security::{self, gate, store as findings};
 use crate::store::Store;
 use crate::util::git;
 use crate::worktree;
@@ -16,7 +17,7 @@ pub struct HookArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum HookKind {
-    /// Enforce module locks on staged files inside gary/* worktree branches
+    /// Enforce module locks and refuse leaked keys in staged files inside gary/* worktree branches
     PreCommit,
 }
 
@@ -39,9 +40,10 @@ fn run_pre_commit(repo: &Path) -> anyhow::Result<bool> {
         return Ok(true);
     };
 
-    let store = match Store::open(repo) {
+    let mut store = match Store::open(repo) {
         Ok(s) => s,
-        Err(_) => return Ok(true),
+        // Locks cannot be checked without the database, but keys can.
+        Err(_) => return Ok(!stops_for_keys(repo, None, task_id, &worktree::staged_files(repo)?)?),
     };
 
     let staged = worktree::staged_own_files(repo, &store.conn, task_id)?;
@@ -50,8 +52,9 @@ fn run_pre_commit(repo: &Path) -> anyhow::Result<bool> {
     }
 
     let violations = locks::check_staged_violations(&store.conn, Some(task_id), &staged)?;
+    let keys = stops_for_keys(repo, Some(&mut store), task_id, &staged)?;
     if violations.is_empty() {
-        return Ok(true);
+        return Ok(!keys);
     }
 
     for v in &violations {
@@ -61,4 +64,34 @@ fn run_pre_commit(repo: &Path) -> anyhow::Result<bool> {
         );
     }
     Ok(false)
+}
+
+/// Report passwords and keys that this commit adds. `true` if the commit must stop.
+fn stops_for_keys(
+    repo: &Path,
+    mut store: Option<&mut Store>,
+    task_id: &str,
+    staged: &[String],
+) -> anyhow::Result<bool> {
+    let mut found = security::check_staged(repo, staged)?;
+    let mut strict = true;
+    if let Some(store) = store.as_deref_mut() {
+        findings::mark_ignored(&store.conn, &mut found)?;
+        strict = gate::is_strict(store);
+    }
+    found.retain(|f| f.is_blocking());
+    if found.is_empty() {
+        return Ok(false);
+    }
+    if let Some(store) = store {
+        // Only so that a person can see it; the commit stops either way.
+        let _ = findings::save_stopped_commit(store, task_id, &found);
+    }
+    let list = gate::describe(&found.iter().collect::<Vec<_>>());
+    if strict {
+        eprintln!("GARY: this commit was stopped because it contains passwords or keys:{list}\n{}", gate::FALSE_ALARM);
+    } else {
+        eprintln!("GARY: warning, this commit contains passwords or keys:{list}");
+    }
+    Ok(strict)
 }

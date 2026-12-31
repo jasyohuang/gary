@@ -59,7 +59,7 @@ Connects Gary to the AI tools you already have, installs the playbooks and check
 The heart of Gary. It keeps the plan, hands out tasks, enforces locks, notices when an assistant has gone quiet and controls what may be merged.
 
 - Files: src/core, assets/map
-- Connects to: Notebook (saves every change), Workbenches (gives each task its own copy), Code reader (finds the code a task touches)
+- Connects to: Notebook (saves every change), Workbenches (gives each task its own copy), Security guard (checks work before it is submitted or merged), Code reader (finds the code a task touches)
 
 ### Code reader
 
@@ -74,6 +74,13 @@ Gives every task its own copy of the project, using a Git feature called worktre
 
 - Files: src/worktree, src/util, assets/hooks
 - Connects to: Notebook (looks up the locks and where the copies live)
+
+### Security guard
+
+Looks for leaked passwords and keys, dangerous code and risky settings, without internet. It gives every worker safety rules for its task and stops serious problems before they are submitted or merged.
+
+- Files: src/security
+- Connects to: Notebook (remembers what it found), Workbenches (looks only at what a task changed)
 
 ### Notebook
 
@@ -117,6 +124,13 @@ Read the changes side by side, then accept them or send them back. By default on
 
 - Status: working
 - Uses: Watchtower, Desktop app, Task desk
+
+### Keep the app safe
+
+Gary checks what each worker wrote for common security mistakes. Leaked keys and serious flaws can't be submitted or merged, unless you decide to and say why. The Security view shows every problem and also what was not checked.
+
+- Status: working
+- Uses: Security guard, Task desk, Desktop app, Watchtower
 
 ### See what a change could affect
 
