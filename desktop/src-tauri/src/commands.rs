@@ -1111,6 +1111,39 @@ mod tests {
     use gary::store::StoreMode;
 
     #[test]
+    fn the_app_opens_a_project_last_used_with_2_x() {
+        with_isolated_data_dir(|_| {
+            let repo = init_temp_git_repo();
+            let state = DesktopState::new();
+            init_project_impl(&state, &repo.path().to_string_lossy(), None).expect("init");
+            let mut store = state.open_active_store().unwrap();
+            let pid = std::process::id();
+            let start = liveness::current_proc_start_time(pid);
+            sessions::create_session(&mut store, "mm-1", "test", "1.0", pid, 1, start).unwrap();
+            sessions::register(&mut store, "mm-1", Role::Mastermind, "opus", false).unwrap();
+            let task = TaskInput {
+                task_id: Some("T001".to_string()),
+                title: "Build backend".to_string(),
+                spec: "Add IPC".to_string(),
+                acceptance_criteria: "Tests pass".to_string(),
+                ..Default::default()
+            };
+            tasks::plan_tasks(&mut store, "mm-1", vec![task], vec![]).unwrap();
+            store
+                .conn
+                .execute_batch(
+                    "DROP TABLE security_findings; DROP TABLE security_ignores;
+                     DROP TABLE security_reviews; PRAGMA user_version = 5;",
+                )
+                .unwrap();
+            drop(store);
+
+            let snap = get_snapshot_impl(&state).expect("first read after the update");
+            assert_eq!(snap.tasks.len(), 1);
+        });
+    }
+
+    #[test]
     fn project_map_comes_with_the_page_that_draws_it() {
         with_isolated_data_dir(|_| {
             let repo = init_temp_git_repo();

@@ -4,6 +4,12 @@ All notable changes to **G.A.R.Y.** (*Get Agents Ready for You*) are documented 
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-12-31
+
+### Fixed
+- **The Desktop App opens projects from 2.x again.** After the update to 3.0.0 it showed `no such table: security_findings`, because it read the project before adding the new tables. Your plan and tasks were not affected.
+- Two parts of Gary that open an older project at the same moment no longer get in each other's way while it is upgraded.
+
 ## [3.0.0] - 2026-12-31
 
 Gary now helps your AI tools build safe apps: it gives them security rules, checks what they wrote, and shows you the result. Everything runs on your computer.

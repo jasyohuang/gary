@@ -217,3 +217,22 @@ fn smoke_grammars_and_fts5() {
             .unwrap_or_else(|e| panic!("failed to set language {name}: {e}"));
     }
 }
+
+#[test]
+fn connections_that_upgrade_an_old_database_together_all_succeed() {
+    for _ in 0..5 {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("state.db");
+        let start = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    let mut conn = rusqlite::Connection::open(&db).unwrap();
+                    conn.busy_timeout(std::time::Duration::from_secs(20)).unwrap();
+                    start.wait();
+                    gary::store::schema::migrate(&mut conn).unwrap();
+                });
+            }
+        });
+    }
+}
