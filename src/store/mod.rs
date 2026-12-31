@@ -66,11 +66,13 @@ impl Store {
     }
 
     /// Open an additional read/write connection with WAL pragmas (e.g. for TUI
-    /// snapshot polling).
+    /// snapshot polling). It upgrades the database too: after an app update this can be the
+    /// first connection to a project from an older version.
     pub fn open_secondary_conn(paths: &ProjectPaths) -> anyhow::Result<Connection> {
-        let conn = Connection::open(&paths.db_path)
+        let mut conn = Connection::open(&paths.db_path)
             .with_context(|| format!("failed to open SQLite db at {}", paths.db_path.display()))?;
         schema::apply_pragmas(&conn)?;
+        schema::migrate(&mut conn)?;
         Ok(conn)
     }
 

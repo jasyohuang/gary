@@ -157,7 +157,7 @@ Merging runs `git merge --no-ff` into the branch the task started from, and alwa
 | [**MCP Server & Skills**](docs/mcp-and-skills.md) | All 7 `gary mcp` tools, shared-process isolation, and all 3 skill contracts |
 | [**System Architecture**](docs/architecture.md) | Storage modes, SQLite WAL + FTS5 schema, CodeGraph, worktrees, and liveness |
 | [**Troubleshooting**](docs/troubleshooting.md) | `gary doctor` diagnostics, lock hook rejections, orphan recovery, and logs |
-| [**Changelog**](CHANGELOG.md) | Release notes (`v3.0.0`, `v2.2.0`, `v2.1.0`, `v2.0.1`, `v2.0.0`, `v1.4.0`, `v1.3.0`, `v1.2.0`, `v1.1.0`, `v1.0.0`, `v0.1.0`) |
+| [**Changelog**](CHANGELOG.md) | Release notes (`v3.0.1`, `v3.0.0`, `v2.2.0`, `v2.1.0`, `v2.0.1`, `v2.0.0`, `v1.4.0`, `v1.3.0`, `v1.2.0`, `v1.1.0`, `v1.0.0`, `v0.1.0`) |
 | [**Contributing Guide**](CONTRIBUTING.md) | Building from source, architecture notes, and PR checklist |
 | [**Third-Party Notices**](THIRD_PARTY_NOTICES) | Credits and dependency notices (`gary --credits`) |
 

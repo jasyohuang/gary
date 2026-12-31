@@ -15,47 +15,37 @@ pub fn apply_pragmas(conn: &Connection) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Run idempotent schema migrations keyed on `PRAGMA user_version`.
+/// Run idempotent schema migrations keyed on `PRAGMA user_version`. Safe to call from several
+/// connections at once: each step checks the version again once it holds the write lock.
 pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
-    let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    if version < 1 {
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute_batch(MIGRATION_V1)?;
-        tx.pragma_update(None, "user_version", 1)?;
-        tx.commit()?;
+    if user_version(conn)? >= SCHEMA_VERSION {
+        return Ok(());
     }
-    if version < 2 {
+    for step in 1..=SCHEMA_VERSION {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute_batch(MIGRATION_V2)?;
-        tx.pragma_update(None, "user_version", 2)?;
-        tx.commit()?;
-    }
-    if version < 3 {
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute_batch(MIGRATION_V3)?;
-        tx.pragma_update(None, "user_version", 3)?;
-        tx.commit()?;
-    }
-    if version < 4 {
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute_batch(MIGRATION_V4)?;
-        backfill_v4(&tx)?;
-        tx.pragma_update(None, "user_version", 4)?;
-        tx.commit()?;
-    }
-    if version < 5 {
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute_batch(MIGRATION_V5)?;
-        tx.pragma_update(None, "user_version", 5)?;
-        tx.commit()?;
-    }
-    if version < 6 {
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute_batch(MIGRATION_V6)?;
-        tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        if user_version(&tx)? >= step {
+            continue;
+        }
+        match step {
+            1 => tx.execute_batch(MIGRATION_V1)?,
+            2 => tx.execute_batch(MIGRATION_V2)?,
+            3 => tx.execute_batch(MIGRATION_V3)?,
+            4 => {
+                tx.execute_batch(MIGRATION_V4)?;
+                backfill_v4(&tx)?;
+            }
+            5 => tx.execute_batch(MIGRATION_V5)?,
+            6 => tx.execute_batch(MIGRATION_V6)?,
+            _ => anyhow::bail!("no migration to database version {step}"),
+        }
+        tx.pragma_update(None, "user_version", step)?;
         tx.commit()?;
     }
     Ok(())
+}
+
+fn user_version(conn: &Connection) -> rusqlite::Result<i32> {
+    conn.query_row("PRAGMA user_version", [], |row| row.get(0))
 }
 
 fn backfill_v4(tx: &rusqlite::Transaction<'_>) -> anyhow::Result<()> {
