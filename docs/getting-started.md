@@ -259,14 +259,15 @@ Start the cockpit:
 gary tui
 ```
 
-Switch views with `1`–`5` or `Tab`:
+Switch views with `1`–`6` or `Tab`:
 - **`1 Home`:** What needs you now, connected agents, the mastermind's notes, and takeover requests.
 - **`2 Tasks`:** Every task by what it needs next: `REVIEW`, `STUCK`, `WORKING`, `READY`, `WAITING`, `DONE`. Tasks that wait say why.
 - **`3 Files`:** Your code as a tree, with locks (`L`), the tasks changing each file (`@T001`), and possible conflicts (`!`).
 - **`4 Review`:** Finished tasks with their changes (`M` merges, `X` sends back with notes).
 - **`5 Plan`:** The order of work, progress, and who is on each task (also `gary plan`).
+- **`6 Security`:** Problems found in the code, and what was checked (`c` checks now). See [Security](security.md).
 
-The Desktop App has the same first four views. Its Tasks view includes the plan, and `5` opens the [grand map](grand-map.md).
+The Desktop App has the same first four views. Its Tasks view includes the plan, `5` opens Security, and `6` opens the [grand map](grand-map.md).
 
 *(Mouse capture is OFF by default in `gary tui` so terminal copy/paste works normally; press `m` if you want to toggle mouse capture.)*
 

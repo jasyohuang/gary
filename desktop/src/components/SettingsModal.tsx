@@ -41,6 +41,8 @@ export function SettingsModal({
   const [testCommand, setTestCommand] = useState(config.test_command);
   const [projectNotes, setProjectNotes] = useState(config.project_notes);
 
+  const [securityPolicy, setSecurityPolicy] = useState(config.security_policy);
+
   const [saving, setSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -53,6 +55,7 @@ export function SettingsModal({
       setLlmDraft("");
       setTestCommand(config.test_command ?? "");
       setProjectNotes(config.project_notes ?? "");
+      setSecurityPolicy(config.security_policy || "block");
       setErrorMessage(null);
     }
   }, [open, config]);
@@ -121,6 +124,7 @@ export function SettingsModal({
       preferred_llms: mergedLlms,
       test_command: testCommand.trim(),
       project_notes: projectNotes,
+      security_policy: securityPolicy,
     };
 
     try {
@@ -238,6 +242,40 @@ export function SettingsModal({
                 <label htmlFor="merge-policy-mastermind">
                   <strong>Mastermind Approve</strong>
                   <span>The mastermind can merge without asking you</span>
+                </label>
+              </div>
+            </div>
+          </fieldset>
+
+          <fieldset className="gary-fieldset">
+            <legend className="gary-legend">Security problems</legend>
+            <div className="gary-radio-group">
+              <div className="gary-radio-option">
+                <input
+                  id="security-policy-block"
+                  type="radio"
+                  name="security_policy"
+                  value="block"
+                  checked={securityPolicy !== "warn"}
+                  onChange={() => setSecurityPolicy("block")}
+                />
+                <label htmlFor="security-policy-block">
+                  <strong>Stop serious ones</strong>
+                  <span>Leaked keys and serious flaws can't be merged unless you say why</span>
+                </label>
+              </div>
+              <div className="gary-radio-option">
+                <input
+                  id="security-policy-warn"
+                  type="radio"
+                  name="security_policy"
+                  value="warn"
+                  checked={securityPolicy === "warn"}
+                  onChange={() => setSecurityPolicy("warn")}
+                />
+                <label htmlFor="security-policy-warn">
+                  <strong>Only warn</strong>
+                  <span>Everything can be merged, and problems are only shown</span>
                 </label>
               </div>
             </div>

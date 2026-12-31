@@ -13,6 +13,7 @@ import { HomeView } from "./components/HomeView";
 import { AlertIcon, CheckIcon, CloseIcon } from "./components/Icons";
 import { MapView } from "./components/MapView";
 import { ReviewView } from "./components/ReviewView";
+import { SecurityView } from "./components/SecurityView";
 import { SettingsModal } from "./components/SettingsModal";
 import { NAV_ITEMS, Sidebar, type DesktopTab } from "./components/Sidebar";
 import { TakeoverModal } from "./components/TakeoverModal";
@@ -116,6 +117,10 @@ export function App() {
     toggleHumanLock,
     releaseLocks,
     reindexGraph,
+    checkSecurity,
+    updateFlawList,
+    ignoreFinding,
+    unignoreFinding,
     updateWorkflowConfig,
     getStarterPrompt,
     approveTakeover,
@@ -422,6 +427,18 @@ export function App() {
         },
       },
       {
+        id: "workspace-security",
+        category: "Workspace",
+        title: "Check for security problems",
+        subtitle: "Look for leaked keys, dangerous code and risky settings",
+        keywords: "security scan vulnerabilities secrets safe audit",
+        perform: async () => {
+          setActiveTab("security");
+          await checkSecurity();
+          notify("Security check finished");
+        },
+      },
+      {
         id: "workspace-refresh",
         category: "Workspace",
         title: "Refresh",
@@ -535,6 +552,7 @@ export function App() {
     snapshot,
     toggleTheme,
     reindexGraph,
+    checkSecurity,
     refreshSnapshot,
     selectProject,
     notify,
@@ -806,9 +824,11 @@ export function App() {
                 <ReviewView
                   snapshot={project}
                   onFetchDiff={getTaskDiff}
-                  onApproveTask={async (taskId, notes) => {
-                    await approveTask(taskId, notes);
+                  onApproveTask={async (taskId, notes, acceptRisk) => {
+                    await approveTask(taskId, notes, acceptRisk);
                   }}
+                  onIgnoreFinding={ignoreFinding}
+                  onStopIgnoring={unignoreFinding}
                   onRejectTask={async (taskId, notes) => {
                     await rejectTask(taskId, notes);
                   }}
@@ -817,6 +837,23 @@ export function App() {
                   }}
                   focusedTaskId={focusedTaskId}
                   onClearFocusedTask={clearFocusedTask}
+                  onNotify={notify}
+                />
+              ) : null}
+
+              {activeTab === "security" ? (
+                <SecurityView
+                  key={project.repo_root}
+                  snapshot={project}
+                  onCheck={async () => {
+                    await checkSecurity();
+                  }}
+                  onUpdateList={async () => {
+                    await updateFlawList();
+                  }}
+                  onIgnore={ignoreFinding}
+                  onStopIgnoring={unignoreFinding}
+                  onOpenReview={(taskId) => handleInspectTask(taskId, "review")}
                   onNotify={notify}
                 />
               ) : null}

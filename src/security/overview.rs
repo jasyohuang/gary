@@ -134,9 +134,11 @@ fn checks(scan: Option<&db::ScanRecord>, (reviewed, merged): (usize, usize)) -> 
     rows.push(packages(scan));
     rows.push(match (reviewed, merged) {
         (_, 0) => row("review", "Review by AI", "none", "Starts when tasks are reviewed".into()),
-        (0, _) => row("review", "Review by AI", "none", format!("None of {merged} merged tasks")),
-        (r, m) if r >= m => row("review", "Review by AI", "ok", format!("All {m} merged tasks")),
-        (r, m) => row("review", "Review by AI", "partial", format!("{r} of {m} merged tasks")),
+        (r, m) => {
+            let state = if r == 0 { "none" } else if r < m { "partial" } else { "ok" };
+            let tasks = if m == 1 { "task" } else { "tasks" };
+            row("review", "Review by AI", state, format!("{} of {m} merged {tasks}", r.min(m)))
+        }
     });
     rows.push(row(
         "running",

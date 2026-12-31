@@ -64,6 +64,12 @@ GARY: src/core/tasks.rs is locked by mastermind (Lock shared interfaces during W
 
 ---
 
+### Rejected Because of a Password or Key
+
+`GARY: this commit was stopped because it contains passwords or keys` means the security check found one in the staged changes. Read the value from an environment variable instead. If it is a false alarm, ignore it in the Security view of the Desktop App or `gary tui`, or run `gary security ignore <ID> --reason "..."` with the ID from the message, then commit again. See [Security](security.md).
+
+---
+
 ## 3. Shared IDE MCP Server: Session Isolation & Reloading
 
 ### Multiple Conversations Sharing One `gary mcp` Process

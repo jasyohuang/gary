@@ -79,7 +79,7 @@ describe("reviewing a task", () => {
 
     await user.click(dialog.getByRole("button", { name: "Confirm Approve & Merge" }));
     await screen.findByText(/All clear/);
-    expect(callsTo("approve_task")).toEqual([{ task_id: "T004", notes: null }]);
+    expect(callsTo("approve_task")).toEqual([{ task_id: "T004", notes: null, accept_risk: null }]);
   });
 
   it.each([

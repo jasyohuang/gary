@@ -8,6 +8,8 @@ use gary::core::mastermind::{MastermindDoc, MastermindLogEntry};
 use gary::core::pet::PetState;
 use gary::core::plan::PlanRecord;
 use gary::core::sessions::{SessionRecord, TakeoverRequest};
+use gary::security::Finding;
+use gary::security::overview::CheckRow;
 use gary::graph::query::{
     ActiveLockInfo, CouplingMetrics, EdgeNodeRef, GraphSlice, Hop2Slice, SymbolMatch,
 };
@@ -483,6 +485,8 @@ pub struct WorkflowConfigDto {
     pub preferred_llms: Vec<String>,
     pub test_command: String,
     pub project_notes: String,
+    /// "block" or "warn".
+    pub security_policy: String,
 }
 
 impl From<WorkflowConfig> for WorkflowConfigDto {
@@ -494,6 +498,7 @@ impl From<WorkflowConfig> for WorkflowConfigDto {
             preferred_llms: c.preferred_llms,
             test_command: c.test_command,
             project_notes: c.project_notes,
+            security_policy: c.security_policy,
         }
     }
 }
@@ -644,6 +649,86 @@ impl From<PlanRecord> for PlanDto {
     }
 }
 
+/// What the Security view shows, and what Review shows about each task.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SecurityDto {
+    /// `None` until the first check.
+    pub scanned_at: Option<i64>,
+    pub files: usize,
+    /// Open problems in the project, the ignored ones included.
+    pub findings: Vec<SecurityFindingDto>,
+    /// The same for tasks that are not merged yet, by task ID.
+    pub task_findings: BTreeMap<String, Vec<SecurityFindingDto>>,
+    /// Tasks waiting for review that an AI already looked at for security problems.
+    pub reviewed_tasks: Vec<String>,
+    pub fixed_count: usize,
+    pub needs: Vec<String>,
+    pub checks: Vec<SecurityCheckDto>,
+    pub can_update_list: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SecurityFindingDto {
+    pub finding_id: String,
+    pub source: String,
+    /// "must_fix" or "should_fix".
+    pub severity: String,
+    pub title: String,
+    pub why: String,
+    pub fix: String,
+    pub owasp: String,
+    pub file_path: String,
+    pub line: Option<i64>,
+    /// The line of code, with secrets hidden.
+    pub snippet: String,
+    pub task_id: Option<String>,
+    pub from_before: bool,
+    pub ignored_reason: Option<String>,
+}
+
+impl From<Finding> for SecurityFindingDto {
+    fn from(f: Finding) -> Self {
+        Self {
+            finding_id: f.finding_id,
+            source: f.source,
+            severity: f.severity.as_str().to_string(),
+            title: f.title,
+            why: f.why,
+            fix: f.fix,
+            owasp: f.owasp,
+            file_path: f.file_path,
+            line: f.line,
+            snippet: f.snippet,
+            task_id: f.task_id,
+            from_before: f.from_before,
+            ignored_reason: f.ignored_reason,
+        }
+    }
+}
+
+/// A person's choice to merge a task although these serious problems are open.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AcceptRiskDto {
+    pub reason: String,
+    pub finding_ids: Vec<String>,
+}
+
+/// One line of "What was checked".
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SecurityCheckDto {
+    pub id: String,
+    pub title: String,
+    /// "ok", "partial" or "none".
+    pub state: String,
+    pub detail: String,
+}
+
+impl From<CheckRow> for SecurityCheckDto {
+    fn from(c: CheckRow) -> Self {
+        Self { id: c.id, title: c.title, state: c.state, detail: c.detail }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DesktopSnapshot {
     pub generated_at: i64,
@@ -668,6 +753,7 @@ pub struct DesktopSnapshot {
     pub projects: Vec<ProjectEntryDto>,
     pub plans: Vec<PlanDto>,
     pub active_plan_id: Option<String>,
+    pub security: SecurityDto,
 }
 
 /// The grand map, with the page that draws it.

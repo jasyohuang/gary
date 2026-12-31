@@ -1,8 +1,9 @@
-import { buildTaskMap, countStages } from "../lib/tasks";
+import { allFindings, isSerious } from "../lib/security";
+import { buildTaskMap, countStages, plural } from "../lib/tasks";
 import type { DesktopSnapshot } from "../types/gary";
 import { AlertIcon } from "./Icons";
 
-export type DesktopTab = "home" | "tasks" | "files" | "review" | "map";
+export type DesktopTab = "home" | "tasks" | "files" | "review" | "security" | "map";
 
 export interface SidebarProps {
   activeTab: DesktopTab;
@@ -49,9 +50,16 @@ export const NAV_ITEMS: readonly NavItemConfig[] = [
     keywords: "gate diff merge approve reject rethink",
   },
   {
+    id: "security",
+    label: "Security",
+    hotkey: "5",
+    description: "Problems and checks",
+    keywords: "safe vulnerabilities secrets keys passwords scan findings owasp",
+  },
+  {
     id: "map",
     label: "Map",
-    hotkey: "5",
+    hotkey: "6",
     description: "The project in pictures",
     keywords: "grand blueprint features design overview picture document",
   },
@@ -84,6 +92,15 @@ export function Sidebar({ activeTab, onSelectTab, snapshot }: SidebarProps) {
       text: `${counts.review}`,
       tone: "warn",
       label: `${counts.review} waiting for review`,
+    };
+  }
+
+  const serious = allFindings(snapshot).filter((e) => isSerious(e.finding)).length;
+  if (serious > 0) {
+    badges.security = {
+      text: `${serious}`,
+      tone: "alert",
+      label: plural(serious, "serious security problem"),
     };
   }
 

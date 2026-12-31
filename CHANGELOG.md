@@ -4,6 +4,24 @@ All notable changes to **G.A.R.Y.** (*Get Agents Ready for You*) are documented 
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-31
+
+Gary now helps your AI tools build safe apps: it gives them security rules, checks what they wrote, and shows you the result. Everything runs on your computer.
+
+After updating, run `gary setup` once so your AI assistants get the updated skills.
+
+### Added
+- **Security view.** `5` in the Desktop App and `6` in `gary tui` list the problems in your project with the line of code, why it matters and how to fix it. "What was checked" also names what was not. The Desktop App can copy a prompt that has your AI tool fix a problem.
+- **Serious problems are stopped.** Leaked keys can't be committed by a worker, and leaked keys and serious flaws can't be submitted or merged. You can still merge with a reason, or ignore a false alarm. AI agents have no tool for that. Smaller problems, and those that were there before a task, only show a warning.
+- **`gary security`** checks a project from the terminal, and with `--check` fails if something serious is open.
+- **Security from the first idea on.** The brainstorm asks what the app must protect, each worker gets rules that fit its task, and the mastermind reviews every task for safety as a separate step.
+- **Optional scanners.** If OSV-Scanner is installed, Gary also lists packages with known flaws, offline, with a list you download when you choose to. If Betterleaks is installed, Gary uses it to find more kinds of keys.
+- **A setting for how strict Gary is:** *Security problems* in the Desktop App, or `gary config --security-policy`.
+
+### Changed
+- **Map moved from `5` to `6`** in the Desktop App.
+- **The project database gets new tables** when 3.0 first opens it. Update the Desktop App and the `gary` command together.
+
 ## [2.2.0] - 2026-12-30
 
 Gives the commands you run in a terminal color, menus and progress lines.

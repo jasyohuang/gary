@@ -98,7 +98,7 @@ You do **not** need to restructure your repository or add config files to use G.
 
 ## Following the Work, Merging & Recovery
 
-The **Desktop App** and **`gary tui`** show the same views (switch with `1`–`5`):
+The **Desktop App** and **`gary tui`** show the same views (switch with `1`–`6`):
 
 ![The Desktop App's Home view: what needs you now, progress and connected agents](docs/images/desktop-home.png)
 
@@ -108,9 +108,14 @@ The **Desktop App** and **`gary tui`** show the same views (switch with `1`–`5
 | **2 Tasks** | Every task by what it needs next. Copy the prompt that starts a task. The Desktop App also has the plan and the dependencies here |
 | **3 Files** | Your code, with locks, the tasks changing each file, and possible conflicts |
 | **4 Review** | Finished work: read the changes, then merge them or send them back with notes |
-| **5** | **Map** in the Desktop App, **Plan** in `gary tui` (also `gary plan`) |
+| **Security** | Problems found in the code, what was checked and what was not. `5` in the Desktop App, `6` in `gary tui` |
+| **Map** or **Plan** | **Map** is `6` in the Desktop App, **Plan** is `5` in `gary tui` (also `gary plan`) |
 
 Merging runs `git merge --no-ff` into the branch the task started from, and always asks first.
+
+**Build it safely:** Workers get security rules that fit their task, and Gary checks what they wrote. Leaked keys and serious flaws can't be submitted or merged, unless you decide to and say why. Everything runs offline. See [Security](docs/security.md).
+
+![The Desktop App's Security view: problems to fix, and what was checked](docs/images/desktop-security.png)
 
 **See the whole project at a glance:** `gary map`, or **Map** in the Desktop App, draws how the project is put together, what it can do and why it was built that way. It is written for people, in everyday words. See the [Grand Map guide](docs/grand-map.md).
 
@@ -126,10 +131,11 @@ Merging runs `git merge --no-ff` into the branch the task started from, and alwa
 | :--- | :--- |
 | `gary setup` | Register `gary mcp` and install all 3 skills across detected AI CLIs |
 | `gary init` | Initialize G.A.R.Y. in the current repo (`--global` default, or `--local`) |
-| `gary tui` | Open the 5-view terminal dashboard alongside your AI terminals |
+| `gary tui` | Open the 6-view terminal dashboard alongside your AI terminals |
 | `gary index` | Refresh the offline CodeGraph index (useful after pulling upstream changes) |
 | `gary map` | Open the [grand map](docs/grand-map.md): the project's blueprint, features and design as a picture in plain words |
 | `gary plan` | Print roadmap progress, execution waves, and worker assignments |
+| `gary security` | Check the project for leaked keys, dangerous code and risky settings, offline |
 | `gary ask "<query>"` | Zero-token lookup (`"overview"`, `"impact <X>"`, `"waves"`, `"prompt T001" --copy`, `"takeover" --copy`) |
 | `gary rethink --task <id>` | Freeze a stalled worker attempt and reset the task for another model |
 | `gary update` | Update `gary` and AI CLI skills from GitHub Releases (`--check` to preview) |
@@ -144,13 +150,14 @@ Merging runs `git merge --no-ff` into the branch the task started from, and alwa
 | [**Documentation Index**](docs/README.md) | Sitemap across all guides |
 | [**Getting Started**](docs/getting-started.md) | Release installation, `gary setup` config paths, `gary init`, and updates |
 | [**Multi-Agent Workflows**](docs/workflows.md) | 3-stage pipeline, Waves, `gary watch`, `gary rethink`, and takeover |
-| [**TUI Cockpit (`gary tui`)**](docs/tui-cockpit.md) | Guide for `Home`, `Tasks`, `Files`, `Review`, `Plan`, and keybindings |
+| [**TUI Cockpit (`gary tui`)**](docs/tui-cockpit.md) | Guide for `Home`, `Tasks`, `Files`, `Review`, `Plan`, `Security`, and keybindings |
 | [**Grand Map**](docs/grand-map.md) | A visual, plain-language map of your project, and how to get one written |
+| [**Security**](docs/security.md) | What Gary checks, what stops a merge, how to decide otherwise, and optional scanners |
 | [**CLI Reference**](docs/cli-reference.md) | Full subcommand flags, `gary ask` queries, exit codes, and env vars |
 | [**MCP Server & Skills**](docs/mcp-and-skills.md) | All 7 `gary mcp` tools, shared-process isolation, and all 3 skill contracts |
 | [**System Architecture**](docs/architecture.md) | Storage modes, SQLite WAL + FTS5 schema, CodeGraph, worktrees, and liveness |
 | [**Troubleshooting**](docs/troubleshooting.md) | `gary doctor` diagnostics, lock hook rejections, orphan recovery, and logs |
-| [**Changelog**](CHANGELOG.md) | Release notes (`v2.2.0`, `v2.1.0`, `v2.0.1`, `v2.0.0`, `v1.4.0`, `v1.3.0`, `v1.2.0`, `v1.1.0`, `v1.0.0`, `v0.1.0`) |
+| [**Changelog**](CHANGELOG.md) | Release notes (`v3.0.0`, `v2.2.0`, `v2.1.0`, `v2.0.1`, `v2.0.0`, `v1.4.0`, `v1.3.0`, `v1.2.0`, `v1.1.0`, `v1.0.0`, `v0.1.0`) |
 | [**Contributing Guide**](CONTRIBUTING.md) | Building from source, architecture notes, and PR checklist |
 | [**Third-Party Notices**](THIRD_PARTY_NOTICES) | Credits and dependency notices (`gary --credits`) |
 

@@ -484,7 +484,7 @@ impl<'t> Walk<'t> {
             }
             self.visit(node);
             for i in (0..node.child_count()).rev() {
-                if let Some(child) = node.child(i as u32) {
+                if let Some(child) = node.child(i) {
                     stack.push(child);
                 }
             }
@@ -715,7 +715,7 @@ impl<'t> Walk<'t> {
                         parts.push(inner.trim_matches(['{', '}']).trim().to_string());
                         continue;
                     }
-                    stack.extend((0..n.child_count()).filter_map(|i| n.child(i as u32)));
+                    stack.extend((0..n.child_count()).filter_map(|i| n.child(i)));
                 }
                 Some(parts)
             }

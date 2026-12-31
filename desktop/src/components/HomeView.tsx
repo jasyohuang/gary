@@ -105,6 +105,9 @@ export function HomeView({
       case "open-file":
         onInspectFile(intent.filePath);
         break;
+      case "open-security":
+        onNavigateTab("security");
+        break;
       case "takeover":
         onReviewTakeover();
         break;

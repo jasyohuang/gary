@@ -109,6 +109,10 @@ Two workflow settings (`gary config`) control how finished work is reviewed and 
   - Press **`X`** to reject with feedback notes, returning the task to `ready` (preserving the worktree).
 - If you also want Mastermind to audit acceptance criteria before you press `M`, tell Mastermind to check—it calls `sync_state()`, reads `git diff <base_branch>...gary/<task_id>`, and summarizes findings for you.
 
+### Security in Review
+
+A task with a serious security problem can't be submitted, and can't be merged by the mastermind. You can send it back, ignore a false alarm, or merge anyway with a reason. See [Security](security.md).
+
 ### Optional: Zero-Token Background Listener (`auto_watch`)
 
 If you want Mastermind to wake automatically when workers submit, fail, or disconnect—without burning LLM tokens polling—enable `auto_watch`:

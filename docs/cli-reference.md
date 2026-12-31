@@ -178,6 +178,22 @@ gary unlock <PATH>
 
 ---
 
+### `gary security`
+
+Check the project for leaked passwords and keys, dangerous code and risky settings, and list what is open. Works offline. See [Security](security.md) for what the check covers and what it stops.
+
+| Command or flag | Description |
+| :--- | :--- |
+| `gary security` | Check the whole project now and list the open problems, each with its ID. |
+| `--task <TASK_ID>` | Check only what one unmerged task has committed so far. |
+| `--check` | Exit with `1` if a serious problem is open and not ignored. |
+| `--json` | Machine-readable output. |
+| `gary security ignore <ID> --reason <TEXT>` | Ignore one finding. Asks for [confirmation by a person](#confirmation-by-a-person). It stays listed with your reason. |
+| `gary security unignore <ID>` | Stop ignoring it. |
+| `gary security update-list` | Download the list of known flaws in packages. Needs OSV-Scanner, and is the only part that uses the internet. |
+
+---
+
 ### `gary config`
 
 View or edit project workflow preferences (`workflow_config` in `state.db` `meta` table).
@@ -190,19 +206,20 @@ View or edit project workflow preferences (`workflow_config` in `state.db` `meta
 | `--merge-policy <POLICY>` | `Option<String>` | `tui_gate` | `"tui_gate"` or `"mastermind_approve"` (switching to it asks for confirmation). |
 | `--max-workers <N>` | `Option<usize>` | `2` | Max parallel worker sessions; clamped to `>= 1` (`1` = strictly serial). |
 | `--llms <LIST>` | `Option<Vec<String>>` | `[]` (`(any)`) | Comma-separated preferred LLM coder CLIs/models (e.g., `"Claude Code,Codex,OpenCode"`). |
+| `--security-policy <POLICY>` | `Option<String>` | `block` | `"block"` stops serious security problems from being submitted or merged. `"warn"` only shows them (switching to it asks for confirmation). |
 | `--test-cmd <CMD>` | `Option<String>` | `""` (`(none)`) | Default verification command workers should run inside their worktree. |
 | `--notes <TEXT>` | `Option<String>` | `""` | Extra project rules/notes injected into Starter Prompts and `sync_state()`. |
 
-- **Switching to `mastermind_approve`** with `--merge-policy` or `--edit` asks for [confirmation by a person](#confirmation-by-a-person). If it is not confirmed, the command exits `1` and saves nothing, including other flags given with it. Switching to `tui_gate`, or setting the value it already has, does not ask.
+- **Switching to `mastermind_approve`** with `--merge-policy` or `--edit`, **or to `--security-policy warn`,** asks for [confirmation by a person](#confirmation-by-a-person). If it is not confirmed, the command exits `1` and saves nothing, including other flags given with it. Switching to `tui_gate` or `block`, or setting the value it already has, does not ask.
 - **Concurrent changes:** If the settings are changed elsewhere while the command is running, it exits `1` and saves nothing.
 
 ---
 
 ### Confirmation by a Person
 
-`gary unlock`, and `gary config` or `gary init` when they switch `merge_policy` to `mastermind_approve`, show what will change and continue only if you type `yes`. Any other answer, including `y` or just Enter, cancels.
+`gary unlock`, `gary security ignore`, and `gary config` or `gary init` when they switch `merge_policy` to `mastermind_approve` or `security_policy` to `warn`, show what will change and continue only if you type `yes`. Any other answer, including `y` or just Enter, cancels.
 
-Both stdin and stdout must be a terminal. Otherwise, for example in a script, in CI, or from an agent's shell, the command fails with exit code `1` without making the change. No flag or environment variable skips the question. You can also change the merge policy in the Desktop App settings.
+Both stdin and stdout must be a terminal. Otherwise, for example in a script, in CI, or from an agent's shell, the command fails with exit code `1` without making the change. No flag or environment variable skips the question. You can also change these settings in the Desktop App settings.
 
 This is a guardrail, not a security boundary: an agent that can drive a terminal or edit the database can still get around it.
 
@@ -318,7 +335,7 @@ Internal git hook entrypoint (`#[command(hide = true)]`), invoked by `.git/hooks
 
 | Subcommand | Description |
 | :--- | :--- |
-| `gary hook pre-commit` | Checks `git diff --cached --name-only` when on a `gary/<task_id>` branch against active locks in `state.db`. Exits `0` if clean or not on a `gary/*` branch; prints `GARY: <file> is locked by <locked_by> (<reason>)` to stderr and exits `1` on lock violations. |
+| `gary hook pre-commit` | Checks `git diff --cached --name-only` when on a `gary/<task_id>` branch against active locks in `state.db`. Exits `0` if clean or not on a `gary/*` branch; prints `GARY: <file> is locked by <locked_by> (<reason>)` to stderr and exits `1` on lock violations. Also stops a commit that contains passwords or keys, unless `security_policy` is `warn`. |
 
 ---
 

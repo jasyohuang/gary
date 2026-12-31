@@ -14,6 +14,7 @@ use gary::core::update::{
 };
 use gary::graph::indexer;
 use gary::graph::query::query_graph;
+use gary::security::{gate, overview, store as findings, tools};
 use gary::store::paths;
 use gary::store::{Store, StoreMode};
 use gary::util::git;
@@ -27,6 +28,7 @@ use crate::state::{
     build_task_dto, list_project_entries,
 };
 use crate::types::{
+    AcceptRiskDto,
     CliUpdateResultDto, DesktopSnapshot, DiffFileDto, DiffHunkDto, DiffLineDto, DiffPayloadDto,
     GraphSliceDto, PetDto, ProjectEntryDto, ProjectMapDto, StarterPromptDto, TakeoverRequestDto, TaskDto,
     UpdateCheckDto, UpdateProgressDto, WorkflowConfigDto,
@@ -191,9 +193,19 @@ pub(crate) fn approve_task_impl(
     state: &DesktopState,
     task_id: &str,
     notes: Option<String>,
+    accept_risk: Option<AcceptRiskDto>,
 ) -> anyhow::Result<TaskDto> {
     let mut store = state.open_active_store()?;
-    let rec = tasks::approve(&mut store, None, task_id, notes.as_deref())?;
+    let accepted = accept_risk
+        .as_ref()
+        .map(|a| gate::Override { reason: &a.reason, finding_ids: &a.finding_ids });
+    let rec = tasks::approve_with_override(
+        &mut store,
+        None,
+        task_id,
+        notes.as_deref(),
+        accepted.as_ref(),
+    )?;
     build_task_dto(&store, rec)
 }
 
@@ -250,6 +262,36 @@ pub(crate) fn reindex_graph_impl(state: &DesktopState) -> anyhow::Result<Desktop
     build_snapshot_from_store(&store)
 }
 
+pub(crate) fn check_security_impl(state: &DesktopState) -> anyhow::Result<DesktopSnapshot> {
+    let mut store = state.open_active_store()?;
+    overview::run_check(&mut store)?;
+    build_snapshot_from_store(&store)
+}
+
+/// Download the list of known flaws, then check against it.
+pub(crate) fn update_flaw_list_impl(state: &DesktopState) -> anyhow::Result<DesktopSnapshot> {
+    let mut store = state.open_active_store()?;
+    tools::update_list(&store.paths.root)?;
+    overview::run_check(&mut store)?;
+    build_snapshot_from_store(&store)
+}
+
+pub(crate) fn ignore_finding_impl(
+    state: &DesktopState,
+    finding_id: &str,
+    reason: &str,
+) -> anyhow::Result<()> {
+    let mut store = state.open_active_store()?;
+    findings::ignore_by_person(&mut store, finding_id, reason)?;
+    Ok(())
+}
+
+pub(crate) fn unignore_finding_impl(state: &DesktopState, finding_id: &str) -> anyhow::Result<()> {
+    let mut store = state.open_active_store()?;
+    findings::stop_ignoring(&mut store, finding_id)?;
+    Ok(())
+}
+
 pub(crate) fn feed_gary_impl(state: &DesktopState) -> anyhow::Result<PetDto> {
     let store = state.open_active_store_lightweight()?;
     let (pet_state, _) = pet::feed_pet(&store)?;
@@ -280,6 +322,9 @@ pub(crate) fn update_workflow_config_impl(
         preferred_llms: dto.preferred_llms,
         test_command: dto.test_command,
         project_notes: dto.project_notes,
+        // Only the exact word turns the protection off.
+        security_policy: if dto.security_policy == gate::WARN { gate::WARN } else { gate::BLOCK }
+            .to_string(),
     };
     config::save_workflow_config(&store, &cfg)?;
     Ok(WorkflowConfigDto::from(cfg))
@@ -575,12 +620,14 @@ pub async fn get_task_diff(
 pub async fn approve_task(
     task_id: String,
     notes: Option<String>,
+    accept_risk: Option<AcceptRiskDto>,
     state: State<'_, DesktopState>,
     app: AppHandle,
 ) -> Result<TaskDto, String> {
-    let dto = approve_task_impl(&state, &task_id, notes).map_err(err_str)?;
+    let merged = approve_task_impl(&state, &task_id, notes, accept_risk).map_err(err_str);
+    // Also after a refusal, so that Review shows the problems that stopped it.
     watcher::emit_current_snapshot(&app, &state);
-    Ok(dto)
+    merged
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -639,6 +686,49 @@ pub async fn reindex_graph(
     let snap = reindex_graph_impl(&state).map_err(err_str)?;
     watcher::emit_snapshot(&app, &state, &snap);
     Ok(snap)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn check_security(
+    state: State<'_, DesktopState>,
+    app: AppHandle,
+) -> Result<DesktopSnapshot, String> {
+    let snap = check_security_impl(&state).map_err(err_str)?;
+    watcher::emit_snapshot(&app, &state, &snap);
+    Ok(snap)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn update_flaw_list(
+    state: State<'_, DesktopState>,
+    app: AppHandle,
+) -> Result<DesktopSnapshot, String> {
+    let snap = update_flaw_list_impl(&state).map_err(err_str)?;
+    watcher::emit_snapshot(&app, &state, &snap);
+    Ok(snap)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn ignore_finding(
+    finding_id: String,
+    reason: String,
+    state: State<'_, DesktopState>,
+    app: AppHandle,
+) -> Result<(), String> {
+    ignore_finding_impl(&state, &finding_id, &reason).map_err(err_str)?;
+    watcher::emit_current_snapshot(&app, &state);
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn unignore_finding(
+    finding_id: String,
+    state: State<'_, DesktopState>,
+    app: AppHandle,
+) -> Result<(), String> {
+    unignore_finding_impl(&state, &finding_id).map_err(err_str)?;
+    watcher::emit_current_snapshot(&app, &state);
+    Ok(())
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -1156,6 +1246,7 @@ rename to src/new_mod.rs
                 preferred_llms: vec!["claude-sonnet".to_string()],
                 test_command: "cargo test -p gary-desktop".to_string(),
                 project_notes: "Keep IPC exact".to_string(),
+                security_policy: "warn".to_string(),
             };
             let saved = update_workflow_config_impl(&state, next_cfg.clone()).expect("update cfg");
             assert_eq!(saved, next_cfg);
@@ -1290,11 +1381,82 @@ rename to src/new_mod.rs
             .unwrap();
             tasks::submit(&mut store, "w-1", "T001", Some("renamed to v2")).unwrap();
 
-            let approved = approve_task_impl(&state, "T001", Some("LGTM".to_string()))
+            let approved = approve_task_impl(&state, "T001", Some("LGTM".to_string()), None)
                 .expect("approve_task");
             assert_eq!(approved.status, "done");
             let main_lib = std::fs::read_to_string(repo.path().join("src/lib.rs")).unwrap();
             assert!(main_lib.contains("v2"));
+        });
+    }
+
+    #[test]
+    fn serious_problems_stop_a_merge_until_a_person_accepts_them() {
+        with_isolated_data_dir(|_| {
+            let repo = init_temp_git_repo();
+            let mut store = Store::init(repo.path(), StoreMode::Local).expect("init store");
+            let state = DesktopState::with_repo(Some(store.paths.root.clone()));
+            let set_policy = |policy: &str| {
+                let mut cfg = build_snapshot_from_store(&store).unwrap().workflow_config;
+                cfg.security_policy = policy.to_string();
+                update_workflow_config_impl(&state, cfg).unwrap().security_policy
+            };
+            assert_eq!(set_policy("anything else"), "block");
+            assert_eq!(set_policy("warn"), "warn");
+
+            let pid = std::process::id();
+            let start = liveness::current_proc_start_time(pid);
+            sessions::create_session(&mut store, "mm-1", "test", "1.0", pid, 1, start).unwrap();
+            sessions::register(&mut store, "mm-1", Role::Mastermind, "opus", false).unwrap();
+            sessions::create_session(&mut store, "w-1", "test", "1.0", pid, 1, start).unwrap();
+            sessions::register(&mut store, "w-1", Role::Worker, "sonnet", false).unwrap();
+            let task = TaskInput {
+                task_id: Some("T001".to_string()),
+                title: "Upload files".to_string(),
+                modules: vec!["src/keys.py".to_string()],
+                ..Default::default()
+            };
+            tasks::plan_tasks(&mut store, "mm-1", vec![task], vec![]).unwrap();
+            let claim = tasks::claim_task(&mut store, "w-1", Some("T001")).unwrap();
+            let key = ["AKIA", "Q3EGRZ7XNPLW2MVT"].concat();
+            std::fs::create_dir_all(Path::new(&claim.worktree_path).join("src")).unwrap();
+            std::fs::write(
+                Path::new(&claim.worktree_path).join("src/keys.py"),
+                format!("AWS_KEY = \"{key}\"\n"),
+            )
+            .unwrap();
+            // Only a warning lets it get as far as Review.
+            tasks::submit(&mut store, "w-1", "T001", Some("done")).unwrap();
+            let mut cfg = build_snapshot_from_store(&store).unwrap().workflow_config;
+            cfg.security_policy = "block".to_string();
+            update_workflow_config_impl(&state, cfg).unwrap();
+
+            let snap = build_snapshot_from_store(&store).unwrap();
+            let found = &snap.security.task_findings["T001"];
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].severity, "must_fix");
+            assert!(!serde_json::to_string(&snap).unwrap().contains(&key), "the key is hidden");
+
+            let accept = |ids: Vec<String>| {
+                Some(AcceptRiskDto { reason: "demo key".to_string(), finding_ids: ids })
+            };
+            assert!(approve_task_impl(&state, "T001", None, None).is_err());
+            assert!(approve_task_impl(&state, "T001", None, accept(vec![])).is_err());
+            let id = found[0].finding_id.clone();
+            let merged = approve_task_impl(&state, "T001", None, accept(vec![id.clone()])).unwrap();
+            assert_eq!(merged.status, "done");
+
+            // Merged means it is now a problem of the project.
+            let security = check_security_impl(&state).unwrap().security;
+            assert!(security.scanned_at.is_some() && security.task_findings.is_empty());
+            assert_eq!(security.findings[0].task_id.as_deref(), Some("T001"));
+            assert!(ignore_finding_impl(&state, &id, "  ").is_err());
+            ignore_finding_impl(&state, &id, "demo key").unwrap();
+            let ignored = |s: &Store| {
+                build_snapshot_from_store(s).unwrap().security.findings[0].ignored_reason.clone()
+            };
+            assert_eq!(ignored(&store).as_deref(), Some("demo key"));
+            unignore_finding_impl(&state, &id).unwrap();
+            assert_eq!(ignored(&store), None);
         });
     }
 

@@ -772,10 +772,12 @@ impl AppState {
             .collect()
     }
 
-    /// What the Security view lists: open problems, then the ignored ones.
+    /// What the Security view lists, in the project and in unmerged tasks: serious problems,
+    /// smaller ones, then the ignored ones.
     pub fn filtered_findings(&self) -> Vec<&Finding> {
         let q = self.filter_text.trim().to_ascii_lowercase();
-        let all = self.snapshot.security.iter().flat_map(|s| &s.findings);
+        let in_tasks = self.snapshot.task_security.values().flatten();
+        let all = in_tasks.chain(self.snapshot.security.iter().flat_map(|s| &s.findings));
         let mut found: Vec<&Finding> = all
             .filter(|f| {
                 q.is_empty()
@@ -784,7 +786,7 @@ impl AppState {
                     || f.finding_id.starts_with(&q)
             })
             .collect();
-        found.sort_by_key(|f| f.ignored_reason.is_some());
+        found.sort_by_key(|f| (f.ignored_reason.is_some(), !f.is_blocking(), &f.task_id, &f.file_path, f.line));
         found
     }
 
@@ -1463,9 +1465,9 @@ impl AppState {
                 let _ = self.refresh_snapshot();
                 let open = self.snapshot.security.as_ref().map_or(0, |s| s.open());
                 self.notify_success(match open {
-                    0 => "Security check done: no open problems".to_string(),
-                    1 => "Security check done: 1 open problem".to_string(),
-                    n => format!("Security check done: {n} open problems"),
+                    0 => "Security check done: no open problems in the project".to_string(),
+                    1 => "Security check done: 1 open problem in the project".to_string(),
+                    n => format!("Security check done: {n} open problems in the project"),
                 });
             }
             Err(e) => self.notify_error(format!("Security check failed: {e}")),
@@ -1964,7 +1966,8 @@ pub fn load_snapshot(
     let security = Some(overview::load(&conn, &store.paths.root));
     let mut task_security = HashMap::new();
     for t in tasks.iter().filter(|t| t.status != "done") {
-        let found = findings::task_findings(&conn, &t.task_id).unwrap_or_default();
+        let mut found = findings::task_findings(&conn, &t.task_id).unwrap_or_default();
+        found.iter_mut().for_each(|f| f.task_id = Some(t.task_id.clone()));
         if !found.is_empty() {
             task_security.insert(t.task_id.clone(), found);
         }

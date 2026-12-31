@@ -1,5 +1,6 @@
 import type { DesktopSnapshot, TaskDto } from "../types/gary";
 import type { PromptKind } from "./prompts";
+import { isSerious, isStrict } from "./security";
 import { agentName, buildTaskMap, countStages, plural, taskStage } from "./tasks";
 
 export type ActionTone = "warn" | "danger" | "accent" | "info";
@@ -11,6 +12,7 @@ export type ActionIntent =
   | { type: "open-file"; filePath: string }
   | { type: "copy-starter"; taskId: string }
   | { type: "copy-prompt"; prompt: PromptKind }
+  | { type: "open-security" }
   | { type: "takeover" };
 
 export interface NextAction {
@@ -91,6 +93,19 @@ export function computeNextActions(snapshot: DesktopSnapshot): NextAction[] {
 
   const mastermindMerges = mergePolicy === "mastermind_approve";
   for (const t of inStage("review")) {
+    const serious = (snapshot.security.task_findings[t.task_id] ?? []).filter(isSerious).length;
+    if (serious > 0) {
+      actions.push({
+        id: `review-${t.task_id}`,
+        tone: "danger",
+        title: `${t.task_id} has ${plural(serious, "serious security problem")}`,
+        detail: isStrict(snapshot)
+          ? `“${t.title}” can't be merged until ${serious === 1 ? "it is" : "they are"} fixed, or you decide otherwise.`
+          : `“${t.title}” is waiting for you. Look at this before you merge.`,
+        primary: { label: "Review changes", intent: { type: "review", taskId: t.task_id } },
+      });
+      continue;
+    }
     actions.push({
       id: `review-${t.task_id}`,
       tone: "accent",
@@ -99,6 +114,25 @@ export function computeNextActions(snapshot: DesktopSnapshot): NextAction[] {
         ? "Finished. The mastermind may merge it, or you can review it yourself."
         : "Finished and waiting for you. Nothing is merged until you approve it.",
       primary: { label: "Review changes", intent: { type: "review", taskId: t.task_id } },
+    });
+  }
+
+  const inProject = snapshot.security.findings.filter(isSerious).length;
+  if (inProject > 0) {
+    actions.push({
+      id: "security",
+      tone: "danger",
+      title: `The project has ${plural(inProject, "serious security problem")}`,
+      detail: "Copy a fix prompt for your AI tool, or ignore it with a reason.",
+      primary: { label: "Open Security", intent: { type: "open-security" } },
+    });
+  } else if (snapshot.security.scanned_at === null) {
+    actions.push({
+      id: "security",
+      tone: "info",
+      title: "Check this project for security problems",
+      detail: "Takes a few seconds, and nothing leaves your computer.",
+      primary: { label: "Open Security", intent: { type: "open-security" } },
     });
   }
 

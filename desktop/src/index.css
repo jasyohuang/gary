@@ -4102,11 +4102,241 @@ dialog.gary-modal::backdrop {
 }
 
 /* ==========================================================================
+   Security
+   ========================================================================== */
+
+.gary-security__layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 300px);
+  gap: 16px;
+  align-items: start;
+}
+
+.gary-security__main,
+.gary-security__aside {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.gary-security__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.gary-security__actions {
+  display: flex;
+  gap: 6px;
+}
+
+.gary-security__foot {
+  display: flex;
+  gap: 14px;
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--gary-text-muted);
+}
+
+.gary-finding-list,
+.gary-check-list,
+.gary-need-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gary-finding {
+  --tone: var(--gary-warn);
+  padding: 12px 14px 12px 16px;
+  border: 1px solid var(--gary-border);
+  border-radius: var(--gary-radius-md);
+  background: linear-gradient(var(--tone), var(--tone)) left / 3px 100% no-repeat
+    var(--gary-surface);
+  overflow: hidden;
+}
+
+.gary-finding--must {
+  --tone: var(--gary-danger);
+}
+
+.gary-finding--ignored {
+  --tone: var(--gary-border-strong);
+}
+
+.gary-finding__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.gary-finding__text {
+  flex: 1 1 300px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.gary-finding__text strong {
+  font-size: 13.5px;
+}
+
+.gary-finding__text > span {
+  font-size: 12.5px;
+  color: var(--gary-text-secondary);
+}
+
+.gary-finding__mark {
+  display: inline-block;
+  margin-right: 4px;
+  padding: 1px 7px;
+  border-radius: var(--gary-radius-sm);
+  font-size: 11.5px;
+  font-weight: 600;
+  background: var(--gary-warn-soft);
+  color: var(--gary-warn);
+}
+
+.gary-finding__mark--must {
+  background: var(--gary-danger-soft);
+  color: var(--gary-danger);
+}
+
+.gary-finding__mark--ignored {
+  background: var(--gary-surface-2);
+  color: var(--gary-text-secondary);
+}
+
+.gary-finding__buttons {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.gary-finding__details {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--gary-border-subtle);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--gary-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.gary-finding__details p {
+  margin: 6px 0 0;
+}
+
+.gary-finding__code {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--gary-radius-sm);
+  background: var(--gary-bg-elevated);
+  border: 1px solid var(--gary-border);
+  color: var(--gary-text);
+  font-family: var(--gary-font-mono);
+  font-size: 12px;
+  overflow-x: auto;
+}
+
+.gary-check-list {
+  margin-top: 12px;
+  gap: 12px;
+}
+
+.gary-check-list li {
+  display: flex;
+  gap: 10px;
+}
+
+.gary-check-list li > div {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.gary-check-list strong {
+  font-size: 13px;
+}
+
+.gary-check-list div > span,
+.gary-need-list {
+  font-size: 12.5px;
+  color: var(--gary-text-secondary);
+}
+
+.gary-need-list {
+  margin-top: 10px;
+  overflow-wrap: anywhere;
+}
+
+.gary-check-dot {
+  width: 9px;
+  height: 9px;
+  margin-top: 5px;
+  border-radius: 50%;
+  border: 1.5px solid var(--gary-text-muted);
+  flex-shrink: 0;
+}
+
+.gary-check-dot--ok {
+  background: var(--gary-success);
+  border-color: var(--gary-success);
+}
+
+.gary-check-dot--partial {
+  background: var(--gary-warn);
+  border-color: var(--gary-warn);
+}
+
+.gary-gate-security {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gary-gate-security__head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 12.5px;
+}
+
+.gary-gate-security__head h3 {
+  margin: 0;
+  font-size: 13.5px;
+}
+
+.gary-gate-security__head .gary-btn {
+  margin-left: auto;
+}
+
+.gary-gate-open {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
+/* ==========================================================================
    Responsive Breakpoints
    ========================================================================== */
 
 @media (max-width: 1100px) {
   .gary-home-grid,
+  .gary-security__layout,
   .gary-radar-split,
   .gary-gate-layout {
     grid-template-columns: 1fr;

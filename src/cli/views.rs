@@ -589,7 +589,8 @@ fn finding(look: Look, f: &Finding, max: usize) -> Lines {
 
 fn findings(look: Look, all: &[Finding], max: usize) -> Lines {
     let mut lines = Vec::new();
-    let groups: [(&str, fn(&Finding) -> bool); 4] = [
+    type Group = (&'static str, fn(&Finding) -> bool);
+    let groups: [Group; 4] = [
         ("Must fix", |f| f.is_blocking()),
         ("Should fix", |f| f.severity == Severity::ShouldFix && f.ignored_reason.is_none() && !f.from_before),
         ("There before Gary's first check", |f| {

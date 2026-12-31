@@ -314,3 +314,67 @@ fn ignoring_needs_a_terminal() {
     let out = gary(&["security", "--task", "T001"]);
     assert!(String::from_utf8_lossy(&out.stdout).contains("found nothing"));
 }
+
+#[test]
+fn the_terminal_view_stops_a_merge_and_ignores_with_a_reason() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use gary::tui::app::{AppState, Modal, Tab};
+    use gary::tui::{handle_key, ui};
+    use ratatui::{Terminal, backend::TestBackend};
+
+    let f = Fixture::in_review_with_problem();
+    let mut app = AppState::new(Store::open(f.repo.path()).unwrap()).unwrap();
+    let press = |app: &mut AppState, code| handle_key(app, KeyEvent::new(code, KeyModifiers::NONE));
+    let draw = |app: &AppState, w: u16, h: u16| {
+        let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+        t.draw(|frame| ui::draw(frame, app)).unwrap();
+        let buf = t.backend().buffer().clone();
+        (0..h).map(|y| (0..w).map(|x| buf[(x, y)].symbol()).collect::<String>() + "\n").collect::<String>()
+    };
+    let type_in = |app: &mut AppState, text: &str| text.chars().for_each(|c| press(app, KeyCode::Char(c)));
+
+    // Never checked is not the same as safe.
+    press(&mut app, KeyCode::Char('6'));
+    assert_eq!(app.tab, Tab::Security);
+    press(&mut app, KeyCode::Char('c'));
+    let screen = draw(&app, 140, 40);
+    for text in ["Must fix", "database query", "What was checked", "The running app", "Only the owner sees a note"] {
+        assert!(screen.contains(text), "no {text:?} in\n{screen}");
+    }
+
+    // Both problems are listed: the old one of the project and the new one of the task.
+    let open = |app: &AppState| app.filtered_findings().iter().filter(|x| x.is_blocking()).count();
+    assert_eq!(open(&app), 2);
+    press(&mut app, KeyCode::Char('e'));
+    assert!(matches!(app.modal, Modal::IgnoreFinding { .. }));
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(open(&app), 2, "a reason is needed");
+    type_in(&mut app, "sample");
+    draw(&app, 46, 14);
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(open(&app), 1);
+    let ignored = app.filtered_findings().iter().position(|x| x.ignored_reason.is_some()).unwrap();
+    app.selected_security = ignored;
+    press(&mut app, KeyCode::Char('e'));
+    assert_eq!(open(&app), 2);
+
+    // Merging asks for a reason instead of `y`.
+    press(&mut app, KeyCode::Char('4'));
+    assert!(draw(&app, 140, 40).contains("Must fix"));
+    press(&mut app, KeyCode::Char('M'));
+    assert!(matches!(app.modal, Modal::MergeAnyway { .. }), "{:?}", app.modal);
+    let status = |f: &Fixture| brief::get_task(&f.store.conn, "T001").unwrap().unwrap().status;
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(status(&f), "review");
+    type_in(&mut app, "demo only");
+    draw(&app, 46, 14);
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(status(&f), "done");
+
+    for tab in ['4', '6'] {
+        press(&mut app, KeyCode::Char(tab));
+        for (w, h) in [(46, 14), (72, 20), (90, 24), (200, 60)] {
+            draw(&app, w, h);
+        }
+    }
+}

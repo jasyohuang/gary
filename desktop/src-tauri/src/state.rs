@@ -14,6 +14,7 @@ use gary::core::pet::{self, PetState};
 use gary::core::plan;
 use gary::core::sessions;
 use gary::graph::query::{ModuleCouplingRow, file_neighbors, module_coupling_table};
+use gary::security::{overview, store as findings};
 use gary::store::paths::{ProjectPaths, StoreMode, gary_data_dir};
 use gary::store::{Store, registry};
 use gary::util::now_ms;
@@ -21,7 +22,7 @@ use gary::worktree;
 
 use crate::types::{
     CollisionAlertDto, DesktopSnapshot, LockDto, MastermindDocDto, MastermindLogEntryDto,
-    PetDto, PlanDto, ProjectEntryDto, RadarNodeDto, SessionDto, TakeoverRequestDto, TaskDto,
+    PetDto, PlanDto, ProjectEntryDto, RadarNodeDto, SecurityDto, SessionDto, TakeoverRequestDto, TaskDto,
     WaveDto, WorkflowConfigDto,
 };
 
@@ -255,6 +256,7 @@ pub fn build_empty_snapshot() -> DesktopSnapshot {
         projects: list_project_entries(None),
         plans: Vec::new(),
         active_plan_id: None,
+        security: SecurityDto::default(),
     }
 }
 
@@ -399,6 +401,33 @@ pub fn build_snapshot_from_store(store: &Store) -> anyhow::Result<DesktopSnapsho
         projects,
         plans,
         active_plan_id,
+        security: build_security_dto(store, &task_records)?,
+    })
+}
+
+fn build_security_dto(store: &Store, tasks: &[TaskRecord]) -> anyhow::Result<SecurityDto> {
+    let seen = overview::load(&store.conn, &store.paths.root);
+    let mut task_findings = BTreeMap::new();
+    let mut reviewed_tasks = Vec::new();
+    for t in tasks.iter().filter(|t| t.status != "done") {
+        let found = findings::task_findings(&store.conn, &t.task_id)?;
+        if !found.is_empty() {
+            task_findings.insert(t.task_id.clone(), found.into_iter().map(Into::into).collect());
+        }
+        if t.status == "review" && findings::is_reviewed(&store.conn, &t.task_id)? {
+            reviewed_tasks.push(t.task_id.clone());
+        }
+    }
+    Ok(SecurityDto {
+        scanned_at: seen.scanned_at,
+        files: seen.files,
+        findings: seen.findings.into_iter().map(Into::into).collect(),
+        task_findings,
+        reviewed_tasks,
+        fixed_count: seen.fixed_count,
+        needs: seen.needs,
+        checks: seen.checks.into_iter().map(Into::into).collect(),
+        can_update_list: seen.can_update_list,
     })
 }
 
