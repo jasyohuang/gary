@@ -152,14 +152,17 @@ fn a_commit_with_a_key_is_stopped_and_the_key_is_not_repeated() {
     assert!(text.contains("users.py:1") && text.contains("gary security ignore"), "{text}");
     assert!(!text.contains("Ab3dEf7h"), "{text}");
 
-    // Also when the database is gone.
-    let db = fx.store.paths.db_path.clone();
-    let moved = db.with_extension("moved");
-    std::fs::rename(&db, &moved).unwrap();
-    std::fs::create_dir(&db).unwrap();
-    assert!(!git_out(&fx.wt, &["commit", "-m", "x"]).status.success());
-    std::fs::remove_dir(&db).unwrap();
-    std::fs::rename(&moved, &db).unwrap();
+    // Also when the database can't be found. It is not moved away, because Windows
+    // refuses that while the store is open.
+    let nowhere = tempfile::tempdir().unwrap();
+    let out = Command::new("git")
+        .current_dir(&fx.wt)
+        .env("GARY_DATA_DIR", nowhere.path())
+        .args(["commit", "-m", "x"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && text.contains("users.py:1"), "{text}");
 
     // Submitting commits too.
     let err = fx.submit().unwrap_err();
