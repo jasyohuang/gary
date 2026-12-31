@@ -218,6 +218,38 @@ pub fn handle_key(app: &mut AppState, key: KeyEvent) {
             }
             return;
         }
+        Modal::MergeAnyway { task_id, finding_ids, mut input } => {
+            match key.code {
+                KeyCode::Esc => return,
+                KeyCode::Enter if !input.trim().is_empty() => {
+                    app.confirm_merge_anyway(&task_id, &finding_ids, &input);
+                    return;
+                }
+                KeyCode::Backspace => {
+                    input.pop();
+                }
+                KeyCode::Char(c) => input.push(c),
+                _ => {}
+            }
+            app.modal = Modal::MergeAnyway { task_id, finding_ids, input };
+            return;
+        }
+        Modal::IgnoreFinding { finding_id, title, mut input } => {
+            match key.code {
+                KeyCode::Esc => return,
+                KeyCode::Enter if !input.trim().is_empty() => {
+                    app.confirm_ignore_finding(&finding_id, &input);
+                    return;
+                }
+                KeyCode::Backspace => {
+                    input.pop();
+                }
+                KeyCode::Char(c) => input.push(c),
+                _ => {}
+            }
+            app.modal = Modal::IgnoreFinding { finding_id, title, input };
+            return;
+        }
         Modal::ProjectSwitcher { projects, mut selected } => {
             match key.code {
                 KeyCode::Esc => {}
@@ -399,6 +431,13 @@ pub fn handle_key(app: &mut AppState, key: KeyEvent) {
             app.inspector_focused = false;
             app.inspector_scroll = 0;
         }
+        KeyCode::Char('6') => {
+            app.tab = Tab::Security;
+            app.inspector_focused = false;
+            app.inspector_scroll = 0;
+        }
+        KeyCode::Char('c') if app.tab == Tab::Security => app.check_security(),
+        KeyCode::Char('e') if app.tab == Tab::Security => app.toggle_ignored_finding(),
         KeyCode::Tab | KeyCode::Right => {
             app.tab = app.tab.next();
             app.inspector_focused = false;
@@ -483,16 +522,7 @@ pub fn handle_key(app: &mut AppState, key: KeyEvent) {
             }
         }
         KeyCode::Char('M') if app.tab == Tab::Gate => {
-            if let Some(t) = app.filtered_gate_tasks().get(app.selected_gate).cloned() {
-                let branch = t
-                    .branch_name
-                    .clone()
-                    .unwrap_or_else(|| format!("gary/{}", t.task_id));
-                app.modal = Modal::ConfirmMerge {
-                    task_id: t.task_id.clone(),
-                    branch,
-                };
-            }
+            app.ask_merge();
         }
         KeyCode::Char('X') if app.tab == Tab::Gate => {
             if let Some(t) = app.filtered_gate_tasks().get(app.selected_gate).cloned() {

@@ -2,12 +2,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  AcceptRiskDto,
   CliUpdateResultDto,
   DesktopSnapshot,
   DiffPayloadDto,
   GraphSliceDto,
   ProjectEntryDto,
   ProjectMapDto,
+  SecurityFindingDto,
   StarterPromptDto,
   TakeoverRequestDto,
   TaskDto,
@@ -230,6 +232,7 @@ export function createMockSnapshot(): DesktopSnapshot {
       preferred_llms: ["Claude Code", "Codex"],
       test_command: "cargo test",
       project_notes: "Browser preview fallback snapshot (no Tauri runtime detected).",
+      security_policy: "block",
     },
     mastermind_doc: {
       revision: 3,
@@ -314,6 +317,61 @@ export function createMockSnapshot(): DesktopSnapshot {
       },
     ],
     active_plan_id: "P002",
+    security: {
+      scanned_at: now - 120_000,
+      files: 214,
+      findings: [
+        {
+          finding_id: "3f9a1c0b7e22",
+          source: "gary",
+          severity: "should_fix",
+          title: "Any website can call this server",
+          why: "Another site can read answers meant for your users.",
+          fix: "List the addresses of your own sites instead of allowing all of them.",
+          owasp: "A02",
+          file_path: "src/server.ts",
+          line: 18,
+          snippet: 'app.use(cors({ origin: "*" }));',
+          task_id: null,
+          from_before: true,
+          ignored_reason: null,
+        },
+      ],
+      task_findings: {},
+      reviewed_tasks: ["T004"],
+      fixed_count: 3,
+      needs: ["People sign in with a password", "Stores names and addresses"],
+      checks: [
+        { id: "secrets", title: "Passwords and keys", state: "ok", detail: "214 files" },
+        {
+          id: "code",
+          title: "Dangerous code",
+          state: "ok",
+          detail: "Common mistakes in TypeScript, Rust",
+        },
+        {
+          id: "settings",
+          title: "Risky settings",
+          state: "ok",
+          detail: "Open databases, sharing with every website, debug mode",
+        },
+        {
+          id: "packages",
+          title: "Known flaws in packages",
+          state: "none",
+          detail: "Install OSV-Scanner to check this offline",
+        },
+        { id: "review", title: "Review by AI", state: "none", detail: "0 of 1 merged task" },
+        {
+          id: "running",
+          title: "The running app",
+          state: "none",
+          detail:
+            "Not checked by Gary. Have an expert test it before you store sensitive data or take payments",
+        },
+      ],
+      can_update_list: false,
+    },
   };
 }
 
@@ -345,12 +403,20 @@ export interface UseGaryResult {
   getGraphSlice: (target: string, depth?: number) => Promise<GraphSliceDto>;
   getTaskDiff: (taskId: string) => Promise<DiffPayloadDto>;
   getProjectMap: () => Promise<ProjectMapDto>;
-  approveTask: (taskId: string, notes?: string | null) => Promise<TaskDto>;
+  approveTask: (
+    taskId: string,
+    notes?: string | null,
+    acceptRisk?: AcceptRiskDto | null,
+  ) => Promise<TaskDto>;
   rejectTask: (taskId: string, notes: string) => Promise<TaskDto>;
   rethinkTask: (taskId: string, note: string) => Promise<TaskDto>;
   toggleHumanLock: (modulePath: string, reason?: string | null) => Promise<boolean>;
   releaseLocks: (lockIds: number[]) => Promise<void>;
   reindexGraph: () => Promise<DesktopSnapshot>;
+  checkSecurity: () => Promise<DesktopSnapshot>;
+  updateFlawList: () => Promise<DesktopSnapshot>;
+  ignoreFinding: (findingId: string, reason: string) => Promise<void>;
+  unignoreFinding: (findingId: string) => Promise<void>;
   updateWorkflowConfig: (config: WorkflowConfigDto) => Promise<WorkflowConfigDto>;
   getStarterPrompt: (taskId: string) => Promise<StarterPromptDto>;
   approveTakeover: (requestId: number) => Promise<TakeoverRequestDto>;
@@ -643,7 +709,11 @@ export function useGary(): UseGaryResult {
   );
 
   const approveTask = useCallback(
-    async (taskId: string, notes?: string | null): Promise<TaskDto> => {
+    async (
+      taskId: string,
+      notes?: string | null,
+      acceptRisk?: AcceptRiskDto | null,
+    ): Promise<TaskDto> => {
       if (!tauriAvailable) {
         let updated: TaskDto | undefined;
         updateMockSnapshot((prev) => {
@@ -667,6 +737,7 @@ export function useGary(): UseGaryResult {
         const task = await invoke<TaskDto>("approve_task", {
           task_id: taskId,
           notes: notes ?? null,
+          accept_risk: acceptRisk ?? null,
         });
         setSnapshot((prev) => {
           if (!prev) return prev;
@@ -829,6 +900,71 @@ export function useGary(): UseGaryResult {
     });
   }, [tauriAvailable, runIpc, updateMockSnapshot]);
 
+  const checkSecurity = useCallback(async (): Promise<DesktopSnapshot> => {
+    if (!tauriAvailable) {
+      return updateMockSnapshot((prev) => ({
+        ...prev,
+        security: { ...prev.security, scanned_at: Date.now() },
+      }));
+    }
+    return runIpc(async () => {
+      const next = await invoke<DesktopSnapshot>("check_security");
+      setSnapshot(next);
+      return next;
+    });
+  }, [tauriAvailable, runIpc, updateMockSnapshot]);
+
+  const updateFlawList = useCallback(async (): Promise<DesktopSnapshot> => {
+    if (!tauriAvailable) return updateMockSnapshot((prev) => prev);
+    return runIpc(async () => {
+      const next = await invoke<DesktopSnapshot>("update_flaw_list");
+      setSnapshot(next);
+      return next;
+    });
+  }, [tauriAvailable, runIpc, updateMockSnapshot]);
+
+  /** Show the choice at once; the next snapshot confirms it. */
+  const markFinding = useCallback((findingId: string, reason: string | null) => {
+    const mark = (list: SecurityFindingDto[]) =>
+      list.map((f) => (f.finding_id === findingId ? { ...f, ignored_reason: reason } : f));
+    return (prev: DesktopSnapshot): DesktopSnapshot => ({
+      ...prev,
+      security: {
+        ...prev.security,
+        findings: mark(prev.security.findings),
+        task_findings: Object.fromEntries(
+          Object.entries(prev.security.task_findings).map(([id, list]) => [id, mark(list)]),
+        ),
+      },
+    });
+  }, []);
+
+  const ignoreFinding = useCallback(
+    async (findingId: string, reason: string): Promise<void> => {
+      const mark = markFinding(findingId, reason);
+      if (!tauriAvailable) {
+        updateMockSnapshot(mark);
+        return;
+      }
+      await runIpc(() => invoke<void>("ignore_finding", { finding_id: findingId, reason }));
+      setSnapshot((prev) => (prev ? mark(prev) : prev));
+    },
+    [tauriAvailable, runIpc, updateMockSnapshot, markFinding],
+  );
+
+  const unignoreFinding = useCallback(
+    async (findingId: string): Promise<void> => {
+      const mark = markFinding(findingId, null);
+      if (!tauriAvailable) {
+        updateMockSnapshot(mark);
+        return;
+      }
+      await runIpc(() => invoke<void>("unignore_finding", { finding_id: findingId }));
+      setSnapshot((prev) => (prev ? mark(prev) : prev));
+    },
+    [tauriAvailable, runIpc, updateMockSnapshot, markFinding],
+  );
+
   const updateWorkflowConfig = useCallback(
     async (config: WorkflowConfigDto): Promise<WorkflowConfigDto> => {
       if (!tauriAvailable) {
@@ -946,9 +1082,9 @@ export function useGary(): UseGaryResult {
       const silent = options?.silent ?? false;
       if (!tauriAvailable) {
         const mock: UpdateCheckDto = {
-          current_version: "2.2.0",
-          latest_version: "2.2.0",
-          latest_tag: "v2.2.0",
+          current_version: "3.0.0",
+          latest_version: "3.0.0",
+          latest_tag: "v3.0.0",
           update_available: false,
           release_url: "https://github.com/jasyohuang/gary/releases",
           release_notes: "Running in browser preview mode.",
@@ -996,8 +1132,8 @@ export function useGary(): UseGaryResult {
   const updateGaryCli = useCallback(async (): Promise<CliUpdateResultDto> => {
     if (!tauriAvailable) {
       return {
-        previous_version: "2.2.0",
-        new_version: "2.2.0",
+        previous_version: "3.0.0",
+        new_version: "3.0.0",
         installed_path: "~/.local/bin/gary",
         sha256_verified: true,
         already_up_to_date: true,
@@ -1069,6 +1205,10 @@ export function useGary(): UseGaryResult {
     toggleHumanLock,
     releaseLocks,
     reindexGraph,
+    checkSecurity,
+    updateFlawList,
+    ignoreFinding,
+    unignoreFinding,
     updateWorkflowConfig,
     getStarterPrompt,
     approveTakeover,

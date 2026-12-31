@@ -29,9 +29,9 @@ Global flag `--repo <PATH>` (default `.`) resolves from any repository subdirect
 
 ---
 
-## The 5 Views (Tabs)
+## The 6 Views (Tabs)
 
-Switch tabs with `1`–`5`, `Tab` / `Shift+Tab`, `Left` / `Right`, or the Command Palette (`Ctrl+P` / `:`).
+Switch tabs with `1`–`6`, `Tab` / `Shift+Tab`, `Left` / `Right`, or the Command Palette (`Ctrl+P` / `:`).
 
 The first four views have the same names and keys in the Desktop App.
 
@@ -70,12 +70,18 @@ Tasks are listed by what they need next:
 
 - Lists finished tasks. The details panel shows when the task counts as done, the agent's notes, and the changes with syntax highlighting. `[` and `]` jump between changes.
 - `M` merges with `git merge --no-ff` into the branch the task started from, or into the checked-out branch if none was recorded. Only `y` confirms. If another branch is checked out, the merge is refused and nothing changes.
+- Security problems of the task are listed in the details panel. If a serious one is open, `M` asks for a reason instead of `y`.
 - `X` sends the task back with your notes. After the third time it becomes `STUCK`.
 
 ### `5 Plan`
 
 - Progress of the whole plan, its goal, and every task in the order of work with the agent and model on it.
 - `[` and `]` switch between plans when there is more than one.
+
+### `6 Security`
+
+- Lists the security problems in the project and in tasks that are not merged yet, the serious ones first. The details panel shows the line of code, why it matters and how to fix it, then what was checked and what was not. See [Security](security.md).
+- `c` checks the whole project now. `e` ignores the selected problem and asks for a reason, or stops ignoring it.
 
 ---
 
@@ -86,7 +92,7 @@ Tasks are listed by what they need next:
 | Terminal Size | Behavior |
 | :--- | :--- |
 | `< 46x14` | Below `MIN_WIDTH = 46` or `MIN_HEIGHT = 14`: displays a centered `"Terminal too small (WxH): need 46x14"` notice (`q` still quits). |
-| `< 64` columns | The header shows only the current view: `1 Home  (1/5)  Tab:next`. |
+| `< 64` columns | The header shows only the current view: `1 Home  (1/6)  Tab:next`. |
 | `< 76` columns | Header omits the activity line and the `auto-watch` / `manual` label. |
 | `< 80` columns | **Single-pane drill-down:** Shows only the primary list (`Home` also shows the Watchtower from 18 rows). Press `Enter` to drill into the full-area Inspector; press `Esc` to return to the list. |
 | `>= 80` columns | **Split layout:** Side-by-side list and Inspector (`58/42` on `Home`, `60/40` elsewhere). Toggle Inspector visibility anytime with `i`. |
@@ -140,7 +146,7 @@ Note: The helper `split_main_layout` splits horizontally `60/40` at `width >= 80
 
 | Key | Action |
 | :--- | :--- |
-| `1`, `2`, `3`, `4`, `5` | Go to `Home`, `Tasks`, `Files`, `Review`, or `Plan` |
+| `1` to `6` | Go to `Home`, `Tasks`, `Files`, `Review`, `Plan`, or `Security` |
 | `Tab` / `Right` | Next tab |
 | `Shift+Tab` / `Left` | Previous tab |
 | `j` / `Down` | Move selection down (or scroll focused Inspector down) |
@@ -177,6 +183,8 @@ Note: The helper `split_main_layout` splits horizontally `60/40` at `width >= 80
 | `[` / `]` | `4 Review` | Jump to previous / next `@@` diff hunk |
 | `M` | `4 Review` | Open merge question (`y`/`Y` runs `git merge --no-ff`; `Enter`/`n`/`N`/`Esc` cancels) |
 | `X` | `4 Review` | Open notes field (type guidance notes, `Enter` sends it back, `Esc` cancels) |
+| `c` | `6 Security` | Check the whole project now |
+| `e` | `6 Security` | Ignore the selected problem (type a reason, `Enter` saves), or stop ignoring it |
 
 ### Command Palette Actions (`Ctrl+P` or `:`)
 

@@ -9,7 +9,8 @@ const TABS = [
   ["2", "Tasks"],
   ["3", "Files"],
   ["4", "Review"],
-  ["5", "Map"],
+  ["5", "Security"],
+  ["6", "Map"],
 ] as const;
 
 const activeTab = () =>

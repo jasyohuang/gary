@@ -257,6 +257,7 @@ export interface WorkflowConfigDto {
   preferred_llms: string[];
   test_command: string;
   project_notes: string;
+  security_policy: "block" | "warn" | string;
 }
 
 export interface MastermindDocDto {
@@ -303,6 +304,46 @@ export interface TakeoverRequestDto {
   decided_at: number | null;
 }
 
+export interface SecurityFindingDto {
+  finding_id: string;
+  source: string;
+  severity: "must_fix" | "should_fix" | string;
+  title: string;
+  why: string;
+  fix: string;
+  owasp: string;
+  file_path: string;
+  line: number | null;
+  snippet: string;
+  task_id: string | null;
+  from_before: boolean;
+  ignored_reason: string | null;
+}
+
+export interface SecurityCheckDto {
+  id: string;
+  title: string;
+  state: "ok" | "partial" | "none" | string;
+  detail: string;
+}
+
+export interface AcceptRiskDto {
+  reason: string;
+  finding_ids: string[];
+}
+
+export interface SecurityDto {
+  scanned_at: number | null;
+  files: number;
+  findings: SecurityFindingDto[];
+  task_findings: Record<string, SecurityFindingDto[]>;
+  reviewed_tasks: string[];
+  fixed_count: number;
+  needs: string[];
+  checks: SecurityCheckDto[];
+  can_update_list: boolean;
+}
+
 export interface DesktopSnapshot {
   generated_at: number;
   project_name: string;
@@ -326,6 +367,7 @@ export interface DesktopSnapshot {
   projects: ProjectEntryDto[];
   plans: PlanDto[];
   active_plan_id: string | null;
+  security: SecurityDto;
 }
 
 export interface ProjectMapDto {

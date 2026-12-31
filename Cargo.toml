@@ -4,7 +4,7 @@ resolver = "2"
 
 [package]
 name = "gary-helper"
-version = "2.2.0"
+version = "3.0.0"
 edition = "2024"
 license = "MIT"
 description = "G.A.R.Y. (Get Agents Ready for You): passive side-pane cockpit, CodeGraph, and MCP coordinator for AI coding agents"
@@ -37,6 +37,7 @@ flate2 = "1.1"
 ignore = "0.4.35"
 jsonc-parser = { version = "0.34.2", features = ["cst", "serde"] }
 ratatui = "0.30.2"
+regex = "1.13"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "json", "system-proxy"] }
 rmcp = { version = "3.13.0", features = ["server", "macros", "transport-io"] }
 rusqlite = { version = "0.43.0", features = ["bundled"] }

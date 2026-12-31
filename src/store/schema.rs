@@ -1,6 +1,6 @@
 use rusqlite::{Connection, TransactionBehavior, params};
 
-const SCHEMA_VERSION: i32 = 5;
+const SCHEMA_VERSION: i32 = 6;
 
 /// Apply standard WAL / concurrency / foreign-key pragmas on a SQLite connection.
 pub fn apply_pragmas(conn: &Connection) -> anyhow::Result<()> {
@@ -46,6 +46,12 @@ pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
     if version < 5 {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute_batch(MIGRATION_V5)?;
+        tx.pragma_update(None, "user_version", 5)?;
+        tx.commit()?;
+    }
+    if version < 6 {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute_batch(MIGRATION_V6)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
     }
@@ -332,6 +338,42 @@ CREATE INDEX IF NOT EXISTS idx_tasks_plan ON tasks(plan_id);
 
 ALTER TABLE sessions ADD COLUMN last_completed_task_id TEXT NULL;
 ALTER TABLE sessions ADD COLUMN completed_tasks_count INTEGER NOT NULL DEFAULT 0;
+"#;
+
+const MIGRATION_V6: &str = r#"
+-- `scope` is '' for the project itself, or the ID of a task that is not merged yet.
+CREATE TABLE IF NOT EXISTS security_findings (
+    scope       TEXT NOT NULL,
+    finding_id  TEXT NOT NULL,
+    rule_id     TEXT NOT NULL,
+    source      TEXT NOT NULL,
+    severity    TEXT NOT NULL CHECK (severity IN ('must_fix', 'should_fix')),
+    title       TEXT NOT NULL,
+    why         TEXT NOT NULL,
+    fix         TEXT NOT NULL,
+    owasp       TEXT NOT NULL,
+    file_path   TEXT NOT NULL,
+    line        INTEGER NULL,
+    snippet     TEXT NOT NULL,
+    task_id     TEXT NULL,
+    from_before INTEGER NOT NULL,
+    first_seen  INTEGER NOT NULL,
+    fixed_at    INTEGER NULL,
+    PRIMARY KEY (scope, finding_id)
+);
+
+CREATE TABLE IF NOT EXISTS security_ignores (
+    finding_id TEXT PRIMARY KEY,
+    reason     TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS security_reviews (
+    task_id    TEXT PRIMARY KEY,
+    model      TEXT NULL,
+    summary    TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
 "#;
 
 const MIGRATION_V5: &str = r#"

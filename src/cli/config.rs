@@ -11,6 +11,7 @@ use crate::cli::confirm::{self, Request, quoted};
 use crate::cli::ui::{self, Look};
 use crate::cli::{views, wizard};
 use crate::core::config::{self, WorkflowConfig};
+use crate::security::gate;
 use crate::store::Store;
 
 #[derive(Debug, Args)]
@@ -30,6 +31,11 @@ pub struct ConfigArgs {
     /// Merge policy: "tui_gate" (default) or "mastermind_approve" (a person must confirm in a terminal)
     #[arg(long)]
     pub merge_policy: Option<String>,
+
+    /// Leaked keys and serious flaws: "block" (default) stops submitting and merging them,
+    /// "warn" only shows them (a person must confirm in a terminal)
+    #[arg(long)]
+    pub security_policy: Option<String>,
 
     /// Max parallel worker sessions (1 = strictly serial)
     #[arg(long)]
@@ -80,6 +86,14 @@ fn run_inner(repo: &Path, args: ConfigArgs) -> anyhow::Result<()> {
         cfg.merge_policy = mp;
         mutated = true;
     }
+    if let Some(sp) = args.security_policy {
+        anyhow::ensure!(
+            matches!(sp.as_str(), gate::BLOCK | gate::WARN),
+            "invalid --security-policy '{sp}': expected 'block' or 'warn'"
+        );
+        cfg.security_policy = sp;
+        mutated = true;
+    }
     if let Some(mw) = args.max_workers {
         cfg.max_parallel_workers = mw.max(1);
         mutated = true;
@@ -120,6 +134,7 @@ fn run_inner(repo: &Path, args: ConfigArgs) -> anyhow::Result<()> {
         println!("Workflow Configuration ({}):", store.paths.root.display());
         println!("  review_mode:          {}", cfg.review_mode);
         println!("  merge_policy:         {}", cfg.merge_policy);
+        println!("  security_policy:      {}", cfg.security_policy);
         println!("  max_parallel_workers: {}", cfg.max_parallel_workers);
         println!(
             "  preferred_llms:       {}",
@@ -146,7 +161,7 @@ fn run_inner(repo: &Path, args: ConfigArgs) -> anyhow::Result<()> {
 }
 
 /// Save `new` over `stored`, the settings this command started from. A change of `merge_policy`
-/// to `mastermind_approve` is confirmed first. Nothing is saved if that is refused, or if the
+/// to `mastermind_approve`, or of `security_policy` to `warn`, is confirmed first. Nothing is saved if that is refused, or if the
 /// settings in the database are no longer `stored`, so an answer never applies to other values.
 pub fn save_confirmed(
     store: &Store,
@@ -154,8 +169,12 @@ pub fn save_confirmed(
     new: &WorkflowConfig,
     confirm: impl FnOnce(&Request) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
-    if new.merge_policy == "mastermind_approve" && stored.merge_policy != new.merge_policy {
-        confirm(&policy_request(stored, new)?).context("no workflow settings were saved")?;
+    let agent_merges =
+        new.merge_policy == "mastermind_approve" && stored.merge_policy != new.merge_policy;
+    let only_warns =
+        new.security_policy == gate::WARN && stored.security_policy != new.security_policy;
+    if agent_merges || only_warns {
+        confirm(&policy_request(stored, new, agent_merges, only_warns)?).context("no workflow settings were saved")?;
     }
 
     let tx = Transaction::new_unchecked(&store.conn, TransactionBehavior::Immediate)?;
@@ -169,10 +188,28 @@ pub fn save_confirmed(
     Ok(())
 }
 
-fn policy_request(stored: &WorkflowConfig, new: &WorkflowConfig) -> anyhow::Result<Request> {
-    let mut details = "This lets a mastermind agent merge approved branches without a person \
-                       approving each merge.\nWorkflow settings that will change:"
-        .to_string();
+fn policy_request(
+    stored: &WorkflowConfig,
+    new: &WorkflowConfig,
+    agent_merges: bool,
+    only_warns: bool,
+) -> anyhow::Result<Request> {
+    let (mut details, mut actions) = (String::new(), Vec::new());
+    if agent_merges {
+        actions.push("merge_policy to mastermind_approve");
+        details.push_str(
+            "This lets a mastermind agent merge approved branches without a person approving \
+             each merge.\n",
+        );
+    }
+    if only_warns {
+        actions.push("security_policy to warn");
+        details.push_str(
+            "This lets leaked keys and serious security problems be committed, submitted and \
+             merged. They are only shown.\n",
+        );
+    }
+    details.push_str("Workflow settings that will change:");
     let (old, new) = (serde_json::to_value(stored)?, serde_json::to_value(new)?);
     for (key, value) in new.as_object().into_iter().flatten() {
         if old[key] != *value {
@@ -180,7 +217,7 @@ fn policy_request(stored: &WorkflowConfig, new: &WorkflowConfig) -> anyhow::Resu
         }
     }
     Ok(Request {
-        action: "changing merge_policy to mastermind_approve".to_string(),
+        action: format!("changing {}", actions.join(" and ")),
         details,
         elsewhere: Some("in the G.A.R.Y. Desktop App settings"),
     })
@@ -382,6 +419,35 @@ mod tests {
             assert_eq!(asked, asks, "{} -> {}", from.merge_policy, to.merge_policy);
             assert_eq!(loaded(&store), to);
         }
+    }
+
+    #[test]
+    fn only_a_change_to_security_warnings_asks() {
+        for (from, to, asks) in [("block", "warn", true), ("warn", "warn", false), ("warn", "block", false)] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = open(dir.path());
+            let with = |p: &str| WorkflowConfig { security_policy: p.into(), ..Default::default() };
+            config::save_workflow_config(&store, &with(from)).unwrap();
+            let mut action = None;
+            save_confirmed(&store, &with(from), &with(to), |r| {
+                action = Some(r.action.clone());
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(action.as_deref(), asks.then_some("changing security_policy to warn"));
+        }
+    }
+
+    /// Settings saved by an older version keep their values.
+    #[test]
+    fn older_settings_are_kept_and_become_strict() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path());
+        let mut old = serde_json::to_value(with_policy("mastermind_approve")).unwrap();
+        old.as_object_mut().unwrap().remove("security_policy");
+        store.set_meta(config::WORKFLOW_CONFIG_META_KEY, &old.to_string()).unwrap();
+        assert_eq!(loaded(&store), with_policy("mastermind_approve"));
+        assert_eq!(loaded(&store).security_policy, "block");
     }
 
     #[test]

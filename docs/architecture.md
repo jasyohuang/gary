@@ -63,6 +63,7 @@ flowchart TB
 | `src/store/` | `Local` vs `Global` path resolution (`paths.rs`), central `registry.json` (`registry.rs`), SQLite WAL pragmas and schema migrations (`schema.rs`), and transactional `Store` (`mod.rs`). |
 | `src/core/` | Session lifecycle & Mastermind lease (`sessions.rs`), Mastermind continuity doc & takeover log (`mastermind.rs`), task DAG & handoff ledger (`tasks.rs`, `brief.rs`), module locks (`locks.rs`), OS PID/PPID liveness inference (`liveness.rs`), workflow config (`config.rs`), and mascot state (`pet.rs`). |
 | `src/graph/` | Offline 10-language `tree-sitter` parser & BLAKE3 incremental indexer (`languages.rs`, `indexer.rs`), two-pass import/call resolver (`resolve.rs`), and 1–2 hop FTS5/SQL query engine (`query.rs`). |
+| `src/security/` | Offline security check: rules and scanner (`rules.rs`, `scan.rs`), what stops a commit, submission or merge (`gate.rs`), findings (`store.rs`), rules for workers (`guidance.rs`), optional OSV-Scanner and Betterleaks (`tools.rs`), and what the views show (`overview.rs`). |
 | `src/worktree/` | Linked git worktree provisioning, diffing, `--no-ff` merging, stashing, and idempotent pre-commit hook installation (`mod.rs`). |
 | `src/mcp/` | `GaryServer` over `rmcp::transport::stdio()` supporting multi-session and multi-repo multiplexing (`mod.rs`). |
 | `src/provision/` | Cross-CLI MCP config patching (`jsonc-parser`, `toml_edit`) and embedded skill installation (`mod.rs`, `targets.rs`, `doctor.rs`). |
@@ -129,7 +130,7 @@ PRAGMA foreign_keys = ON;
 PRAGMA synchronous = NORMAL;
 ```
 
-Migrations are tracked with `PRAGMA user_version` (`SCHEMA_VERSION = 3`) inside `TransactionBehavior::Immediate`. All write transactions in `Store::tx` (`src/store/mod.rs`) also use `TransactionBehavior::Immediate` so concurrent writers (MCP server, TUI, `gary watch`, pre-commit hook) never deadlock on deferred read-to-write lock upgrades. Secondary read/poll connections (`Store::open_secondary_conn`) share the same WAL pragmas.
+Migrations are tracked with `PRAGMA user_version` (`SCHEMA_VERSION = 6`) inside `TransactionBehavior::Immediate`. All write transactions in `Store::tx` (`src/store/mod.rs`) also use `TransactionBehavior::Immediate` so concurrent writers (MCP server, TUI, `gary watch`, pre-commit hook) never deadlock on deferred read-to-write lock upgrades. Secondary read/poll connections (`Store::open_secondary_conn`) share the same WAL pragmas.
 
 ### Database Tables (`MIGRATION_V1`–`MIGRATION_V3` in `src/store/schema.rs`)
 
@@ -145,6 +146,9 @@ Migrations are tracked with `PRAGMA user_version` (`SCHEMA_VERSION = 3`) inside 
 | **`graph_nodes`** | File and symbol definitions (`node_id` PK AUTOINCREMENT, `file_path`, `file_hash`, `symbol_name`, `kind`, `start_line`, `end_line`). | `file_path` FK `ON DELETE CASCADE`; indexes `idx_graph_nodes_symbol`, `idx_graph_nodes_file`. |
 | **`graph_edges`** | Directed call/import/reference edges (`edge_id` PK AUTOINCREMENT, `src_node_id`, `dst_node_id`, `dst_name`, `edge_kind`). | `src_node_id` FK `ON DELETE CASCADE`; `dst_node_id` FK `ON DELETE SET NULL`; `edge_kind IN ('calls', 'imports', 'references')`; indexes `idx_graph_edges_src`, `idx_graph_edges_dst`, `idx_graph_edges_dst_name`. |
 | **`graph_fts`** | SQLite FTS5 external-content virtual table (`symbol_name`, `file_path`, `content='graph_nodes'`, `content_rowid='node_id'`). | Kept synchronized by `AFTER INSERT` (`graph_nodes_ai`), `AFTER DELETE` (`graph_nodes_ad`), and `AFTER UPDATE` (`graph_nodes_au`) triggers. |
+| **`security_findings`** *(V6)* | Problems found, per task or for the whole project (`scope`, `finding_id`, `rule_id`, `source`, `severity`, `title`, `why`, `fix`, `file_path`, `line`, `snippet` with secrets hidden, `first_seen`, `fixed_at`). | Unique per `scope` and `finding_id`. |
+| **`security_ignores`** *(V6)* | Findings a person ignored, with the reason. | `finding_id` PK. |
+| **`security_reviews`** *(V6)* | Tasks an AI reviewed for security problems. | `task_id` PK. |
 | **`meta`** | Key-value configuration, cursor, and state store (`key` PK, `value`). | Accessed via `Store::get_meta` / `Store::set_meta`. |
 
 ### `meta` Table Keys
@@ -152,10 +156,12 @@ Migrations are tracked with `PRAGMA user_version` (`SCHEMA_VERSION = 3`) inside 
 | Key / Pattern | Module | Value & Usage |
 | :--- | :--- | :--- |
 | `mastermind_doc` (`MASTERMIND_DOC_META_KEY`) | `src/core/mastermind.rs` | JSON `MastermindDoc` (`revision`, `updated_by_session_id`, `updated_by_model`, `project_goal`, `architecture_overview`, `decisions`, `conventions`, `dispatch_mode`, `current_phase`, `completed_summary`, `open_questions`, `next_steps`, `risks_and_constraints`, `takeover_notes`). |
-| `workflow_config` (`WORKFLOW_CONFIG_META_KEY`) | `src/core/config.rs` | JSON `WorkflowConfig` (`review_mode`, `merge_policy`, `max_parallel_workers`, `preferred_llms`, `test_command`, `project_notes`). |
+| `workflow_config` (`WORKFLOW_CONFIG_META_KEY`) | `src/core/config.rs` | JSON `WorkflowConfig` (`review_mode`, `merge_policy`, `max_parallel_workers`, `preferred_llms`, `test_command`, `project_notes`, `security_policy`). |
 | `gary_pet_state` (`PET_STATE_META_KEY`) | `src/core/pet.rs` | JSON `PetState` (`name`, `xp`, `level`, `happiness`, `hunger`, `hat_index`, `tasks_celebrated`, `last_interaction_ms`) for the TUI companion snail. |
 | `review_note:<task_id>` | `src/core/tasks.rs`, `src/tui/app.rs` | Optional approval notes stored when `tasks::approve` merges a task and displayed in the TUI. |
 | `base_branch:<task_id>` | `src/worktree/mod.rs`, `src/core/tasks.rs` | Branch checked out in the main checkout when `ensure_worktree` created `gary/<task_id>`; the only branch `tasks::approve` merges the task into. Kept while the task branch is reused, replaced when it is created again, absent if `HEAD` was detached. |
+| `security_scan` | `src/security/store.rs` | JSON record of the last check of the whole project. |
+| `security_override:<task_id>` | `src/security/store.rs` | Why a person merged the task with serious problems open. |
 | `last_sync:<session_id>` | `src/core/tasks.rs` | Unix ms cursor stored per Mastermind `session_id` by `sync_state` to compute incremental task/failure deltas. |
 | `last_index_ms` | `src/graph/mod.rs`, `src/graph/indexer.rs` | Unix ms timestamp of the last CodeGraph index; `graph::ensure_fresh(store, 30_000)` triggers incremental re-indexing in `query_graph` if older than 30 seconds. |
 

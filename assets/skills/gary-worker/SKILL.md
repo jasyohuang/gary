@@ -14,12 +14,13 @@ Follow this specification literally. Do **not** guess tool names, edit outside y
 
 1. **NEVER edit files outside your assigned `worktree_path`.** Never modify files in the main repository root or any other task's worktree.
 2. **NEVER modify locked files** unless the lock explicitly carries your `task_id` (and `locked_by` is not `"human"`).
-3. **NEVER bypass git hooks or manage worktrees manually** (e.g., never run `git commit --no-verify`, `git checkout main`, `git rebase`, `git push`, or `git worktree`). The only `git merge` allowed is bringing `base_branch` into your task branch (Phase 5). Stay on your assigned `branch` (`gary/<task_id>`) inside `worktree_path`; if the pre-commit hook rejects a commit, you touched a locked module — revert that file immediately.
+3. **NEVER bypass git hooks or manage worktrees manually** (e.g., never run `git commit --no-verify`, `git checkout main`, `git rebase`, `git push`, or `git worktree`). The only `git merge` allowed is bringing `base_branch` into your task branch (Phase 5). Stay on your assigned `branch` (`gary/<task_id>`) inside `worktree_path`; if the pre-commit hook rejects a commit, its message says whether you touched a locked module (revert that file immediately) or added a password or key (take it out of the code).
 4. **NEVER call Mastermind-only tools** (`plan_tasks`, `sync_state`, `submit_or_review(action="approve"|"reject")`).
 5. **NEVER invent or fabricate tasks** if `claim_task()` reports no unblocked `ready` or `orphaned` tasks. Stop and tell the user the queue is empty or blocked.
 6. **NEVER claim tests pass unless you actually ran them inside `worktree_path` after your final edit and observed them pass.**
 7. **NEVER repeat an approach listed in `attempts[*].rejected_approach` or `attempts[*].error_log`.**
-8. **NEVER install, download, build, or compile `gary` itself.** `gary` is already installed and running as your MCP server — use the MCP tools directly.
+8. **NEVER write a real password, key or token into any file, log or note,** and never reword or split code only to get past the security check. Read secrets from the environment.
+9. **NEVER install, download, build, or compile `gary` itself.** `gary` is already installed and running as your MCP server — use the MCP tools directly.
 
 ---
 
@@ -30,7 +31,7 @@ The `gary` MCP server exposes **exactly 7 tools total**, and only these **5 tool
 | Tool | Exact Arguments | Purpose & Constraints |
 | :--- | :--- | :--- |
 | `register_session` | `role`: `"worker"` (required)<br>`model`: exact model string (required)<br>`repo_path`: absolute workspace path (recommended; always pass!)<br>`session_id`: optional existing ID to re-register | Registers this conversation as a distinct worker session, binds to `repo_path`, and returns a unique `session_id`. Save it and pass `session_id` on all subsequent calls! |
-| `claim_task` | `task_id`: string (optional)<br>`session_id`: string (recommended; required when multiple workers share one MCP server) | Claims the requested task or highest-priority unblocked `ready`/`orphaned` task, provisions `worktree_path` on `branch` (`gary/<task_id>`), and returns exact keys: `task`, `worktree_path`, `branch`, `base_branch` (the branch this task merges into), `attempts`, `graph_slices` (capped, with 1-line symbol `signature`s), `locks`, and **`repo_context`** (shared `architecture_overview`, `conventions`, `risks_and_constraints`, `test_command`, `project_notes`). Idempotent if your `session_id` already holds an `in_progress` task. |
+| `claim_task` | `task_id`: string (optional)<br>`session_id`: string (recommended; required when multiple workers share one MCP server) | Claims the requested task or highest-priority unblocked `ready`/`orphaned` task, provisions `worktree_path` on `branch` (`gary/<task_id>`), and returns exact keys: `task`, `worktree_path`, `branch`, `base_branch` (the branch this task merges into), `attempts`, `graph_slices` (capped, with 1-line symbol `signature`s), `locks`, `security_rules` (short rules that fit this task), `security_needs` (what this app must protect), `security_findings` (open problems from earlier work on it), and **`repo_context`** (shared `architecture_overview`, `conventions`, `risks_and_constraints`, `test_command`, `project_notes`). Idempotent if your `session_id` already holds an `in_progress` task. |
 | `query_graph` | `target`: file path, suffix, symbol name, or `"overview"` (required)<br>`depth`: `1` (default) or `2`<br>`session_id`: optional<br>`repo_path`: optional | Queries callers, callees, imports, symbol `signature`s, coupling, and active locks around any symbol/file (or `"overview"` for a zero-token repo map). |
 | `log_checkpoint` | `task_id`: string (required)<br>`outcome`: **exact enum** `"checkpoint"`, `"failed"`, or `"abandoned"` (required — never `"error"`, `"blocked"`, or `"done"`)<br>`summary`: string (required)<br>`error_log`: string (optional)<br>`rejected_approach`: string (optional)<br>`session_id`: string (recommended) | Records progress, test failures, or dead ends into the forensic ledger. `"abandoned"` resets the task to `ready` while preserving `worktree_path` for the next model. |
 | `submit_or_review` | `task_id`: string (required)<br>`action`: `"submit"` (required)<br>`notes`: string (optional)<br>`session_id`: string (recommended) | Only valid while `task.status == "in_progress"` for your `session_id`. Auto-stages (`git add -A`) and commits dirty/untracked files inside `worktree_path` (running the pre-commit lock hook) and moves the task to `review`. |
@@ -74,12 +75,13 @@ The `gary` MCP server exposes **exactly 7 tools total**, and only these **5 tool
 4. If `claim_task()` returns an error saying no unblocked ready/orphaned tasks are available (or dependencies are not `done` yet), **stop** and report that to the user.
 
 ### Phase 2: Mandatory Pre-Edit Forensic Review (Token-Lean)
-Before touching any file in `worktree_path`, read items 1 to 4 below in full from the `claim_task()` reply (`graph_slices` comes last and is long: skim it, and skip it for wording-only tasks). If your client cut the reply off before these fields, read the saved output — **do NOT scan unrelated directories or read whole sibling files unnecessarily**:
+Before touching any file in `worktree_path`, read items 1 to 5 below in full from the `claim_task()` reply (`graph_slices` comes last and is long: skim it, and skip it for wording-only tasks). If your client cut the reply off before these fields, read the saved output — **do NOT scan unrelated directories or read whole sibling files unnecessarily**:
 1. **`task.spec` & `task.acceptance_criteria`**: Note exact requirements and how completion will be verified.
 2. **`repo_context`** *(when present)*: Follow `conventions`, `architecture_overview`, `risks_and_constraints`, `project_notes`, and `test_command` inherited from Mastermind so your edits match existing repo style on the first try.
 3. **`locks`**: List every active lock. Treat every locked path where `task_id != your_task_id` or `locked_by == "human"` as strictly **read-only**.
 4. **`attempts` (Forensic Handoff Ledger)**: If `attempts` is non-empty, a previous worker/model already tried this task or hit a rejection/rethink. Read every `rejected_approach` and `error_log` carefully and verify `git status` / `git diff` inside `worktree_path` to see what already exists on branch `gary/<task_id>`.
-5. **`graph_slices`**: Check callers/callees/imports and 1-line symbol **`signature`s** for `task.modules`. Call `query_graph(target=..., depth=2)` only for extra symbols you actually need before editing.
+5. **`security_rules`, `security_needs` & `security_findings`**: Follow the rules where your change touches them, and fix every listed finding. They are limits, not extra features: do not add sign-in, roles, encryption or packages that `task.spec` does not ask for.
+6. **`graph_slices`**: Check callers/callees/imports and 1-line symbol **`signature`s** for `task.modules`. Call `query_graph(target=..., depth=2)` only for extra symbols you actually need before editing.
 
 ### Phase 3: Implement & Verify Inside `worktree_path`
 1. Use absolute paths under `worktree_path` (or `cd <worktree_path>`) for **every** file read, edit, build, and test command.
@@ -88,10 +90,12 @@ Before touching any file in `worktree_path`, read items 1 to 4 below in full fro
    - Test at the place named in `task.spec` or `task.acceptance_criteria`. If none is named, use the public interface closest to what the user sees. Do not stop to ask; name your choice in the submit notes.
    - Check results a caller can see, not private functions or which internal calls were made. A test that breaks when only the inside changes is a bad test.
    - Take expected values from the spec or a worked example, never by repeating the code's own calculation. A stand-in for an outside service may only do what the real one does.
+   - For anything that decides who may do what, or that takes input from outside, also test the forbidden case: another user, no sign-in, a wrong type, a path with `../`. A test of the allowed case alone proves nothing about safety.
 4. **For a bug, reproduce it before you explain it.** Follow Section 5.
 5. Implement minimal, clean changes matching `task.spec` and `task.acceptance_criteria`.
 6. Run the relevant build/lint/test suite **inside `worktree_path`**.
-7. For long tasks or major milestones, call `log_checkpoint(task_id=..., outcome="checkpoint", summary="...")` so progress is durable.
+7. **Read your own diff once more, only for security** (`git diff <base_branch>`), after the tests pass: where does each value from outside go, who may call this, what would a stranger try? Fix what you find and rerun the tests. Before you add a package, check that it exists under exactly that name and is widely used.
+8. For long tasks or major milestones, call `log_checkpoint(task_id=..., outcome="checkpoint", summary="...")` so progress is durable.
 
 ### Phase 4: Handle Blockers & Failures Cleanly
 If tests fail, an approach hits a dead end, or you get stuck:
@@ -111,7 +115,8 @@ If tests fail, an approach hits a dead end, or you get stuck:
 2. Confirm `git status` inside `worktree_path` has no temporary/scratch files, build artifacts, or locked-module edits, and confirm tests pass after your final edit.
 3. Call `submit_or_review(task_id=..., action="submit", session_id="<your-session-id>", notes="<tests run + exact results + which new tests you saw fail first + summary of changes>")`.
 4. Note: `submit` stages (`git add -A`) and commits whatever you have not committed yet inside `worktree_path`. The pre-commit module lock hook runs on your own commits too. If it rejects a locked file, revert that file (`git reset HEAD <file> && git checkout -- <file>`; if you created it, delete it after the reset) and commit or submit again only if your task still passes without touching it; otherwise call `log_checkpoint(outcome="failed", ...)` explaining why the lock blocks the task.
-5. Once `submit` succeeds, **your worker session is completed.** Report the completed `task_id`, `branch`, and exact test results so the user can review/merge in `gary tui` Review, the G.A.R.Y. Desktop App, or ask the Mastermind to validate. **Do NOT wait, poll, or loop for `claim_task()`** — stop cleanly unless the user explicitly asks you to claim another task.
+5. `submit` also runs a security check on what your branch adds, and refuses leaked keys and serious mistakes. The message lists each one with a fix. Fix them, rerun the tests and submit again. After you commit, `gary security --task <task_id>` shows the same list.
+6. Once `submit` succeeds, **your worker session is completed.** Report the completed `task_id`, `branch`, and exact test results so the user can review/merge in `gary tui` Review, the G.A.R.Y. Desktop App, or ask the Mastermind to validate. **Do NOT wait, poll, or loop for `claim_task()`** — stop cleanly unless the user explicitly asks you to claim another task.
 
 ---
 
@@ -126,6 +131,7 @@ If tests fail, an approach hits a dead end, or you get stuck:
 | `submit` says the task has no changes | You probably edited another folder. Make the edits in `worktree_path`. If no change was needed, submit again with `notes` saying why. |
 | `claim_task()` says no tasks available | Your worker session is complete — do **not** wait or poll. Stop immediately and report the empty/blocked queue to the user. |
 | Pre-commit hook rejects `GARY: <file> is locked` | Never use `--no-verify`. Unstage & restore `<file>`. If `<file>` change is required to satisfy the spec, call `log_checkpoint(task_id, outcome="failed", summary="blocked by module lock on <file>", rejected_approach=...)` and ask the Mastermind/user. |
+| The security check reports a key or a serious problem | Fix the cause. If a key was in an earlier commit of your branch, follow the fix in the message to make one clean commit, and tell the user to replace a key that was real. If it is a false alarm, do not work around it: call `log_checkpoint(outcome="failed", summary="false security alarm: <finding id> because ...")`, stop, and ask the user to check it in the Security view. Only a person can ignore it. |
 | Task was previously `orphaned` or `rethink`-ed | Inspect `git status` and `git stash list` in `worktree_path` plus `attempts` before writing new code. |
 
 ---

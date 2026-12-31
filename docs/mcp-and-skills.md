@@ -69,7 +69,7 @@ In `sessions::register_with_tui_gate` (backed by SQLite partial unique index `id
 | `plan_tasks` | `Mastermind` only | `sessions::require_role(..., Role::Mastermind, "plan_tasks")` |
 | `claim_task` | `Worker` only | `sessions::require_role(..., Role::Worker, "claim_task")` |
 | `log_checkpoint` | `Worker` only | `sessions::require_role(..., Role::Worker, "log_checkpoint")` |
-| `submit_or_review` | Role-split | `action="submit"` -> `Worker` (`require_role(..., Worker)`); `action="approve"` or `"reject"` -> `Mastermind` (`require_role(..., Mastermind)`). `"approve"` also requires `merge_policy = mastermind_approve`. |
+| `submit_or_review` | Role-split | `action="submit"` -> `Worker` (`require_role(..., Worker)`); `action="approve"`, `"reject"` or `"security_review"` -> `Mastermind` (`require_role(..., Mastermind)`). `"approve"` also requires `merge_policy = mastermind_approve`. |
 
 When a role check fails, the tool returns an MCP error:
 `tool <tool_name> requires role <required>; call register_session(role=...) first`.
@@ -461,6 +461,7 @@ Without a `task_id`, `claim_task` skips tasks whose files are being changed by a
 **Description:**
 - **`action = "submit"` (`Worker` only):** Verifies `task.assigned_session_id == session_id` and `task.status == "in_progress"`. If the worktree is dirty, stages and commits all changes (`gary(<task_id>): <title>`), triggering the `gary hook pre-commit` module lock check. Logs an `attempts` row with `outcome = 'submitted'`, sets task `status = 'review'`, and marks the worker session `idle`.
 - **`action = "approve"` (`Mastermind` only):** Refused unless `workflow_config.merge_policy` is exactly `mastermind_approve`. Under the default `tui_gate`, a human approves in Review (`gary tui` or the Desktop App) instead. Verifies `task.status == "review"`. Runs `git merge --no-ff` of `gary/<task_id>` into the branch the task started from: G.A.R.Y. records the branch checked out when the task's branch is created, and refuses to approve, changing nothing, when a different branch or a detached `HEAD` is checked out. Tasks without a recorded branch merge into the checked-out branch. Then removes the linked worktree, sets task `status = 'done'`, releases task-scoped locks, and optionally stores `review_note:<task_id>` in `meta`.
+- **`action = "security_review"` (`Mastermind` only):** Records what the review of a task in `review` found in `security_findings`. An empty list means the review found nothing. A `must_fix` finding stops the merge like one of G.A.R.Y.'s own.
 - **`action = "reject"` (`Mastermind` only):** Verifies `task.status == "review"`. Logs an `attempts` row with `outcome = 'rejected'` and `rejected_approach = notes` (defaults to `"rejected by mastermind"` if `notes` is omitted). Transitions task to `status = 'blocked'` after **3** rejections, or back to `'ready'` otherwise; preserves the worktree for retry.
 
 #### Parameters (`SubmitOrReviewParams`)
@@ -468,9 +469,12 @@ Without a `task_id`, `claim_task` skips tasks whose files are being changed by a
 | Parameter | Type | Required | Default | Description |
 | :--- | :--- | :--- | :--- | :--- |
 | `task_id` | `string` | **Yes** | — | Target task ID. |
-| `action` | `string` | **Yes** | — | Worker: `"submit"`; Mastermind: `"approve"` or `"reject"` (case-insensitive, trimmed). |
+| `action` | `string` | **Yes** | — | Worker: `"submit"`; Mastermind: `"approve"`, `"reject"` or `"security_review"` (case-insensitive, trimmed). |
 | `notes` | `string \| null` | No | `"submitted for review"` (on `submit`); `"rejected by mastermind"` (on `reject`) | Test summary on `submit`, approval notes on `approve`, or specific rejection reason on `reject`. |
+| `security_findings` | `array \| null` | No | — | For `security_review`: objects with `title`, `severity` (`"must_fix"` or `"should_fix"`), `file_path`, optional `line`, and `detail`. |
 | `session_id` | `string \| null` | No | Disambiguated | Session ID returned by `register_session`. |
+
+`submit` and `approve` run the [security check](security.md) and are refused while a serious problem is open, unless `security_policy` is `warn`. No parameter skips it: only a person can ignore a finding or merge anyway.
 
 #### Example Response (`TaskRecord`)
 
@@ -514,7 +518,7 @@ Without a `task_id`, `claim_task` skips tasks whose files are being changed by a
 #### 4-Phase Operating Loop & Dual Handoff
 - **Phase 1 — Divergent Discovery:** Inspect workspace read-only (works even before `git init`/`gary init`), then ask 3–5 focused questions on core problem/users, platform/UX shape, MVP vs. v2 non-goals, and constraints. Each round asks only what can be decided now, with a recommended answer per question. Settles the project's words, and checks **Rejected ideas** in existing blueprints.
 - **Phase 2 — Options & Tradeoffs Comparison:** Compare 2–3 concrete product/architecture approaches with pros, cons, complexity, risks, and one recommendation.
-- **Phase 3 — Technical Blueprint Synthesis:** Draft all 8 required sections (Goal, Users/Flows, MVP vs. Non-Goals, Tech Stack & Architecture, Shared Interface Lock Candidates, Verification Bar, Milestones, Settled Decisions & Risks) and ask for approval. Non-Goals includes **Rejected ideas** with reasons; Architecture includes **Project words**.
+- **Phase 3 — Technical Blueprint Synthesis:** Draft all 9 required sections (Goal, Users/Flows, MVP vs. Non-Goals, Tech Stack & Architecture, Shared Interface Lock Candidates, Verification Bar, Milestones, Settled Decisions & Risks, Security needs) and ask for approval. Non-Goals includes **Rejected ideas** with reasons; Architecture includes **Project words**.
 - **Phase 4 — Dual Handoff:** Save **`docs/BLUEPRINT.md`** (asking before overwriting if one exists) **and** print a self-contained copy-paste **`gary-mastermind` Kickoff Prompt**, then stop cleanly.
 
 ---
@@ -540,7 +544,7 @@ Without a `task_id`, `claim_task` skips tasks whose files are being changed by a
   - Also clarify missing scope/constraints, parallel worker count/LLMs, validation cadence (`human_triggered` default vs background `gary watch` listener), and merge preference (`tui_gate` default vs `mastermind_approve`; only the user changes `merge_policy`).
 - **Phase 2 — CodeGraph Partitioning:** Call `query_graph(target=..., depth=2)`, inspect `coupling` (`fan_in`/`fan_out`), `callers`, `callees`, `imported_by`, and `locks`. Slice work so each task delivers something that works on its own, partition along low-coupling seams, and lock shared types/schemas (`task_id: null`).
 - **Phase 3 — Plan, Lock & Dispatch Active Wave:** Call `plan_tasks(tasks, locks)`. Present the Execution Plan by Wave (`Wave 1 [PARALLEL]` vs `Wave 2 [SERIAL after Wave 1]`). Execute Option A (`human_triggered`: stop and wait without polling `sync_state()`; or `auto_watch`: start `gary watch --json --repo <path>` in background) or Option B (spawn sub-threads up to `max_parallel_workers`, each registering its own worker `session_id` and editing only inside its `worktree_path`).
-- **Phase 4 — Validation & Architectural Gatekeeper:** Call `sync_state()`. Inspect `review_queue` read-only (`git log -n 3 gary/<task_id>`, `git diff <base_branch>...gary/<task_id>`) in two separate parts: does it do what was asked, and is the code good. Opinions alone are not a reason to reject. Under `tui_gate`, summarize findings for the human to press `M` in `gary tui` Review or merge in the Desktop App (calling `approve` is refused); under `mastermind_approve`, call `submit_or_review(action="approve")`. Reject flawed work via `submit_or_review(action="reject", notes=...)`. Monitor `failures`, `orphaned`, and `dirty_modules`. After each merge, check that the task is `done`, run the test command on the merged result, then present or spawn every task that can now start without waiting for the rest of its wave. When a plan ends, release its shared locks with `sync_state(release_locks=[...])`.
+- **Phase 4 — Validation & Architectural Gatekeeper:** Call `sync_state()`. Inspect `review_queue` read-only (`git log -n 3 gary/<task_id>`, `git diff <base_branch>...gary/<task_id>`) in three separate parts: does it do what was asked, is the code good, and is it safe. Record the third with `submit_or_review(action="security_review", security_findings=[...])`. Opinions alone are not a reason to reject. Under `tui_gate`, summarize findings for the human to press `M` in `gary tui` Review or merge in the Desktop App (calling `approve` is refused); under `mastermind_approve`, call `submit_or_review(action="approve")`. Reject flawed work via `submit_or_review(action="reject", notes=...)`. Monitor `failures`, `orphaned`, and `dirty_modules`. After each merge, check that the task is `done`, run the test command on the merged result, then present or spawn every task that can now start without waiting for the rest of its wave. When a plan ends, release its shared locks with `sync_state(release_locks=[...])`.
 
 #### Edge Cases
 - Lease conflict -> stop, report holder client/PID, ask before `force_takeover=true`.

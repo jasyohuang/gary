@@ -19,6 +19,14 @@ pub struct WorkflowConfig {
     pub test_command: String,
     /// Extra project conventions or user notes for Mastermind & Workers
     pub project_notes: String,
+    /// "block" (default): leaked keys and serious flaws can't be submitted or merged.
+    /// "warn": they are only shown.
+    #[serde(default = "default_security_policy")]
+    pub security_policy: String,
+}
+
+fn default_security_policy() -> String {
+    crate::security::gate::BLOCK.to_string()
 }
 
 impl Default for WorkflowConfig {
@@ -30,6 +38,7 @@ impl Default for WorkflowConfig {
             preferred_llms: Vec::new(),
             test_command: String::new(),
             project_notes: String::new(),
+            security_policy: default_security_policy(),
         }
     }
 }
